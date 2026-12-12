@@ -375,13 +375,19 @@ export function exportBackup(db: DatabaseSync, include: string[] = defaults, pri
     if (Object.keys(downloadLines).length) (payload.manifest as Row).downloadLines = downloadLines;
     return payload;
 }
-function connectionPreparations(rows:Row[],input:PreparedTavernConnectionSecret[]|undefined){
+function connectionPreparations(db:DatabaseSync,rows:Row[],input:PreparedTavernConnectionSecret[]|undefined){
     try{validateConnectionSecrets(rows);}catch{invalid('tavernConnectionSecrets');}
     if(!rows.length){if(input?.length)invalid('tavernConnectionSecrets.preparation');return new Map<string,PreparedTavernConnectionSecret>();}
     if(!Array.isArray(input)||input.length!==rows.length)invalid('tavernConnectionSecrets.preparation');
     const prepared=new Map<string,PreparedTavernConnectionSecret>();
     for(const item of input){const row=object(item,'tavernConnectionSecrets.preparation');if(Object.keys(row).some(key=>!['connection_id','secret_cipher','key_endpoint','updated_at','version'].includes(key)))invalid('tavernConnectionSecrets.preparation');const plain=rows.find(value=>value.connection_id===row.connection_id);if(!plain||prepared.has(String(row.connection_id))||row.key_endpoint!==plain.key_endpoint||row.updated_at!==plain.updated_at||row.version!==plain.version||typeof row.secret_cipher!=='string'||row.secret_cipher.length>32768||Boolean(row.secret_cipher)!==Boolean(plain.api_key))invalid('tavernConnectionSecrets.preparation');
-        if(row.secret_cipher){try{const cipher=object(JSON.parse(row.secret_cipher),'cipher');if(Object.keys(cipher).some(key=>!['iv','tag','data'].includes(key))||typeof cipher.iv!=='string'||typeof cipher.tag!=='string'||typeof cipher.data!=='string'||Buffer.from(cipher.iv,'base64').length!==12||Buffer.from(cipher.tag,'base64').length!==16||!Buffer.from(cipher.data,'base64').length)invalid('cipher');}catch{invalid('tavernConnectionSecrets.cipher');}}
+        if(row.secret_cipher){
+            // 在目标实例验证密钥与具体连接的绑定，不能仅检查序列化后的字段形状。
+            const purpose='model:'+JSON.stringify([row.connection_id,row.key_endpoint]);
+            try{
+                if(volumeKey(db).open(purpose,row.secret_cipher)!==plain.api_key)invalid('cipher');
+            }catch{invalid('tavernConnectionSecrets.cipher');}
+        }
         prepared.set(String(row.connection_id),row as unknown as PreparedTavernConnectionSecret);
     }return prepared;
 }
@@ -451,7 +457,7 @@ function mergeBackup(db: DatabaseSync, value: unknown, observe?: (name:string,be
         });
     }
     if (downloadLines.size) invalid('manifest.downloadLines');
-    const encrypted=connectionPreparations(prepared.tavernConnectionSecrets??[],connectionSecrets);
+    const encrypted=connectionPreparations(db,prepared.tavernConnectionSecrets??[],connectionSecrets);
     const counts: Record<string, number> = {};
     const savepoint = `backup_${randomUUID().replaceAll('-', '')}`;
     db.exec(`SAVEPOINT ${savepoint}`);

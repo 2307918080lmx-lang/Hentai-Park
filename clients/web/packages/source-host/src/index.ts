@@ -12,6 +12,8 @@ import { isDeepStrictEqual, TextDecoder as HostTextDecoder } from 'node:util';
 import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
 import { Cookie, CookieJar } from 'tough-cookie';
 import {
+  // 旧插件提交的私有状态进入宿主缓存前移除已停用的字段。
+  stripRetiredFields,
   operationCapability,
   toAbortError,
   toPluginError,
@@ -1194,6 +1196,7 @@ export class SourceHost {
   private async native(source: string, manifest: PluginManifest, operation: string, args: Record<string, unknown>) {
     const state = await this.privateState(source);
     if (operation === 'persist') {
+      stripRetiredFields(source,args.data);
       state.data = args.data;
       await this.persistState(source);
       return null;
@@ -2419,6 +2422,7 @@ export class SourceHost {
     };
     if (options.includeAccounts) {
       if (value.data !== undefined) next.data = structuredClone(value.data);
+      stripRetiredFields(source,next.data);
       if (value.settings !== undefined) {
         if (!value.settings || typeof value.settings !== 'object' || Array.isArray(value.settings)) {
           throw new HostError('CONFIG', 'invalid private settings');

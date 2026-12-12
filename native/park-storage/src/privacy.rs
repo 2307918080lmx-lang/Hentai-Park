@@ -7,15 +7,26 @@ use ring::{
     rand::{SecureRandom, SystemRandom},
 };
 use std::{
+    collections::HashMap,
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::OnceLock,
+    sync::{LazyLock, OnceLock},
 };
 
 // 固定版本前缀与随机数将私有文件和可携带备份分开。
 const MAGIC: &[u8; 8] = b"HPSEC001";
 static KEY: OnceLock<[u8; 32]> = OnceLock::new();
+
+// 仅信任随本体编译的官方清单，下载的插件不能变更其他站点的数据清理规则。
+#[derive(serde::Deserialize)]
+struct StoreRules {
+    #[serde(rename = "retiredStoreFields")]
+    retired: HashMap<String, [String; 2]>,
+}
+
+static RULES: LazyLock<serde_json::Result<StoreRules>> =
+    LazyLock::new(|| serde_json::from_str(include_str!("../../../assets/sources/index.json")));
 
 fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "private_storage_unavailable")
@@ -90,6 +101,44 @@ fn context(path: &Path) -> Option<String> {
     (file == "pending_cookies.json").then(|| format!("{dir}/{file}"))
 }
 
+/// Windows 用 store，移动端和 Apple 用 data。只删除指定对象的退役字段，
+/// 保留令牌、账号标识和独立的专用账号。没有命中时不重新序列化。
+fn strip_retired(path: &Path, bytes: &mut Vec<u8>) -> io::Result<bool> {
+    let Some(name) = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_suffix(".json"))
+    else {
+        return Ok(false);
+    };
+    let parent = path
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|n| n.to_str());
+    let (source, store) = match parent {
+        Some("source_state") => (name, "store"),
+        Some("cookies" | "ie0_ps1") => return Ok(false),
+        _ => match name.strip_prefix("source_state_") {
+            Some(key) => (key, "data"),
+            None => return Ok(false),
+        },
+    };
+    let rules = RULES.as_ref().map_err(|_| invalid())?;
+    let Some([object, field]) = rules.retired.get(source) else {
+        return Ok(false);
+    };
+    let mut state: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+    let removed = state
+        .get_mut(store)
+        .and_then(|data| data.get_mut(object))
+        .and_then(serde_json::Value::as_object_mut)
+        .and_then(|entry| entry.remove(field));
+    if removed.is_some() {
+        *bytes = serde_json::to_vec(&state).map_err(|_| invalid())?;
+    }
+    Ok(removed.is_some())
+}
+
 pub fn encode(path: &Path, data: &[u8]) -> io::Result<Vec<u8>> {
     let Some(aad) = context(path) else {
         return Ok(data.to_vec());
@@ -97,11 +146,13 @@ pub fn encode(path: &Path, data: &[u8]) -> io::Result<Vec<u8>> {
     let mut nonce = [0u8; 12];
     random(&mut nonce)?;
     let mut body = data.to_vec();
+    // 恢复旧备份和旧插件再次写入都必须经过同一清理边界。
+    strip_retired(path, &mut body)?;
     crypt(device_key()?, &nonce, aad.as_bytes(), &mut body, true)?;
     Ok([MAGIC.as_slice(), &nonce, &body].concat())
 }
 
-pub fn decode(path: &Path, mut data: Vec<u8>) -> io::Result<Vec<u8>> {
+fn decrypt(path: &Path, mut data: Vec<u8>) -> io::Result<Vec<u8>> {
     if !data.starts_with(MAGIC) {
         return Ok(data);
     }
@@ -112,6 +163,12 @@ pub fn decode(path: &Path, mut data: Vec<u8>) -> io::Result<Vec<u8>> {
     let mut body = data.split_off(20);
     crypt(device_key()?, &data[8..], aad.as_bytes(), &mut body, false)?;
     Ok(body)
+}
+
+pub fn decode(path: &Path, data: Vec<u8>) -> io::Result<Vec<u8>> {
+    let mut bytes = decrypt(path, data)?;
+    strip_retired(path, &mut bytes)?;
+    Ok(bytes)
 }
 
 pub fn read(path: &Path) -> io::Result<Vec<u8>> {
@@ -160,7 +217,11 @@ pub fn migrate(root: &Path) -> io::Result<()> {
     for path in files {
         let raw = fs::read(&path)?;
         if raw.starts_with(MAGIC) {
-            decode(&path, raw)?;
+            // 已加密的旧版本也可能保留退役字段，仅在命中时重写。
+            let mut bytes = decrypt(&path, raw)?;
+            if strip_retired(&path, &mut bytes)? {
+                legacy.push(path);
+            }
         } else {
             serde_json::from_slice::<serde::de::IgnoredAny>(&raw).map_err(|_| invalid())?;
             legacy.push(path);
@@ -169,7 +230,8 @@ pub fn migrate(root: &Path) -> io::Result<()> {
     for path in legacy {
         // 临时文件放在根目录，进程意外中止时不会被 Cookie 解析器当作站点文件。
         let mut tmp = tempfile::NamedTempFile::new_in(root)?;
-        tmp.write_all(&encode(&path, &fs::read(&path)?)?)?;
+        let bytes = decrypt(&path, fs::read(&path)?)?;
+        tmp.write_all(&encode(&path, &bytes)?)?;
         tmp.as_file().sync_all()?;
         tmp.persist(&path)?;
         // 同步目标目录，确保原子替换已持久化。

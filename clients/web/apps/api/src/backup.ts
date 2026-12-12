@@ -5,6 +5,8 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 import { createHash,randomUUID } from 'node:crypto';
 import { gunzipSync, gzipSync } from 'node:zlib';
+// 导出旧插件的内存快照时也排除退役字段。
+import {stripRetiredFields} from '@hentai-park/source-contract';
 import { validateManifest,isSourceKey,sourceContract } from '@hentai-park/source-contract';
 import type {PluginManifest} from '@hentai-park/source-contract';
 import {normalizeConnectionEndpoint,validateConnectionSecrets} from './tavern-connections.js';
@@ -339,6 +341,7 @@ export function exportBackup(db: DatabaseSync, include: string[] = defaults, pri
                     let parsed = JSON.parse(String(value));
                     if (name === 'accounts') {
                         parsed = { ...object(parsed, 'account') };
+                        stripRetiredFields(String(row.source),parsed.data);
                         delete parsed.cookies;
                     }
                     result[key] = key === 'manifest_json'

@@ -5,6 +5,13 @@ import {open,readFile,realpath,stat,writeFile,rename,unlink,readdir} from 'node:
 import {join,resolve,relative,isAbsolute,sep} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 
+import {
+  // 只解析包含退役字段规则的站点状态。
+  retiredStoreFields,
+  // 清理历史记录以及尚未更新的插件写入的字段。
+  stripRetiredFields,
+} from '@hentai-park/source-contract';
+
 const prefix='hp1:';
 const bindings=new WeakMap<DatabaseSync,VolumeKey>();
 
@@ -22,6 +29,14 @@ export function volumeKey(db:DatabaseSync){
   return key;
 }
 
+// 旧库待恢复账号和宿主文件都使用 data 保存插件状态。
+function sanitized(purpose:string,value:string){
+  const source=/^(?:host|account_json):(.+)$/.exec(purpose)?.[1];
+  if(!source||!Object.hasOwn(retiredStoreFields,source))return value;
+  const state=JSON.parse(value);
+  return stripRetiredFields(source,state?.data)?JSON.stringify(state):value;
+}
+
 export class VolumeKey {
   constructor(private readonly master:Buffer){}
   bind(db:DatabaseSync){bindings.set(db,this);}
@@ -31,7 +46,7 @@ export class VolumeKey {
     const iv=randomBytes(12);
     const cipher=createCipheriv('aes-256-gcm',this.master,iv);
     cipher.setAAD(Buffer.from(purpose));
-    const bytes=Buffer.concat([iv,cipher.update(value,'utf8'),cipher.final(),cipher.getAuthTag()]);
+    const bytes=Buffer.concat([iv,cipher.update(sanitized(purpose,value),'utf8'),cipher.final(),cipher.getAuthTag()]);
     return prefix+bytes.toString('base64');
   }
 
@@ -125,8 +140,9 @@ export async function migrateHostFiles(root:string,key:VolumeKey){
     if(!entry.isFile())throw Error('invalid_private_file');
     const file=join(dir,entry.name),purpose='host:'+entry.name.slice(0,-5);
     const body=await readFile(file,'utf8');
-    if(body.startsWith(prefix)){key.open(purpose,body);continue;}
-    const parsed=JSON.parse(body);
+    const plain=body.startsWith(prefix)?key.open(purpose,body):body;
+    if(plain!==body&&sanitized(purpose,plain)===plain)continue;
+    const parsed=JSON.parse(plain);
     if(!parsed?.cookies)throw Error('invalid_private_state');
     if(!parsed.settingsUpdatedAt)parsed.settingsUpdatedAt=(await stat(file)).mtime.toISOString();
     const temp=file+'.'+randomUUID()+'.tmp';
@@ -163,9 +179,10 @@ export async function migrateDatabase(db:DatabaseSync,root:string,key:VolumeKey)
     for(const [table,field] of [['source_accounts','account_json'],['source_settings','settings_json']] as const){
       for(const row of db.prepare(`SELECT source,${field} FROM ${table}`).all()){
         const body=String(row[field]),purpose=field+':'+row.source;
-        if(body.startsWith(prefix)){key.open(purpose,body);continue;}
-        JSON.parse(body);
-        db.prepare(`UPDATE ${table} SET ${field}=? WHERE source=?`).run(key.seal(purpose,body),row.source!);
+        const plain=body.startsWith(prefix)?key.open(purpose,body):body;
+        if(plain!==body&&sanitized(purpose,plain)===plain)continue;
+        JSON.parse(plain);
+        db.prepare(`UPDATE ${table} SET ${field}=? WHERE source=?`).run(key.seal(purpose,plain),row.source!);
       }
     }
     db.exec('COMMIT');

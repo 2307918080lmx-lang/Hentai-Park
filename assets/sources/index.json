@@ -1,6 +1,7 @@
 {
   "name": "HentaiPark 官方源",
   "apiVersion": 2,
+  "retiredStoreFields": {"pica": ["credentials", "password"]},
   "sources": [
     {
       "key": "chub",

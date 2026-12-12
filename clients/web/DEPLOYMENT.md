@@ -18,7 +18,7 @@ Windows 本机运行时，可在安装 Node.js 后用 PowerShell 在个人目录
 node -e "require('node:fs').writeFileSync(process.argv[1], require('node:crypto').randomBytes(32), {flag:'wx'})" "$HOME\park-data.key"
 ```
 
-将文件的实际绝对路径填入 `clients/web/.env`。密钥单独离线备份，禁止提交或打包进镜像。密钥丢失后无法恢复站点凭据、模型密钥和加密自动备份。登录凭据 `AUTH_TOKEN` 和手动备份密码均不能替代卷外密钥。
+将文件的实际绝对路径填入 `clients/web/.env`，或在启动命令中设置 `WEB_DATA_KEY_FILE`。密钥单独离线备份，禁止提交或打包进镜像。密钥丢失后无法恢复站点凭据、模型密钥和加密自动备份。登录凭据 `AUTH_TOKEN` 和手动备份密码均不能替代卷外密钥。
 
 ## 首次迁移旧数据
 
@@ -37,13 +37,13 @@ node -e "require('node:fs').writeFileSync(process.argv[1], require('node:crypto'
 - 支持运行 Linux 容器的设备，以及带有 `docker compose` 命令的 Docker 环境。仓库的镜像构建流程面向 amd64 和 arm64。
 - 一个指向部署设备的域名，以及提供有效 HTTPS 证书的反向代理。
 
-以下命令使用 Linux / macOS / WSL 终端，在包含本版源码的仓库根目录执行。升级用户请先完成[停服、备份和空间检查](#首次迁移旧数据)。
+以下命令使用 Linux / macOS / WSL 终端，在包含本版源码的仓库根目录执行。沿用旧卷时请先完成[停服、备份和空间检查](#首次迁移旧数据)，继续使用原 Compose 项目名。若要在同一台服务器上试用本地未推送的分支，或保留原实例并改用全新数据卷，请直接按[独立部署本地分支](#独立部署本地分支)操作。
 
 ### 1. 获取配置
 
 首次部署且还没有 `clients/web/.env` 时，执行 `cp clients/web/.env.example clients/web/.env`。升级时保留现有文件。
 
-编辑 `clients/web/.env` 中对应的配置项，取消示例行开头的 `#`。请检查当前终端是否导出了同名变量，避免覆盖文件中的配置。
+编辑 `clients/web/.env` 中对应的配置项，取消示例行开头的 `#`。请检查当前终端是否导出了同名变量，避免覆盖文件中的配置。需保持原文件不变时，也可以像[全新切换](#全新切换)示例那样用 `env` 单次指定镜像和密钥路径。原地升级请始终沿用原项目名及已绑定的密钥。
 
 ```dotenv
 WEB_IMAGE=hentai-park-web:local
@@ -96,9 +96,70 @@ park.example.org {
 
 浏览器打开配置的 HTTPS 地址，输入 `AUTH_TOKEN` 解锁，按提示确认成年后即可使用，无需用户名。远程访问必须使用 HTTPS；默认的 `127.0.0.1:8787` 仅供反向代理连接，不是手机或其他电脑的访问地址。
 
+## 独立部署本地分支
+
+以下示例用 `gduniverse` 分支构建一份镜像，试运行和全新切换各用一个独立项目。先在服务器上用 `docker compose ls --all`、`docker volume ls` 和 `docker image ls` 确认示例项目名、数据卷和镜像标签未被原部署占用。已有同名卷时 Compose 会复用其中的数据，需要空卷时请另取项目名。新源码请放在原项目目录之外。
+
+### 传输源码并构建
+
+在本地仓库根目录确认需要的改动已提交到目标分支，再打包整个仓库。无需推送分支。归档只包含该分支已提交的文件，不含未提交的修改、本机 `.env` 和数据卷。
+
+```sh
+git status --short --branch
+git archive --format=tar.gz --output=../park-gduniverse.tar.gz refs/heads/gduniverse
+```
+
+用 SFTP 将 `park-gduniverse.tar.gz` 上传到服务器的独立工作目录。进入该目录，解压到新建的空目录。构建上下文必须是仓库根目录，镜像还需要 `native/`、`assets/` 和根目录的依赖清单。
+
+```sh
+mkdir park-gduniverse && tar -xzf park-gduniverse.tar.gz -C park-gduniverse && cd park-gduniverse
+docker build -f clients/web/Dockerfile -t hentai-park-web:gduniverse .
+```
+
+后续命令均在服务器上解压出的仓库根目录执行。单独构建镜像无需生产凭据或密钥。以下配置路径为示例，使用前替换为服务器上的实际绝对路径。
+
+### 同机试运行
+
+在源码目录外准备独立的测试配置和[测试密钥](#先准备卷外密钥)。按[配置表](#1-获取配置)填写测试配置，设置 `WEB_IMAGE=hentai-park-web:gduniverse`、`WEB_PORT=8788` 及测试专用的 `WEB_DATA_KEY_FILE`、`AUTH_TOKEN` 和 `WEB_ALLOWED_ORIGIN`。使用未导出同名变量的终端。测试项目 `park-gduniverse-test` 使用自己的卷 `park-gduniverse-test_park-data`，请勿挂载原卷或使用真实账号。
+
+```sh
+TEST_ENV=/absolute/path/to/park-gduniverse-test.env
+docker compose --env-file "$TEST_ENV" -p park-gduniverse-test -f clients/web/compose.yaml up -d --wait --no-build --pull never web
+docker compose --env-file "$TEST_ENV" -p park-gduniverse-test -f clients/web/compose.yaml ps
+curl -fsS http://127.0.0.1:8788/health
+```
+
+确认健康检查返回 `"ok":true`。如需用浏览器验收，请用独立的测试域名通过 [HTTPS 反向代理](#4-配置-https-并访问)访问宿主机端口 `8788`。试运行结束后只停止测试项目。
+
+```sh
+docker compose --env-file "$TEST_ENV" -p park-gduniverse-test -f clients/web/compose.yaml stop web
+```
+
+### 全新切换
+
+此流程只沿用原 `.env` 中的访问凭据、域名、端口等配置。新项目 `park-gduniverse` 首次启动会创建 `park-gduniverse_park-data`，原实例的账号、进度、下载和试运行数据均不会自动迁入。需要保留原数据时，改用[旧数据迁移流程](#首次迁移旧数据)。
+
+为新卷单独[生成并备份密钥](#先准备卷外密钥)，使用不同的文件名。先在原项目目录按原启动配置停止旧服务并确认端口已释放，保留原项目以便回退。回到新源码根目录，用 `--env-file` 指向原文件，命令行覆盖仅对本次调用生效。
+
+```sh
+ORIGINAL_ENV=/absolute/path/to/original/.env
+NEW_KEY=/absolute/path/to/keys/park-gduniverse.key
+env WEB_IMAGE=hentai-park-web:gduniverse WEB_DATA_KEY_FILE="$NEW_KEY" \
+  docker compose --env-file "$ORIGINAL_ENV" -p park-gduniverse -f clients/web/compose.yaml up -d --no-build --pull never web
+```
+
+默认沿用容器的 DNS 解析设置。仅在已确认需要抑制 AAAA 查询时，改用下列命令为该服务设置 `WEB_RES_OPTIONS=no-aaaa`。
+
+```sh
+env WEB_IMAGE=hentai-park-web:gduniverse WEB_DATA_KEY_FILE="$NEW_KEY" WEB_RES_OPTIONS=no-aaaa \
+  docker compose --env-file "$ORIGINAL_ENV" -p park-gduniverse -f clients/web/compose.yaml up -d --no-build --pull never web
+```
+
+用原端口检查 `/health`，再从原 HTTPS 地址解锁并确认应用可用。若反向代理也在 Docker 中，请确认它已连接到新项目的网络。后续查看状态、日志、重建或停止时保持相同的 `env`、`--env-file`、`-p` 和 `-f` 参数，只替换末尾的 Compose 子命令。需要回退时先停止新服务，再用原配置启动原项目并恢复代理指向。两个项目的数据互不合并。
+
 ## 更新与停止
 
-在原仓库目录使用原 Compose 项目停止服务。
+以下命令适用于使用默认项目名和 `clients/web/.env` 的部署。独立项目请沿用上节的配置和项目名。先在原仓库目录停止服务。
 
 ```sh
 docker compose --env-file clients/web/.env -f clients/web/compose.yaml stop web

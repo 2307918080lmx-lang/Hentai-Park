@@ -22,6 +22,16 @@ public static partial class NativeWindowHelper
     [LibraryImport("user32.dll")]
     internal static partial uint GetDoubleClickTime();
 
+    [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial int MessageBoxW(nint owner, string text, string caption, uint flags);
+
+    // 此时还没有可供 WinUI ContentDialog 附着的窗口，等用户确认后再退出应用。
+    internal static void ShowStartupError(string message, bool rightToLeft)
+    {
+        const uint iconError = 0x10, right = 0x80000, rtlReading = 0x100000;
+        MessageBoxW(0, message, "HentaiPark", iconError | (rightToLeft ? right | rtlReading : 0u));
+    }
+
     public static AppWindow GetAppWindow(Window window)
     {
         var hwnd = GetHwnd(window);

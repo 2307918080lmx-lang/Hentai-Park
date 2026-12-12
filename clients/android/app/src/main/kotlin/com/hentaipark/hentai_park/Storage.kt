@@ -11,6 +11,7 @@ import com.it_nomads.fluttersecurestorage.SecurePreferencesCallback
 import java.security.SecureRandom
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.concurrent.CompletableFuture
@@ -18,6 +19,8 @@ import java.util.concurrent.CompletableFuture
 import uniffi.park_ffi.setPrivateStorageKey
 import uniffi.park_ffi.ProgressStore
 import uniffi.park_ffi.RecoveryBrowser
+// 后台恢复任务按核心的存储错误类型决定是否重试。
+import uniffi.park_ffi.StorageException
 
 // 酒馆 API 密钥和本机数据密钥共用系统保险库，读取失败时保留原数据。
 internal suspend fun vault(context: Context): FlutterSecureStorage = suspendCancellableCoroutine { continuation ->
@@ -47,7 +50,14 @@ private object StorageKey {
 
 internal fun openLibrary(context: Context): ProgressStore {
     check(Looper.myLooper() != Looper.getMainLooper())
-    StorageKey.install(context)
+    try {
+        StorageKey.install(context)
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: Exception) {
+        // 密钥读取、写后校验或解码失败时停止开库，让前台和后台走已有的存储错误处理。
+        throw StorageException.IoFailure()
+    }
     return ProgressStore.openLibraryWithBrowser(context.filesDir.absolutePath, AndroidRecoveryBrowser)
 }
 

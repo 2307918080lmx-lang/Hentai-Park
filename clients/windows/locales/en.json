@@ -1,4 +1,5 @@
 {
+  "无法打开本地数据或加密密钥。请使用原设备上的 Windows 账户，检查数据目录权限后重试。请勿删除密钥文件。": "Unable to open local data or the encryption key. Use the original Windows account on the original device, check the data folder permissions, and try again. Do not delete the key file.",
   "密码加密": "Encrypt with a password",
   "备份密码": "Backup password",
   "确认备份密码": "Confirm backup password",

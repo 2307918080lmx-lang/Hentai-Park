@@ -15,6 +15,8 @@ services:
       DOWNLOAD_DIR: /data/downloads
       WEB_HTTP_PROXY: ${WEB_HTTP_PROXY:-}
       WEB_HTTP_PROXY_ALLOW_LOCAL: ${WEB_HTTP_PROXY_ALLOW_LOCAL:-false}
+      # 仅在服务端显式配置时传入解析器参数，保留系统默认行为。
+      RES_OPTIONS: ${WEB_RES_OPTIONS:-}
       WEB_ALLOW_FAKE_IP: ${WEB_ALLOW_FAKE_IP:-false}
       WEB_ALLOW_LOCAL_AI: ${WEB_ALLOW_LOCAL_AI:-false}
       AUTH_TOKEN: ${AUTH_TOKEN:?Set a strong instance credential}

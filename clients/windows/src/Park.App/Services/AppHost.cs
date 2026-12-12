@@ -62,7 +62,6 @@ public sealed class AppHost
         await Cookies.LoadAllAsync();
 
         Http = new ParkHttpService(Cookies);
-        Images = new ImagePipeline(Http);
 
         JsEngine = new WebViewJsEngine(
             Http,
@@ -70,6 +69,10 @@ public sealed class AppHost
             onPersist: (key, storeObj, flush) => Sources.HandleRuntimePersistAsync(key, storeObj, flush));
 
         Sources = new SourceManager(JsEngine, Http, Cookies);
+        // 图片默认请求头和解密参数只存在于插件真实清单，静态站点索引不包含这些字段。
+        Images = new ImagePipeline(Http, Sources.ReadImageManifestAsync, Sources.ResolveImageAsync);
+        Images.BrowserImage = (source, uri, headers, ct) =>
+            JsEngine.ReadBrowserImageAsync(source, uri, headers, Sources.HostWindowHandle, ct);
         await Sources.InitializeAsync();
         Subscriptions = new SubscriptionChecks(Database, Sources);
         Subscriptions.Start();

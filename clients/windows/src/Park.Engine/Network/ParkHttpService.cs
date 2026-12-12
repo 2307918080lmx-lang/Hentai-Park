@@ -364,7 +364,8 @@ public sealed class ParkHttpService : IDisposable
                 throw new SourceError("BLOCKED", "仅允许公网 HTTPS 443 媒体地址");
             var invoker = GetOrCreateSharedInvoker();
             using var req = new HttpRequestMessage(method, currentUri);
-            req.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
+            if (!currentHeaders.ContainsKey("User-Agent"))
+                req.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
             foreach (var (k, v) in currentHeaders)
                 req.Headers.TryAddWithoutValidation(k, v);
 

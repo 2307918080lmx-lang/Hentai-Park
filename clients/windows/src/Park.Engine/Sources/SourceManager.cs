@@ -16,6 +16,11 @@ namespace Park.Engine.Sources;
 
 public sealed class InstalledSourceRecord
 {
+    // 卡片可能在插件加载前取得静态清单。保留同版运行时的实际清单，供图片管线按站点读取。
+    internal sealed record ImageSource(string Script, SourceManifest Manifest);
+    internal volatile ImageSource? RuntimeImages;
+    internal readonly SemaphoreSlim ManifestProbe = new(1, 1);
+
     public required string Key { get; init; }
     public required string ScriptPath { get; set; }
     public required string ScriptSha256 { get; set; }
@@ -657,7 +662,9 @@ public sealed partial class SourceManager
     public async Task<IReadOnlyList<ChapterPage>> FetchChapterPagesAsync(string sourceKey, string workId, string chapterId, CancellationToken ct = default)
     {
         var rec = RequireSource(sourceKey);
-        var res = await InvokeRawAsync(rec, "chapter", [workId, chapterId], ct) as JsonObject
+        // 只保存章节身份，实际请求页面时再让同版脚本解析，避免提前访问整章。
+        var origin = new ChapterImageOrigin(sourceKey, rec.ScriptSha256, workId, chapterId);
+        var res = await InvokeRawAsync(rec, "chapter", [workId, chapterId], ct, expectedScript: origin.Script) as JsonObject
                   ?? throw new SourceError("PARSE", "章节数据无效");
 
         var pages = new List<ChapterPage>();
@@ -698,10 +705,50 @@ public sealed partial class SourceManager
                     fallbacks,
                     p["width"] is JsonValue wv && wv.TryGetValue<int>(out var wi) ? wi : null,
                     p["height"] is JsonValue hv && hv.TryGetValue<int>(out var hi) ? hi : null,
-                    transform));
+                    transform) { Origin = p["token"] is null ? null : origin });
             }
         }
         return pages;
+    }
+
+    // 输入页码从零开始。重取失效的地址时保留原始 token，让插件按 retry 选择新地址。
+    public async Task<ChapterPage> ResolveImageAsync(SourceManifest source, ChapterPage page, int retry, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (page.Origin is not { } origin || string.IsNullOrWhiteSpace(page.Token))
+            throw new SourceError("PARSE", "章节数据无效");
+        if (origin.Source != source.Key)
+            throw new SourceError("CONFIG", "站点脚本已更改，请重新打开资源");
+        var record = RequireSource(origin.Source);
+        var request = new
+        {
+            id = origin.WorkId,
+            chapterId = origin.ChapterId == "_" ? null : origin.ChapterId,
+            index = page.Index,
+            token = page.Token,
+            retry,
+        };
+        var result = await InvokeRawAsync(record, "resolveImage", [request], ct, expectedScript: origin.Script) as JsonObject;
+        ct.ThrowIfCancellationRequested();
+        if (!record.Enabled || record.ScriptSha256 != origin.Script || GetSource(origin.Source) != record)
+            throw new SourceError("CONFIG", "站点脚本已更改，请重新打开资源");
+        if (result?["url"] is not JsonValue value || !value.TryGetValue<string>(out var url) || string.IsNullOrWhiteSpace(url))
+            throw new SourceError("PARSE", "无效的图片地址");
+        // 插件首次可能给出高端口节点，交给图片管线请求换源，不能直接连接。换源后只接受 HTTPS 443。
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
+            (!uri.IsDefaultPort && (uri.Port < 1024 || retry != 0)) ||
+            uri.UserInfo.Length > 0 || uri.HostNameType != UriHostNameType.Dns ||
+            PublicAddressValidator.HostInDomains(uri.IdnHost, ["localhost", "local"]))
+            throw new SourceError("CONFIG", "无效的图片地址");
+
+        // 解析结果覆盖本页同名头，图片管线继续校验来源、过滤凭据并合并站点默认头。
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (page.Headers != null)
+            foreach (var header in page.Headers) headers[header.Key] = header.Value;
+        if (result["headers"] is JsonObject supplied)
+            foreach (var (name, header) in supplied)
+                if (header is JsonValue item && item.TryGetValue<string>(out var text)) headers[name] = text;
+        return page with { Url = url, Headers = headers };
     }
 
     public async Task<TextChapterData> FetchNovelChapterAsync(string sourceKey, string workId, string chapterId, CancellationToken ct = default)
@@ -791,14 +838,42 @@ public sealed partial class SourceManager
 
     public async Task<SourceManifest> ReadPluginManifestAsync(InstalledSourceRecord source, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         var hash = source.ScriptSha256;
         if (_probeManifests.TryGetValue(source.Key, out var cached) && cached.Hash == hash) return cached.Manifest;
-        var script = await File.ReadAllTextAsync(source.ScriptPath, ct).ConfigureAwait(false);
-        var probe = await _js.ProbeScriptAsync(script, HostWindowHandle, ct).ConfigureAwait(false);
-        if (probe.Key != source.Key || hash != source.ScriptSha256)
+
+        // 冷启从历史或收藏同时请求多张封面时，只为当前站点创建一次预览。
+        // 等待者可单独取消。首个请求取消后由下一个仍有效的请求接续。
+        await source.ManifestProbe.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (hash != source.ScriptSha256 || GetSource(source.Key) != source)
+                throw new SourceError("CONFIG", "站点脚本已更改，请重新打开资源");
+            if (_probeManifests.TryGetValue(source.Key, out cached) && cached.Hash == hash) return cached.Manifest;
+            var script = await File.ReadAllTextAsync(source.ScriptPath, ct).ConfigureAwait(false);
+            var probe = await _js.ProbeScriptAsync(script, HostWindowHandle, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (probe.Key != source.Key || hash != source.ScriptSha256 || GetSource(source.Key) != source)
+                throw new SourceError("CONFIG", "站点脚本已更改，请重新打开资源");
+            _probeManifests[source.Key] = (hash, probe.Manifest);
+            return probe.Manifest;
+        }
+        finally { source.ManifestProbe.Release(); }
+    }
+
+    // 插件初始化可能改变图片设置。优先使用当前运行时的结果，不用它覆盖设置页的独立探测清单。
+    public async Task<SourceManifest> ReadImageManifestAsync(SourceManifest source, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var record = RequireSource(source.Key);
+        var script = record.ScriptSha256;
+        SourceManifest? Loaded() => record.RuntimeImages is { } images && images.Script == script ? images.Manifest : null;
+        if (Loaded() is { } live) return live;
+        var preview = await ReadPluginManifestAsync(record, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (GetSource(source.Key) != record || record.ScriptSha256 != script)
             throw new SourceError("CONFIG", "站点脚本已更改，请重新打开资源");
-        _probeManifests[source.Key] = (hash, probe.Manifest);
-        return probe.Manifest;
+        return Loaded() ?? preview;
     }
 
     public JsonObject PluginSettings(string key) =>
@@ -960,6 +1035,7 @@ public sealed partial class SourceManager
                 throw new SourceError("CANCELLED", "已取消");
             expectedScript = resume.ScriptIdentity;
         }
+        var script = rec.ScriptSha256;
         string code;
         if (expectedScript is null) code = await File.ReadAllTextAsync(rec.ScriptPath, Encoding.UTF8, ct);
         else
@@ -978,9 +1054,16 @@ public sealed partial class SourceManager
             ["data"] = _sourceStore.TryGetValue(rec.Key, out var st) ? st.DeepClone() : new JsonObject(),
         };
 
+        void OnLoaded(SourceManifest manifest)
+        {
+            if (manifest.Key == rec.Key && rec.ScriptSha256 == script && GetSource(rec.Key) == rec)
+                rec.RuntimeImages = new InstalledSourceRecord.ImageSource(script, manifest);
+            loaded?.Invoke(manifest);
+        }
+
         try
         {
-            return await _js.InvokeAsync(rec.Key, code, state, method, args, HostWindowHandle, ct, loaded, review, expectedScript is not null,
+            return await _js.InvokeAsync(rec.Key, code, state, method, args, HostWindowHandle, ct, OnLoaded, review, expectedScript is not null,
                 resume, manualVerification);
         }
         catch (Exception ex)

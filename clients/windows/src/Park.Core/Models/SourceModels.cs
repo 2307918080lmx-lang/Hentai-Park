@@ -445,6 +445,9 @@ public sealed record WorkDetail(
 
 public sealed record PageTransform(string Type, int Segments);
 
+// 仅在本次章节读取期间使用，限制延迟图片标识只能交给生成它的原站脚本。
+public sealed record ChapterImageOrigin(string Source, string Script, string WorkId, string ChapterId);
+
 public sealed record ChapterPage(
     int Index,
     string? Url,
@@ -453,7 +456,11 @@ public sealed record ChapterPage(
     IReadOnlyList<string> Fallbacks,
     int? Width,
     int? Height,
-    PageTransform? Transform);
+    PageTransform? Transform)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ChapterImageOrigin? Origin { get; init; }
+}
 
 public sealed record TextChapterData(string Title, IReadOnlyList<string> Paragraphs)
 {

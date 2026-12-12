@@ -1,7 +1,24 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import { Button, StatusMessage } from '@hentai-park/design-system';
 import type { WorkTag } from '@hentai-park/domain-model';
-import { allPages, api, type ApiWork, type ReverseMatch } from '../api.js';
+import {
+  // 仅展示协议允许的错误码，未知异常不复制异常正文。
+  diagnosticCode,
+  // 从结构化诊断提取已验证的网络原因和上游状态。
+  toPluginError,
+} from '@hentai-park/source-contract';
+import {
+  // 反搜服务目录需要合并分页。
+  allPages,
+  // 聚合搜索和单站重试共用请求入口。
+  api,
+  // 搜索结果与访问缓存使用同一种作品结构。
+  type ApiWork,
+  // 按反搜服务归类图片匹配结果。
+  type ReverseMatch,
+  // 将错误码映射到现有本地化提示。
+  requestErrorMessage,
+} from '../api.js';
 import { SourceCatalog, SourceNames, navigateClick, searchSelectionQuery } from '../app/app-context.js';
 import { ContentShelf, categoryLabels } from '../browse-ui.js';
 import { CoverImage } from '../cover-image.js';
@@ -444,11 +461,49 @@ export function ReverseSearch({ navigate }: { navigate: (to: string) => void }) 
   );
 }
 
+type SearchStatus = { source: string; status: string; code?: string; details?: unknown };
 type SearchBatch = {
   items: ApiWork[];
-  sources: Array<{ source: string; status: string; code?: string }>;
+  sources: SearchStatus[];
   nextCursor?: string | null;
 };
+
+/** 同站的多个关键词、多个分页都可能失败。每站仅显示一次重试，保留不同的安全诊断。 */
+function searchFailures(statuses: SearchStatus[]) {
+  const failures = new Map<string, Set<string>>();
+  for (const status of statuses) {
+    if (status.status !== 'error' || status.code === 'CANCELLED') continue;
+    const code = diagnosticCode(status.code, 'UNKNOWN');
+    const details = toPluginError({ code, details: status.details }).details;
+    const reason = details?.reason;
+    const message = code === 'UNKNOWN' ? t('未知错误') : requestErrorMessage(code);
+    const label = [code, reason !== code && reason, details?.status].filter(Boolean).join(' · ');
+    const errors = failures.get(status.source) ?? new Set<string>();
+    errors.add(message + ' (' + label + ')');
+    failures.set(status.source, errors);
+  }
+  return failures;
+}
+
+/** 首次加载与重试使用相同的单站分页大小及查询条件，混合游标不能交给单站使用。 */
+async function queryGroup(
+  source: string,
+  params: Parameters<typeof api.search>[0],
+  signal: AbortSignal,
+): Promise<SearchBatch> {
+  const result = await api.search({ ...params, source, limit: 12 }, signal);
+  return {
+    items: result.items,
+    sources: Array.isArray(result.sources) ? result.sources : [],
+    nextCursor: result.page?.nextCursor,
+  };
+}
+
+function failedSource(source: string, error: unknown): SearchStatus {
+  const failure = error as { code?: string; details?: unknown } | null;
+  return { source, status: 'error', code: diagnosticCode(failure?.code, 'UNKNOWN'), details: failure?.details };
+}
+
 type SearchVisit = SearchBatch & { groups?: Map<string, SearchBatch> };
 const searchVisits = new Map<string, SearchVisit>();
 window.addEventListener('hp:session-rotated', () => searchVisits.clear());
@@ -518,7 +573,7 @@ export function SearchPage({
   const [view, setView] = useState(initialView);
   const [loadedResults, setResults] = useState<ApiWork[]>(previous?.items ?? []);
   const results = from || to ? loadedResults.filter(work => withinWorkDates(work, from, to)) : loadedResults;
-  const [sourceResults, setSourceResults] = useState<Array<{ source: string; status: string; code?: string }>>(
+  const [sourceResults, setSourceResults] = useState<SearchStatus[]>(
     previous?.sources ?? [],
   );
   const [loading, setLoading] = useState(false);
@@ -543,7 +598,7 @@ export function SearchPage({
     groupBatches.current = previous?.groups ?? new Map();
     if (previous) {
       setLoading(false);
-      return;
+      return () => abortRef.current?.abort();
     }
     let filters: WorkTag['filters'];
     try {
@@ -614,38 +669,32 @@ export function SearchPage({
       setLoading(true);
       setStreamingProgress({ done: 0, total: eligibleMultiSources.length });
       const accumulatedItems: ApiWork[] = [];
-      const accumulatedSources: Array<{ source: string; status: string; code?: string }> = [];
+      const accumulatedSources: SearchStatus[] = [];
       let idx = 0;
       let done = 0;
       const runWorker = async () => {
         while (idx < eligibleMultiSources.length && !controller.signal.aborted) {
           const src = eligibleMultiSources[idx++]!;
           try {
-            const res = await api.search(
+            const batch = await queryGroup(
+              src,
               {
                 query: initialQuery,
                 keywords,
                 filters,
                 scope: initialScope,
-                source: src,
                 ...parsedSelection,
-                limit: 12,
                 requestGeneration: current,
               },
               controller.signal,
             );
             if (controller.signal.aborted || current !== generation.current) return;
-            if (res.items?.length) accumulatedItems.push(...res.items);
-            const statuses = Array.isArray(res.sources) ? (res.sources as Array<{ source: string; status: string; code?: string }>) : [];
-            accumulatedSources.push(...statuses);
-            groupBatches.current.set(src, { items: res.items ?? [], sources: statuses, nextCursor: res.page?.nextCursor });
+            accumulatedItems.push(...batch.items);
+            accumulatedSources.push(...batch.sources);
+            groupBatches.current.set(src, batch);
           } catch (err) {
             if (controller.signal.aborted || current !== generation.current) return;
-            accumulatedSources.push({
-              source: src,
-              status: 'error',
-              code: (err as { code?: string })?.code ?? 'NETWORK',
-            });
+            accumulatedSources.push(failedSource(src, err));
           } finally {
             done++;
             if (!controller.signal.aborted && current === generation.current) {
@@ -663,7 +712,7 @@ export function SearchPage({
           setStreamingProgress(undefined);
         }
       });
-      return () => controller.abort();
+      return () => abortRef.current?.abort();
     }
 
     setLoading(true);
@@ -686,7 +735,7 @@ export function SearchPage({
         if (!controller.signal.aborted && current === generation.current) {
           const items = value.items ?? [];
           const sources = Array.isArray(value.sources)
-            ? (value.sources as Array<{ source: string; status: string; code?: string }>)
+            ? (value.sources as SearchStatus[])
             : [];
           saveVisit(searchKey, { items, sources, nextCursor: value.page?.nextCursor });
           setResults(items);
@@ -731,6 +780,48 @@ export function SearchPage({
   const repeatSearch = () => {
     searchVisits.delete(visitKey(initialFilters) ?? '');
     setExecution(value => value + 1);
+  };
+
+  const retrySource = async (source: string) => {
+    if (loading) return;
+    // 混合结果的游标绑定整个站点集合。打开独立结果页，返回时复用原集合及位置。
+    if (!grouped || !previous?.groups) {
+      if (source === initialSource && !initialCursor) repeatSearch();
+      else navigate(submitUrl(initialQuery, initialScope, source, '', initialLimit, 'grid')
+        + (initialFilters || dateParams.has('filters') ? '' : '&filters='));
+      return;
+    }
+    const key = ensureVisitKey(initialFilters);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setLoading(true);
+    setCancelled(false);
+    let batch: SearchBatch;
+    try {
+      batch = await queryGroup(source, {
+        query: initialQuery,
+        keywords: initialKeywords ? JSON.parse(initialKeywords) : undefined,
+        filters: initialFilters ? JSON.parse(initialFilters) : undefined,
+        scope: initialScope,
+        ...JSON.parse(selection),
+        requestGeneration: generation.current,
+      }, controller.signal);
+    } catch (error) {
+      // 重试仍失败时保留该站已成功的其他关键词结果及其游标。
+      const prior = previous.groups.get(source);
+      batch = { items: prior?.items ?? [], nextCursor: prior?.nextCursor, sources: [failedSource(source, error)] };
+    }
+    if (controller.signal.aborted) return;
+    setLoading(false);
+    if (visitKey(initialFilters) !== key || searchVisits.get(key) !== previous) return;
+    const groups = new Map(previous.groups);
+    groups.set(source, batch);
+    const items = [...groups.values()].flatMap(group => group.items);
+    const sources = [...previous.sources.filter(status => status.source !== source), ...batch.sources];
+    saveVisit(key, { items, sources, groups });
+    groupBatches.current = groups;
+    setResults(items);
+    setSourceResults(sources);
   };
 
   const executeOrNavigate = (to: string) => {
@@ -937,30 +1028,20 @@ export function SearchPage({
       </div>
 
       {cancelled ? <StatusMessage title={t('搜索已取消')}>{t('可以重新提交当前关键词。')}</StatusMessage> : null}
-      {sourceResults
-        .filter((source) => source.status === 'error')
-        .map((source) => (
+      {[...searchFailures(sourceResults)].map(([source, errors]) => (
           <StatusMessage
-            key={source.source}
+            key={source}
             tone="warning"
-            title={
-              sourceLabel(source.source) +
-              ' · ' +
-              (/AUTH|LOGIN/.test(source.code ?? '')
-                ? t('需要站点登录')
-                : /VERIF|CHALLENGE|CONFIRM|CLOUDFLARE/.test(source.code ?? '')
-                  ? t('需要站点验证')
-                  : t('站点查询失败'))
-            }
+            title={sourceLabel(source) + ' · ' + t('站点查询失败')}
           >
-            <span>{source.code ?? t('未知错误')}</span>
+            {[...errors].map(message => <span key={message}>{message}</span>)}
             <a
-              href={'/source/' + encodeURIComponent(source.source)}
-              onClick={(event) => navigateClick(event, navigate, '/source/' + encodeURIComponent(source.source))}
+              href={'/source/' + encodeURIComponent(source)}
+              onClick={(event) => navigateClick(event, navigate, '/source/' + encodeURIComponent(source))}
             >
               {t('查看站点')}
             </a>
-            <button className="chip" onClick={repeatSearch}>
+            <button className="chip" disabled={loading} onClick={() => void retrySource(source)}>
               {t('重新查询')}
             </button>
           </StatusMessage>

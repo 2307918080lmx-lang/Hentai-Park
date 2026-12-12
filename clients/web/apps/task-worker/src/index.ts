@@ -1055,6 +1055,11 @@ export class WorkerScheduler {
     private tickPromise?: Promise<void>;
     private subscriptionController?: AbortController;
     private subscriptionPromise?: Promise<void>;
+    // 手动检查是一次性授权，只在当前进程内对点选的订阅版本有效。
+    private readonly manualSubscriptions = new Map<string,number>();
+    requestSubscriptionCheck(id:string,version:number){
+        this.manualSubscriptions.set(id,version);
+    }
     private reconciled = false;
     private readonly owner: string;
     private readonly intervalMs: number;
@@ -1214,18 +1219,29 @@ export class WorkerScheduler {
         }
     }
     private async processSubscriptions() {
-        if(this.options.subscriptionSettings?.().enabled===false)return;
+        const automatic=this.options.subscriptionSettings?.().enabled!==false;
+        if(!automatic&&!this.manualSubscriptions.size)return;
         const poll = this.options.subscriptionAdapter?.fetch.bind(this.options.subscriptionAdapter) ?? this.options.pollSubscription;
         if (!poll)
             return;
         const nowMs = Date.now();
         const now = new Date(nowMs).toISOString();
         const hasLeaseCol = this.db.prepare('PRAGMA table_info(subscriptions)').all().some(col => (col as { name?: string }).name === 'lease_until');
-        const rows = this.db.prepare(
+        const rows = automatic ? this.db.prepare(
             hasLeaseCol
                 ? "SELECT * FROM subscriptions WHERE enabled=1 AND deleted_at IS NULL AND (next_due IS NULL OR next_due<=?) AND (lease_until IS NULL OR lease_until<=?) ORDER BY updated_at LIMIT 50"
                 : "SELECT * FROM subscriptions WHERE enabled=1 AND (next_due IS NULL OR next_due<=?) ORDER BY updated_at LIMIT 50"
-        ).all(...(hasLeaseCol ? [now, now] : [now])) as unknown as Array<Record<string, unknown>>;
+        ).all(...(hasLeaseCol ? [now, now] : [now])) as unknown as Array<Record<string, unknown>> : [];
+        if(this.manualSubscriptions.size){
+            // 单独按主键取出请求，避免排在自动检查前 50 项以外的目标无法执行。
+            const lookup=this.db.prepare('SELECT * FROM subscriptions WHERE subscription_id=? AND enabled=1 AND version=?');
+            for(const [id,version] of this.manualSubscriptions){
+                const row=lookup.get(id,version);
+                if(!row||row.deleted_at){this.manualSubscriptions.delete(id);continue;}
+                if(row.next_due&&String(row.next_due)>now||row.lease_until&&String(row.lease_until)>now)continue;
+                if(!rows.some(item=>item.subscription_id===id))rows.push(row);
+            }
+        }
         if (!rows.length) return;
 
         // Group by source: per-source serial execution, max 2 sources concurrently
@@ -1245,19 +1261,21 @@ export class WorkerScheduler {
                 while (nextQueue < queues.length && !this.stopping) {
                     const sourceRows = queues[nextQueue++]!;
                     for (const row of sourceRows) {
-                        // 同批任务可能跨越隐私切换，在领取下一个目标前重新读取设置。
-                        if (this.options.subscriptionSettings?.().enabled === false) return;
                         if (this.stopping || masterController.signal.aborted) break;
                         const subscriptionId = String(row.subscription_id);
+                        const manual=this.manualSubscriptions.get(subscriptionId)===Number(row.version);
+                        // 同批任务可能跨越隐私切换，只允许明确点选的目标继续。
+                        if(!manual&&this.options.subscriptionSettings?.().enabled===false)continue;
                         const controller = new AbortController();
                         const onMasterAbort = () => controller.abort(masterController.signal.reason);
                         masterController.signal.addEventListener('abort', onMasterAbort, { once: true });
                         try {
                             if (hasLeaseCol) {
                                 const leaseUntil = new Date(Date.now() + 5 * 60_000).toISOString();
-                                const claimed = this.db.prepare("UPDATE subscriptions SET lease_until=? WHERE subscription_id=? AND enabled=1 AND (lease_until IS NULL OR lease_until<=?)").run(leaseUntil, subscriptionId, new Date().toISOString());
+                                const claimed = this.db.prepare("UPDATE subscriptions SET lease_until=? WHERE subscription_id=? AND enabled=1 AND version=? AND (lease_until IS NULL OR lease_until<=?)").run(leaseUntil, subscriptionId, Number(row.version), new Date().toISOString());
                                 if (!Number(claimed.changes)) continue;
                             }
+                            if(manual)this.manualSubscriptions.delete(subscriptionId);
                             const saved=this.db.prepare('SELECT state_json FROM subscription_scan_state WHERE subscription_id=?').get(subscriptionId);
                             const input={...row,known_ids:this.db.prepare('SELECT content_id FROM subscription_seen WHERE subscription_id=?').all(subscriptionId).map(item=>String(item.content_id)),scan_state:saved?JSON.parse(String(saved.state_json)):undefined};
                             const observed = await abortable<readonly ObservedContent[]|SubscriptionBatch>(() => this.options.subscriptionAdapter ? this.options.subscriptionAdapter.fetch(input, { signal: controller.signal }) : poll(row), controller, this.options.subscriptionTimeoutMs ?? 60000);
@@ -1274,6 +1292,8 @@ export class WorkerScheduler {
                                     this.db.prepare('INSERT INTO subscription_scan_state VALUES(?,?) ON CONFLICT(subscription_id) DO UPDATE SET state_json=excluded.state_json').run(subscriptionId,JSON.stringify({items:batch.items,cursor:batch.cursor,context:batch.context,visited:batch.visited}));
                                     if (hasLeaseCol) this.db.prepare('UPDATE subscriptions SET next_due=?,lease_until=NULL WHERE subscription_id=?').run(new Date(Date.now()+1000).toISOString(),subscriptionId);
                                     else this.db.prepare('UPDATE subscriptions SET next_due=? WHERE subscription_id=?').run(new Date(Date.now()+1000).toISOString(),subscriptionId);
+                                    // 同一次检查可能分批翻页，完成或失败后不再放行。
+                                    if(manual)this.requestSubscriptionCheck(subscriptionId,Number(row.version));
                                     continue;
                                 }
                                 this.db.prepare('DELETE FROM subscription_scan_state WHERE subscription_id=?').run(subscriptionId);

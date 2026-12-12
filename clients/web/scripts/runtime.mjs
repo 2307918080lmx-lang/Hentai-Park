@@ -256,6 +256,7 @@ export async function createRuntime(config = {}) {
       authToken: secret,
       allowedOrigin: origin,
       notifyControl: (id) => scheduler.notifyControl(id),
+      requestSubscriptionCheck: (id, version) => scheduler.requestSubscriptionCheck(id, version),
       subscriptionIntervalMs: () => scheduler.subscriptionIntervalMs,
       workerStatus: () => (scheduler.isRunning ? 'ready' : 'stopped'),
       events,

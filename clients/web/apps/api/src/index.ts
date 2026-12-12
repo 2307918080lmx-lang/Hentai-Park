@@ -240,6 +240,8 @@ export interface ApiOptions extends SessionOptions {
     sessionMode?: 'local' | 'server';
     workerStatus?: () => unknown;
     subscriptionIntervalMs?:()=>number;
+    // 只为本次明确点击的目标及版本放行手动检查。
+    requestSubscriptionCheck?:(id:string,version:number)=>void;
     catalog?: SourceCatalog; sourceOperations?: SourceOperations; events?: EventEmitter; runtimeDiagnostics?: () => unknown; notifyControl?: (taskId: string) => void; diagnosticsLogger?: DiagnosticsLogger;
 }
 export function buildApp(db = new AppDatabase(), media = new MediaProxy(), options: ApiOptions = {}): FastifyInstance {
@@ -689,7 +691,25 @@ export function buildApp(db = new AppDatabase(), media = new MediaProxy(), optio
         }
         else
             db.db.prepare('UPDATE subscriptions SET enabled=0,next_due=NULL,deleted_at=updated_at,updated_at=?,version=version+1 WHERE subscription_id=?').run(now, id); appendEvent(db, 'subscription.updated', 'subscription', id, { subscriptionId: id, keepEvents }); return { subscriptionId: id, deleted: true, eventsPreserved: keepEvents, requestId: request.id }; }); });
-        router.post('/subscriptions/:id/check', async (request, reply) => {if(!catalog)throw unavailable('source host unavailable'); const id = stringValue((request.params as Query).id, 'id', 4096); const body = bodyObject(request.body, true); return idempotent(db, request, reply, 'subscriptions.check', body, { id }, () => { const subscription=db.db.prepare('SELECT enabled FROM subscriptions WHERE subscription_id=? AND deleted_at IS NULL').get(id);if(!subscription)throw notFound('Subscription not found');if(!subscription.enabled)throw conflict('Enable subscription before checking'); const now = new Date().toISOString(); db.db.prepare('UPDATE subscriptions SET next_due=?,updated_at=? WHERE subscription_id=?').run(now, now, id); appendEvent(db, 'subscription.updated', 'subscription', id, { subscriptionId: id }); return { subscriptionId: id, status: 'queued', requestId: request.id }; }, 202); });
+        router.post('/subscriptions/:id/check',async(request,reply)=>{
+            if(!catalog)throw unavailable('source host unavailable');
+            const id=stringValue((request.params as Query).id,'id',4096);
+            const body=bodyObject(request.body,true);
+            let version:number|undefined;
+            const result=idempotent(db,request,reply,'subscriptions.check',body,{id},()=>{
+                const subscription=db.db.prepare('SELECT enabled,version FROM subscriptions WHERE subscription_id=? AND deleted_at IS NULL').get(id);
+                if(!subscription)throw notFound('Subscription not found');
+                if(!subscription.enabled)throw conflict('Enable subscription before checking');
+                version=Number(subscription.version);
+                const now=new Date().toISOString();
+                db.db.prepare('UPDATE subscriptions SET next_due=?,updated_at=? WHERE subscription_id=?').run(now,now,id);
+                appendEvent(db,'subscription.updated','subscription',id,{subscriptionId:id});
+                return {subscriptionId:id,status:'queued',requestId:request.id};
+            },202);
+            // 事务成功且不是相同请求重放时才通知调度器。
+            if(version!==undefined)options.requestSubscriptionCheck?.(id,version);
+            return result;
+        });
         registerEvents(router, db, request=>sessions.valid(request),options.events);
         router.post('/events/read',async(request,reply)=>{const body=bodyObject(request.body),eventIds=body.eventIds;if(!Array.isArray(eventIds)||!eventIds.length||eventIds.length>500||eventIds.some(id=>typeof id!=='string'||!id||id.length>128))throw bad('eventIds is invalid');return idempotent(db,request,reply,'events.read',body,{eventIds},()=>{const unread=(eventIds as string[]).filter(id=>!db.db.prepare('SELECT 1 FROM event_read_states WHERE event_id=?').get(id));const result=markContentRead(db.db,eventIds as string[]),subscriptions=new Map<string,string[]>();for(const id of unread){const rows=db.db.prepare('SELECT subscription_id FROM subscription_events WHERE event_id=? UNION SELECT subscription_id FROM subscription_event_targets WHERE event_id=?').all(id,id);for(const row of rows){const key=String(row.subscription_id),ids=subscriptions.get(key)??[];ids.push(id);subscriptions.set(key,ids);}}for(const [subscriptionId,readEventIds]of subscriptions)appendEvent(db,'subscription.contentSeen','subscription',subscriptionId,{subscriptionId,readEventIds});return {...result,requestId:request.id};});});
         const readMergedSettings = (): Row => {

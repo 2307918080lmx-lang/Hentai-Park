@@ -701,7 +701,10 @@ export function encodeParkbak(webBackup: Row): Buffer {
         },
         webBackup,
     };
-    return gzipSync(Buffer.from(JSON.stringify(parkbak), 'utf8'));
+    // 通用书库与 Web 分区可能重复收录作品，归档解压后也必须满足导入上限。
+    const payload=Buffer.from(JSON.stringify(parkbak),'utf8');
+    if(payload.length>128*1024*1024)throw Object.assign(new Error('Backup too large'),{statusCode:413,code:'BAD_REQUEST',causeCategory:'validation'});
+    return gzipSync(payload);
 }
 
 /** Decode either a gzip `.parkbak` (Android or Web) or a JSON Web backup into a normalized Web backup object. */

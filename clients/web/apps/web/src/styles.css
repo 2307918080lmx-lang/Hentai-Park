@@ -662,6 +662,9 @@ html .nav-link.active,html .tab.active { background:var(--navigation-selected);c
 .tavern-conversation { display: flex; flex-direction: column; min-height: 520px; height: min(800px,calc(100dvh - 200px)); margin-top: 0; background: var(--browse-surface); border: 1px solid var(--browse-border); border-radius: 16px; position: relative; overflow: hidden; }
 .tavern-chat-header { display: flex; justify-content: space-between; align-items: center; padding: 16px 20px; gap: 12px; border-bottom: 1px solid var(--browse-border); }
 .tavern-chat-header h3 { margin: 0 0 4px; }
+.tavern-chat-header > div { min-width: 0; overflow-wrap: anywhere; }
+.tavern-chat-header p { font-size: 0.8125rem; line-height: 1.35; margin: 4px 0 0; }
+.tavern-chat-header > button { flex-shrink: 0; align-self: flex-start; }
 .tavern-chat-header span { color: var(--browse-muted); font-size: 12px; }
 .tavern-conversation .tavern-messages { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 24px; margin: 0; list-style: none; }
 .tavern-messages li { max-width: 72ch; margin-bottom: 24px; padding: 0; border: 0; background: transparent; line-height: 1.75; } .tavern-messages li[data-role="user"] { margin-inline-start: auto; max-width: 85%; padding: 12px 16px; background: var(--control-hover); border-radius: 16px 16px 4px 16px; } .tavern-messages li > strong { font-size: 12px; color: var(--browse-muted); } .tavern-messages li > p { margin: 6px 0 0; }

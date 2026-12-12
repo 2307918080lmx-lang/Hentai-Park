@@ -239,6 +239,15 @@ input, textarea { caret-color: var(--control-accent); }
 .short-video-stage + .status { margin-block-start: 20px; }
 .game-surface > img { display: block; margin-block-end: 16px; }
 .source-login-frame { margin-block-end: 16px; }
+.adaptive-sheet:has(.source-login-controls) h2 { overflow-wrap: anywhere; }
+.adaptive-sheet .source-login-controls form + .action-row { margin-block: 12px 0; }
+.verification-actions { width: 100%; }
+.verification-actions .action-row { justify-content: flex-end; margin: 0; }
+.verification-actions p[role="status"] { margin: 0 0 8px; }
+.pagination:has([role="status"]) { align-items: center; flex-wrap: wrap; }
+@media (min-width: 840px) {
+  .adaptive-sheet:has(.source-login-controls) { max-width: min(1002px, calc(100vw - 48px)); max-height: calc(100dvh - 48px); }
+}
 .source-login-controls + .settings-panel { margin-block-start: 20px; }
 .chip + .work-grid, .chip + .source-feed { margin-block-start: 16px; }
 .chip + .shelf-carousel { margin-block-start: 16px; }

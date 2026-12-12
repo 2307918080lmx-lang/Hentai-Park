@@ -237,11 +237,10 @@ impl SourceCatalog {
             if meta["key"] != key {
                 return Err(Error::Config);
             }
-            fs::write(
-                tmp.path().join(format!("source_state_{key}.json")),
-                serde_json::to_vec(&state).map_err(|_| Error::Storage)?,
-            )
-            .map_err(|_| Error::Storage)?;
+            let path = tmp.path().join(format!("source_state_{key}.json"));
+            let bytes = serde_json::to_vec(&state).map_err(|_| Error::Storage)?;
+            fs::write(&path, park_storage::privacy::encode(&path, &bytes).map_err(|_| Error::Storage)?)
+                .map_err(|_| Error::Storage)?;
         }
         let scope = domains(&preview.manifest);
         let host = Rc::new(NativeHost::open(

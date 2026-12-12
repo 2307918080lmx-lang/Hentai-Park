@@ -108,6 +108,7 @@ public static class PublicAddressValidator
         {
             addresses = await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception)
         {
             throw CreateNetworkError(host, "DNS", "域名解析失败");

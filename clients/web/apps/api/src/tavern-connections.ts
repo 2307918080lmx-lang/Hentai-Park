@@ -1,6 +1,7 @@
-import {createCipheriv,createDecipheriv,randomBytes,randomUUID} from 'node:crypto';
-import {mkdir,open,readFile} from 'node:fs/promises';
-import {resolve,join} from 'node:path';
+// 模型密钥使用卷外密钥加密，绑定连接和服务地址，避免跨连接复用。
+// 取得当前实例的加密能力，不再在数据卷中创建密钥。
+import {volumeKey} from './data-key.js';
+import {randomUUID} from 'node:crypto';
 import type {DatabaseSync} from 'node:sqlite';
 import {contentError,contentObject,contentText} from './content-model.js';
 import {tavernSettings} from './tavern-prompt.js';
@@ -10,15 +11,16 @@ function secret(value:unknown){const key=contentText(value,4096,true);if(/[\u000
 export function validateConnectionSecrets(input:unknown){if(!Array.isArray(input)||input.length>1000)throw contentError('BAD_REQUEST',400);const ids=new Set<string>();return input.map(value=>{const row=contentObject(value),id=contentText(row.connection_id,128),key=secret(row.api_key),endpoint=key?normalizeConnectionEndpoint(row.key_endpoint):row.key_endpoint===''?'':normalizeConnectionEndpoint(row.key_endpoint);if(ids.has(id)||key&&!endpoint.startsWith('https:')||!Number.isSafeInteger(row.version)||Number(row.version)<1||typeof row.updated_at!=='string'||!Number.isFinite(Date.parse(row.updated_at)))throw contentError('BAD_REQUEST',400);ids.add(id);return {connection_id:id,api_key:key,key_endpoint:endpoint,updated_at:row.updated_at,version:Number(row.version)};});}
 /** One independent encrypted credential store; plugin accounts and ordinary settings never hold model keys. */
 export class TavernConnections{
- private master?:Promise<Buffer>;private readonly directory:string;
- constructor(private readonly db:DatabaseSync,directory:string,private readonly allowLoopback=false){this.directory=resolve(directory);}
- async ready(){await this.key();}
- private key(){return this.master??=this.loadKey();}
- private async loadKey(){await mkdir(this.directory,{recursive:true});const path=join(this.directory,'key');try{const key=await readFile(path);if(key.length!==32)throw contentError('CONFIG',500);return key;}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;if(Number(this.db.prepare("SELECT COUNT(*) n FROM tavern_connections WHERE secret_cipher<>''").get()?.n)>0)throw contentError('CONFIG',500);}
-  const key=randomBytes(32);try{const file=await open(path,'wx',0o600);try{await file.writeFile(key);await file.sync();}finally{await file.close();}return key;}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;const existing=await readFile(path);if(existing.length!==32)throw contentError('CONFIG',500);return existing;}
+ constructor(private readonly db:DatabaseSync,private readonly allowLoopback=false){}
+ async ready(){volumeKey(this.db);}
+ private async encrypt(id:string,endpoint:string,value:string){
+   return value?volumeKey(this.db).seal('model:'+JSON.stringify([id,endpoint]),value):'';
  }
- private async encrypt(id:string,endpoint:string,value:string){if(!value)return '';const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',await this.key(),iv);cipher.setAAD(Buffer.from(JSON.stringify([id,endpoint])));const bytes=Buffer.concat([cipher.update(value,'utf8'),cipher.final()]);return JSON.stringify({iv:iv.toString('base64'),tag:cipher.getAuthTag().toString('base64'),data:bytes.toString('base64')});}
- private async decrypt(id:string,endpoint:string,encoded:string){if(!encoded)return '';try{const row=contentObject(JSON.parse(encoded)),iv=Buffer.from(contentText(row.iv,128),'base64'),tag=Buffer.from(contentText(row.tag,128),'base64'),data=Buffer.from(contentText(row.data,16384),'base64');if(iv.length!==12||tag.length!==16)throw contentError();const cipher=createDecipheriv('aes-256-gcm',await this.key(),iv);cipher.setAAD(Buffer.from(JSON.stringify([id,endpoint])));cipher.setAuthTag(tag);return secret(Buffer.concat([cipher.update(data),cipher.final()]).toString('utf8'));}catch{throw contentError('CONFIG',500);}}
+ private async decrypt(id:string,endpoint:string,encoded:string){
+   if(!encoded)return '';
+   try{return secret(volumeKey(this.db).open('model:'+JSON.stringify([id,endpoint]),encoded));}
+   catch{throw contentError('CONFIG',500);}
+ }
  private row(id:string){const row=this.db.prepare('SELECT * FROM tavern_connections WHERE connection_id=?').get(id);if(!row)throw contentError('NOT_FOUND',404);return row;}
  private present(row:Row){return {connectionId:row.connection_id,endpoint:row.endpoint,model:row.model,temperature:row.temperature,maxTokens:row.max_tokens,contextTokens:row.context_tokens,systemPrompt:String(row.system_prompt??''),hasKey:!!row.secret_cipher&&row.key_endpoint===row.endpoint,usable:this.allowLoopback||!String(row.endpoint).startsWith('http:'),updatedAt:row.updated_at,version:row.version};}
  list(){return this.db.prepare('SELECT * FROM tavern_connections ORDER BY updated_at DESC').all().map(row=>this.present(row));}

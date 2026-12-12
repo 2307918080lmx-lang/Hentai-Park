@@ -205,7 +205,8 @@ private fun ChatPane(store:ProgressStore,prefs:ReaderPreferences,chat:TavernChat
         }
         Text(doc.getString("title"),style=MaterialTheme.typography.headlineSmall)
         if(doc.has("parentId")) Text(prefs.tr("分支会话"))
-        Text(prefs.tr(if(prefs.incognito)"无痕模式下此会话不会保存。" else "消息和角色设定会发送到你配置的 AI 服务。"))
+        TavernRecipientNotice(prefs, conversation=true)
+        if (prefs.incognito) Text(prefs.tr("无痕模式下此会话不会保存。"))
         LazyColumn(Modifier.weight(1f),state=list){
             items(messages.length()){i->
                 val m=messages.getJSONObject(i)

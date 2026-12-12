@@ -1,4 +1,38 @@
 import Foundation
+#if os(macOS) || os(iOS)
+import Security
+
+// 系统备份不可迁移本机密钥。首次解锁后允许后台订阅和下载读取站点状态。
+private func openPrivateStorage() throws {
+    let account: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "ParkCore") + ".site-storage",
+        kSecAttrAccount as String: "v1"
+    ]
+    var query = account
+    query[kSecReturnData as String] = true
+    var item: CFTypeRef?
+    var status = SecItemCopyMatching(query as CFDictionary, &item)
+    if status == errSecItemNotFound {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        var record = account
+        record[kSecValueData as String] = Data(bytes)
+        record[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        status = SecItemAdd(record as CFDictionary, nil)
+        // 并发窗口可能已抢先写入，重新读取获胜的那一份，绝不覆盖已有项。
+        if status == errSecSuccess || status == errSecDuplicateItem {
+            status = SecItemCopyMatching(query as CFDictionary, &item)
+        }
+    }
+    guard status == errSecSuccess, let key = item as? Data else {
+        throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+    }
+    try setPrivateStorageKey(key: key)
+}
+#endif
 
 public extension Notification.Name {
     static let parkReaderModeChanged = Notification.Name("ParkReaderModeChanged")
@@ -323,13 +357,13 @@ public actor ProgressSession {
         }
     }
 
-    public func createBackup(library: Bool, settings: Bool, sources: Bool, credentials: Bool) async throws {
+    public func createBackup(library: Bool, settings: Bool, sources: Bool, credentials: Bool, password: String?) async throws {
         guard library || settings || sources else { throw CocoaError(.coderInvalidValue) }
         let folder = backupFolder.path
         let stamp = backupTimestamp()
         _ = try await run { store, request in
             try store.createBackup(directory: folder, timestamp: stamp, scope: sources && credentials ? .withCredentials : .manual,
-                                  library: library, settings: settings, sources: sources, request: request)
+                                  library: library, settings: settings, sources: sources, password: password, request: request)
         }
     }
 
@@ -380,6 +414,7 @@ public actor ProgressSession {
     public static func open(directory: URL) async throws -> ProgressSession {
         let store = try await Task.detached {
             #if os(macOS) || os(iOS)
+            try openPrivateStorage()
             return try ProgressStore.openLibraryWithBrowser(supportDirectory: directory.path, browser: SiteCookieRecovery())
             #else
             return try ProgressStore.openLibrary(supportDirectory: directory.path)

@@ -47,13 +47,19 @@ public static class WorkDetailAndReadersViews
 
         var revealBlockedTemporarily = false;
 
-        async Task LoadDetailAsync()
+        async Task LoadDetailAsync(SiteVerification? resume = null)
         {
+            // 验证后重读仍属于当前详情页，关闭标签时撤销未完成的请求。
+            using var request = new CancellationTokenSource();
+            void Leave(object sender, RoutedEventArgs e) => request.Cancel();
+            if (resume != null) stageHost.Unloaded += Leave;
             try
             {
                 var srcRec = AppHost.Instance.Sources.GetSource(initialWork.Source);
-                var detail = openedDetail ?? await AppHost.Instance.Sources.FetchDetailAsync(initialWork.Source, initialWork.Id, initialWork,
-                    review: (page, replay, token) => SiteReview.ShowAsync(stageHost, hostWindow, page, replay, token));
+                var detail = openedDetail ?? await AppHost.Instance.Sources.FetchDetailAsync(initialWork.Source, initialWork.Id, initialWork, request.Token,
+                    review: (page, replay, token) => SiteReview.ShowAsync(stageHost, hostWindow, page, replay, token),
+                    resume: resume, manualVerification: true);
+                request.Token.ThrowIfCancellationRequested();
                 var isFav = await AppHost.Instance.Library.IsFavoriteAsync(detail.Item.Source, detail.Item.Id);
                 var chProgress = await AppHost.Instance.Library.GetChapterProgressAsync(detail.Item.Source, detail.Item.Id);
                 var recentHist = await AppHost.Instance.Library.GetWorkHistoryAsync(detail.Item);
@@ -513,15 +519,19 @@ public static class WorkDetailAndReadersViews
                     stageHost.Children.Add(scroll);
                 });
             }
-            catch (Exception)
+            catch (Exception) when (request.IsCancellationRequested) { }
+            catch (Exception error)
             {
                 stageHost.DispatcherQueue.TryEnqueue(() =>
                 {
                     stageHost.Children.Clear();
-                    var retry = ParkKit.PrimaryButton(L.Tr("重试"), "\uE72C", () => _ = LoadDetailAsync());
-                    stageHost.Children.Add(ParkKit.EmptyState("\uE783", L.Tr("加载失败"), $"{initialWork.Title} · {initialWork.Source}", retry));
+                    var verify = VerificationView.Action(error, LoadDetailAsync);
+                    var retry = verify ?? ParkKit.PrimaryButton(L.Tr("重试"), "\uE72C", () => _ = LoadDetailAsync());
+                    var message = verify == null ? L.Tr("加载失败") : L.Tr("站点验证暂未完成");
+                    stageHost.Children.Add(ParkKit.EmptyState("\uE783", message, $"{initialWork.Title} · {initialWork.Source}", retry));
                 });
             }
+            finally { stageHost.Unloaded -= Leave; }
         }
 
         _ = LoadDetailAsync();

@@ -1,4 +1,16 @@
 {
+  "无法打开本地数据或加密密钥。请使用原设备上的 Windows 账户，检查数据目录权限后重试。请勿删除密钥文件。": "No se pudieron abrir los datos locales o la clave de cifrado. Usa la cuenta de Windows y el dispositivo originales, comprueba los permisos de la carpeta de datos y vuelve a intentarlo. No elimines el archivo de la clave.",
+  "密码加密": "Cifrar con contraseña",
+  "备份密码": "Contraseña de la copia",
+  "确认备份密码": "Confirmar contraseña",
+  "两次输入的密码不一致": "Las contraseñas no coinciden",
+  "未加密的备份可被他人直接读取。": "Cualquiera con el archivo puede leer una copia sin cifrar.",
+  "备份密码（本机或未加密备份留空）": "Contraseña (dejar en blanco para copias locales o sin cifrar)",
+  "密码或本机密钥不匹配，或备份文件无效。": "La contraseña o clave local es incorrecta, o la copia no es válida.",
+  "请输入密码": "Introduce una contraseña",
+  "请妥善保管密码，遗失后无法恢复备份。": "Guarda la contraseña. Sin ella no se puede restaurar la copia.",
+  "包括 Cookie、令牌、私有数据和敏感请求头。部分站点可能需要重新验证。": "Incluye cookies, tokens, datos privados y cabeceras confidenciales. Algunos sitios pueden requerir otra verificación.",
+  "登录信息会发送给原站，登录会话会保存在本机。": "Tus datos de acceso se envían al sitio original. La sesión se guarda en este dispositivo.",
   "自定义 User-Agent": "User-Agent personalizado",
   "自定义请求头（JSON 对象）": "Cabeceras de solicitud personalizadas (objeto JSON)",
   "导入本站 Cookie（name=value; …）": "Importar cookies del sitio (name=value; …)",
@@ -90,5 +102,8 @@
   "页面预览": "Vista previa de página",
   "打开相册": "Abrir álbum de fotos",
   "媒体": "Contenido multimedia",
-  "内容分类": "Clasificación de contenidos"
+  "内容分类": "Clasificación de contenidos",
+  "正在加载": "Cargando",
+  "完成并重试": "Finalizar y reintentar",
+  "请在原站完成验证后再重试": "Completa la verificación en el sitio y vuelve a intentarlo."
 }

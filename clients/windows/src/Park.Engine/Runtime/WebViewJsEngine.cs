@@ -7,6 +7,8 @@ using Microsoft.Web.WebView2.Core;
 using Park.Core.Configuration;
 using Park.Core.Diagnostics;
 using Park.Core.Models;
+// 仅解析声明式访问确认规则，交互由用户在独立窗口层完成。
+using Park.Engine.Access;
 using Park.Engine.Network;
 using Park.Engine.Security;
 
@@ -43,13 +45,23 @@ public sealed class WebViewJsEngine : IAsyncDisposable
     private readonly TaskFactory? _ui = SynchronizationContext.Current is null ? null
         : new TaskFactory(CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskContinuationOptions.None,
             TaskScheduler.FromCurrentSynchronizationContext());
+    // 图片控制器独立于插件池。UI 线程登记正在创建、排队及读取的任务，退出时等控制器释放。
+    private readonly Dictionary<CancellationTokenSource, TaskCompletionSource> _browserImages = new();
     private nint _parent;
     private bool NeedsDispatch => _ui is not null && Environment.CurrentManagedThreadId != _ownerThread;
 
     public void ChangeParent(nint parent)
     {
         _parent = parent;
+        _ = CancelBrowserImagesAsync();
         foreach (var runtime in _pool.Values) runtime.ChangeParent(parent);
+    }
+
+    private Task CancelBrowserImagesAsync()
+    {
+        var pending = _browserImages.ToArray();
+        foreach (var (lifetime, _) in pending) lifetime.Cancel();
+        return Task.WhenAll(pending.Select(pair => pair.Value.Task));
     }
 
     private readonly ConcurrentDictionary<string, IsolatedSourceRuntime> _pool = new(StringComparer.Ordinal);
@@ -62,6 +74,34 @@ public sealed class WebViewJsEngine : IAsyncDisposable
         _http = http;
         _cookies = cookies;
         _onPersist = onPersist;
+    }
+
+    // 图片缓存未命中时可能来自后台线程。离屏浏览器与插件控制器共用同一 UI 线程和环境。
+    public async Task<byte[]> ReadBrowserImageAsync(SourceManifest source, Uri address,
+        IReadOnlyDictionary<string, string> headers, nint parent, CancellationToken ct)
+    {
+        if (NeedsDispatch)
+            return await _ui!.StartNew(() => ReadBrowserImageAsync(source, address, headers, parent, ct), ct).Unwrap();
+        if (_disposed || _suspended) throw new SourceError("CANCELLED", "应用正在关闭");
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _browserImages.Add(lifetime, released);
+        try
+        {
+            var env = await EnsureEnvironmentAsync();
+            lifetime.Token.ThrowIfCancellationRequested();
+            var response = await BrowserRead.GetAsync(env, _parent == 0 ? parent : _parent, _cookies, source,
+                address, 20_000, headers, lifetime.Token);
+            if (response.Status is < 200 or >= 300)
+                throw new SourceError("HTTP", "站点返回 HTTP {status}",
+                    new Dictionary<string, string> { ["status"] = response.Status.ToString() }, status: response.Status);
+            return Convert.FromBase64String(response.Body);
+        }
+        finally
+        {
+            _browserImages.Remove(lifetime);
+            released.TrySetResult();
+        }
     }
 
     public async Task<string> GetRuntimeHashAsync(CancellationToken ct = default)
@@ -144,9 +184,10 @@ public sealed class WebViewJsEngine : IAsyncDisposable
         object?[] args,
         nint hostWindowHandle,
         CancellationToken ct = default,
-        Action<SourceManifest>? loaded = null, ReviewSitePage? review = null, bool requireCurrentScript = false)
+        Action<SourceManifest>? loaded = null, ReviewSitePage? review = null, bool requireCurrentScript = false,
+        SiteVerification? resume = null, bool manualVerification = false)
     {
-        if (NeedsDispatch) return await _ui!.StartNew(() => InvokeAsync(sourceKey, scriptCode, initialState, method, args, hostWindowHandle, ct, loaded, review, requireCurrentScript), ct).Unwrap();
+        if (NeedsDispatch) return await _ui!.StartNew(() => InvokeAsync(sourceKey, scriptCode, initialState, method, args, hostWindowHandle, ct, loaded, review, requireCurrentScript, resume, manualVerification), ct).Unwrap();
         if (_disposed || _suspended) throw new SourceError("CANCELLED", "应用正在关闭");
         await EvictIdleOrOverflowAsync();
 
@@ -172,13 +213,14 @@ public sealed class WebViewJsEngine : IAsyncDisposable
         if (requireCurrentScript && !runtime.MatchesScript(scriptCode))
             throw new SourceError("CONFIG", "站点脚本已更改，请重新打开资源");
         loaded?.Invoke(runtime.Manifest);
-        return await runtime.InvokeMethodAsync(method, args, ct, review);
+        return await runtime.InvokeMethodAsync(method, args, ct, review, resume, manualVerification);
     }
 
     public async Task SuspendAsync()
     {
         if (NeedsDispatch) { await _ui!.StartNew(SuspendAsync).Unwrap(); return; }
         _suspended = true;
+        await CancelBrowserImagesAsync();
         foreach (var rt in _pool.Values)
             await rt.WaitPendingBridgeCallsAsync();
     }
@@ -216,6 +258,7 @@ public sealed class WebViewJsEngine : IAsyncDisposable
     {
         if (NeedsDispatch) { await _ui!.StartNew(() => DisposeAsync().AsTask()).Unwrap(); return; }
         _disposed = true;
+        await CancelBrowserImagesAsync();
         foreach (var (key, runtime) in _pool.ToArray())
         {
             await runtime.DisposeAsync();
@@ -269,9 +312,16 @@ internal sealed class IsolatedSourceRuntime : IAsyncDisposable
     private readonly Func<string, JsonObject, bool, Task>? _onPersist;
     private readonly ConcurrentDictionary<Task, byte> _bridgeTasks = new();
 
-    private sealed class Invocation(CancellationToken token)
+    private sealed class Invocation(CancellationToken token, string operation, SiteVerification? resume)
     {
         public CancellationToken Token { get; } = token;
+        public string Operation { get; } = operation;
+        public bool ManualVerification { get; init; }
+        public SiteVerification? Resume { get; } = resume;
+        public Uri? FinalPage { get; set; }
+        public bool Challenge { get; set; }
+        public bool SuccessfulPage { get; set; }
+        public string? UserAgent { get; set; }
         public Uri? ReadAddress { get; set; }
         public string? ReadMethod { get; set; }
         public int Requests { get; set; }
@@ -438,13 +488,18 @@ internal sealed class IsolatedSourceRuntime : IAsyncDisposable
         _appliedSettings = json;
     }
 
-    public async Task<JsonNode?> InvokeMethodAsync(string method, object?[] args, CancellationToken ct, ReviewSitePage? review)
+    public async Task<JsonNode?> InvokeMethodAsync(string method, object?[] args, CancellationToken ct, ReviewSitePage? review, SiteVerification? resume, bool manualVerification)
     {
         LastUsedUtc = DateTimeOffset.UtcNow;
-        using var operation = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token, _cookies.Session(_sourceKey));
+        var session = _cookies.Session(_sourceKey);
+        if (resume != null && resume.Session != session) throw new SourceError("CANCELLED", "已取消");
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token, session);
         operation.Token.ThrowIfCancellationRequested();
         var invocation = Guid.NewGuid().ToString("N");
-        var scope = new Invocation(operation.Token);
+        var scope = new Invocation(operation.Token, method, resume) {
+            Replaying = resume != null,
+            ManualVerification = manualVerification && SiteVerification.IsPublicRead(method)
+        };
         _invocations.Add(invocation, scope);
         try
         {
@@ -460,7 +515,22 @@ internal sealed class IsolatedSourceRuntime : IAsyncDisposable
             }
 
             try { return await Evaluate(); }
-            catch (SourceError error) when (review != null && error.Code == "CONFIRM_REQUIRED" &&
+            // 让调用先结束，聚合搜索的其他站点无需等待用户。仅接受本次真实请求的同源页面。
+            catch (SourceError error) when (scope.ManualVerification && resume == null && _scriptDigest != null &&
+                scope.Requests == 1 && scope.ReadAddress is {} originalRead && scope.FinalPage is {} finalPage &&
+                error.Code is "CONFIRM_REQUIRED" or "CLOUDFLARE" &&
+                (scope.Challenge || (scope.SuccessfulPage && Uri.TryCreate(error.Url, UriKind.Absolute, out var gate) &&
+                    (gate == finalPage || gate == originalRead) &&
+                    AccessChallengeEngine.ParseConfirmation(Manifest.RawManifest["network"] as JsonObject) != null)))
+            {
+                operation.Token.ThrowIfCancellationRequested();
+                throw new SourceError(error.Code, error.RawMessage, error.Params, error.Status, diagnostics: error.Diagnostics)
+                {
+                    Verification = new SiteVerification(_sourceKey, method, originalRead, scope.ReadMethod!, finalPage,
+                        scope.UserAgent, !scope.Challenge, session, Convert.ToHexStringLower(_scriptDigest))
+                };
+            }
+            catch (SourceError error) when (resume == null && review != null && error.Code == "CONFIRM_REQUIRED" &&
                 Uri.TryCreate(error.Url, UriKind.Absolute, out var page) && page.Scheme == "https" &&
                 page.IsDefaultPort && page.UserInfo.Length == 0 && PublicAddressValidator.HostInDomains(page.IdnHost, Manifest.Domains))
             {
@@ -628,7 +698,7 @@ internal sealed class IsolatedSourceRuntime : IAsyncDisposable
             throw new SourceError("BLOCKED", "访问受限");
         var cancellation = scope?.Token ?? _lifetime.Token;
         cancellation.ThrowIfCancellationRequested();
-        Uri? originalRead = null;
+        Uri? originalRead = null, browserTarget = null;
         if (scope != null)
         {
             var method = payload.TryGetProperty("method", out var verb) ? verb.GetString()?.ToUpperInvariant() : "GET";
@@ -636,19 +706,54 @@ internal sealed class IsolatedSourceRuntime : IAsyncDisposable
                 .Any(k => payload.TryGetProperty(k, out var value) && value.ValueKind != JsonValueKind.Null);
             Uri.TryCreate(payload.GetProperty("url").GetString(), UriKind.Absolute, out var address);
             scope.Requests++;
-            if (scope.Replaying && (!readOnly || scope.Requests != 1 || address != scope.ReadAddress || method != scope.ReadMethod))
+            if (scope.Resume is { } verified &&
+                !verified.CanReplay(_sourceKey, scope.Operation, method, address, scope.Requests, readOnly))
                 throw new SourceError("BLOCKED", "访问受限");
+            if (scope.Replaying && scope.Resume == null && (!readOnly || scope.Requests != 1 || address != scope.ReadAddress || method != scope.ReadMethod))
+                throw new SourceError("BLOCKED", "访问受限");
+            if (readOnly && method == "GET") browserTarget = address;
             if (!scope.Replaying)
             {
                 originalRead = readOnly ? address : null;
                 scope.ReadMethod = method;
             }
         }
-        var resp = await _http.SendSourceRequestAsync(_sourceKey, domains, mode, payload, cancellation,
-            replay: scope?.Replaying == true);
+        // 只在公开读取上下文内接收显式的浏览器 GET。验证重放继续受上面的次数和地址校验约束。
+        ParkHttpResponse resp;
+        if (scope != null && SiteVerification.IsPublicRead(scope.Operation) &&
+            browserTarget != null && BrowserRead.IsPublicPage(Manifest, browserTarget, payload) &&
+            _http.SiteRequestHeaders?.Invoke(_sourceKey).Count is not > 0)
+        {
+            var timeout = payload.TryGetProperty("timeout", out var ms) && ms.TryGetInt32(out int value)
+                ? Math.Clamp(value, 1000, 120_000) : 20_000;
+            resp = await BrowserRead.GetAsync(_env, _controller!.ParentWindow, _cookies, Manifest, browserTarget, timeout, null, cancellation);
+        }
+        else
+            resp = await _http.SendSourceRequestAsync(_sourceKey, domains, mode, payload, cancellation,
+                replay: scope?.Replaying == true);
+        // 最多恢复一次。再次遇到挑战时直接报告，避免共享运行时对 403 再请求一次。
+        if (scope?.Resume != null && SiteVerification.IsChallenge(resp.Status,
+            resp.Headers.GetValueOrDefault("content-type"), resp.Headers.GetValueOrDefault("cf-mitigated"), resp.Body))
+            throw new SourceError("CONFIRM_REQUIRED", "站点验证暂未完成", status: resp.Status);
         if (scope != null && originalRead != null && Uri.TryCreate(resp.FinalUrl, UriKind.Absolute, out var final) &&
             originalRead.GetLeftPart(UriPartial.Authority) == final.GetLeftPart(UriPartial.Authority))
+        {
             scope.ReadAddress = originalRead;
+            if (scope.ManualVerification && !resp.CrossedOrigin && scope.Requests == 1 &&
+                originalRead.Scheme == "https" && originalRead.IsDefaultPort && originalRead.UserInfo.Length == 0 &&
+                final.UserInfo.Length == 0 && final.HostNameType == UriHostNameType.Dns &&
+                PublicAddressValidator.HostInDomains(final.IdnHost, domains))
+            {
+                scope.FinalPage = final;
+                scope.SuccessfulPage = resp.Status is >= 200 and < 300;
+                scope.UserAgent = resp.UserAgent;
+                scope.Challenge = SiteVerification.IsChallenge(resp.Status,
+                    resp.Headers.GetValueOrDefault("content-type"), resp.Headers.GetValueOrDefault("cf-mitigated"), resp.Body);
+                // 已确认的验证页直接交回界面，避免共享运行时二次请求占用重读次数。
+                if (scope.Challenge)
+                    throw new SourceError("CONFIRM_REQUIRED", "站点验证暂未完成", status: resp.Status, url: resp.FinalUrl);
+            }
+        }
         return new
         {
             status = resp.Status,

@@ -14,7 +14,7 @@ impl SourceState {
             return Err(Error::Config);
         }
         let file = root.join(format!("source_state_{key}.json"));
-        let mut snapshot = match std::fs::read(&file) {
+        let mut snapshot = match park_storage::privacy::read(&file) {
             Ok(data) => serde_json::from_slice(&data).map_err(|_| Error::Storage)?,
             Err(e) if e.kind() == ErrorKind::NotFound => json!({"data":{},"settings":{}}),
             Err(_) => return Err(Error::Storage),
@@ -59,7 +59,9 @@ impl SourceState {
     fn replace(&mut self, next: Value, call: &Invocation) -> Result<(), Error> {
         let dir = self.file.parent().ok_or(Error::Storage)?;
         let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|_| Error::Storage)?;
-        serde_json::to_writer(&mut temp, &next).map_err(|_| Error::Storage)?;
+        let bytes = serde_json::to_vec(&next).map_err(|_| Error::Storage)?;
+        let sealed = park_storage::privacy::encode(&self.file, &bytes).map_err(|_| Error::Storage)?;
+        temp.write_all(&sealed).map_err(|_| Error::Storage)?;
         temp.flush()
             .and_then(|_| temp.as_file().sync_all())
             .map_err(|_| Error::Storage)?;

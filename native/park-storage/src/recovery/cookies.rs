@@ -77,7 +77,7 @@ impl Partition {
                         .map_err(|_| StorageError::InvalidJournal)?;
                     current.insert(
                         format!("ie0_ps1/{name}"),
-                        fs::read_to_string(entry.path()).map_err(|_| StorageError::IoFailure)?,
+                        crate::privacy::read_text(&entry.path()).map_err(|_| StorageError::IoFailure)?,
                     );
                 }
             }
@@ -131,7 +131,9 @@ impl Partition {
             // 暂存放在分区外，进程中止不会在 Cookie 文件名空间留下半个 JSON。
             let mut temp =
                 tempfile::NamedTempFile::new_in(root).map_err(|_| StorageError::IoFailure)?;
-            temp.write_all(contents.as_bytes())
+            let bytes = crate::privacy::encode(&partition.join(key), contents.as_bytes())
+                .map_err(|_| StorageError::IoFailure)?;
+            temp.write_all(&bytes)
                 .and_then(|_| temp.as_file().sync_all())
                 .map_err(|_| StorageError::IoFailure)?;
             temp.persist(partition.join(key))

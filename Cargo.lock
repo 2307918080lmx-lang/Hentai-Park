@@ -1719,6 +1719,7 @@ dependencies = [
  "park-domain",
  "psl",
  "regex",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",

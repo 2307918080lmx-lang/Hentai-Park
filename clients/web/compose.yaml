@@ -1,6 +1,6 @@
 services:
   web:
-    image: ${WEB_IMAGE:-drdon1234/hentai-park:latest}
+    image: ${WEB_IMAGE:-hentai-park-web:local}
     build:
       context: ../..
       dockerfile: clients/web/Dockerfile
@@ -10,10 +10,13 @@ services:
       WEB_SESSION_MODE: server
       HOST: 0.0.0.0
       PORT: '8787'
+      WEB_DATA_KEY_FILE: /run/secrets/park-data-key
       DATA_DIR: /data
       DOWNLOAD_DIR: /data/downloads
       WEB_HTTP_PROXY: ${WEB_HTTP_PROXY:-}
       WEB_HTTP_PROXY_ALLOW_LOCAL: ${WEB_HTTP_PROXY_ALLOW_LOCAL:-false}
+      # 仅在服务端显式配置时传入解析器参数，保留系统默认行为。
+      RES_OPTIONS: ${WEB_RES_OPTIONS:-}
       WEB_ALLOW_FAKE_IP: ${WEB_ALLOW_FAKE_IP:-false}
       WEB_ALLOW_LOCAL_AI: ${WEB_ALLOW_LOCAL_AI:-false}
       AUTH_TOKEN: ${AUTH_TOKEN:?Set a strong instance credential}
@@ -22,5 +25,11 @@ services:
       - '127.0.0.1:${WEB_PORT:-8787}:8787'
     volumes:
       - park-data:/data
+      - type: bind
+        source: ${WEB_DATA_KEY_FILE:?Set the path to a 32-byte external data key}
+        target: /run/secrets/park-data-key
+        read_only: true
+        bind:
+          create_host_path: false
 volumes:
   park-data:

@@ -1,3 +1,4 @@
+// 加载插件并在隔离环境中执行宿主请求。确认地址随对应调用的错误交由宿主核验。
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { getQuickJS, type QuickJSHandle } from 'quickjs-emscripten';
@@ -318,7 +319,8 @@ async function load() {
               status: error?.status,
               retryable: error?.retryable,
               diagnostics: error?.diagnostics,
-              confirmationUrl: p.pathName === 'resolveGameResource' && error?.code === 'CONFIRM_REQUIRED'
+              // 公开读取的确认地址由宿主核对实际请求与站点声明，不直接发给界面。
+              confirmationUrl: ['resolveGameResource','feed','search','searchLink','metadataSearch','detail','metadataDetail','voiceDirectory'].includes(p.pathName) && error?.code === 'CONFIRM_REQUIRED'
                 && typeof error.url === 'string' && error.url.length <= 8192 ? error.url : undefined,
               details: error?.details,
             },

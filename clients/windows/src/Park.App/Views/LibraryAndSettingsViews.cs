@@ -715,18 +715,24 @@ public static class LibraryAndSettingsViews
     public static FrameworkElement CreateSourceManageView(Action<InstalledSourceRecord> onOpenSource)
     {
         var c = ParkTheme.Current;
-        var stack = new StackPanel { Spacing = 18, Padding = new Thickness(24, 18, 24, 36), MaxWidth = 960 };
+        // 让列表和标题共同使用滚动区的可用宽度，避免高缩放下受限宽居中影响而裁掉右侧开关。
+        var stack = new StackPanel { Spacing = 18, Padding = new Thickness(24, 18, 24, 36) };
 
         var header = new Grid { ColumnSpacing = 10 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(ParkKit.SerifHeader(L.Tr("站点管理"), 26));
+        header.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        header.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var title = ParkKit.SerifHeader(L.Tr("站点管理"), 26);
+        var probeTools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        header.Children.Add(title);
+        header.Children.Add(probeTools);
 
         var statusBanner = new TextBlock
         {
             FontSize = 12.5,
             Foreground = c.Primary,
+            TextWrapping = TextWrapping.Wrap,
             Visibility = Visibility.Collapsed,
         };
 
@@ -755,12 +761,14 @@ public static class LibraryAndSettingsViews
                 meta.Children.Add(new TextBlock
                 {
                     Text = $"{s.Manifest.Name} ({L.DomainDisplayName(s.Manifest.Category)})",
+                    TextWrapping = TextWrapping.Wrap,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = c.OnSurface,
                 });
                 meta.Children.Add(new TextBlock
                 {
                     Text = $"{s.Key} · v{s.Manifest.Version}{latencyTag}",
+                    TextWrapping = TextWrapping.Wrap,
                     FontFamily = ParkTheme.MonoFont,
                     FontSize = 11.5,
                     Foreground = c.OnSurfaceVariant,
@@ -821,8 +829,7 @@ public static class LibraryAndSettingsViews
             catch { statusBanner.Text = L.Tr("加载失败"); }
             finally { probe = null; cancelProbe.Visibility = Visibility.Collapsed; }
         });
-        Grid.SetColumn(speedBtn, 1);
-        header.Children.Add(speedBtn);
+        probeTools.Children.Add(speedBtn);
 
         var resetOrderBtn = ParkKit.TonalButton(L.Tr("恢复原显示顺序"), "\uE777", onClick: () =>
         {
@@ -830,8 +837,7 @@ public static class LibraryAndSettingsViews
             statusBanner.Visibility = Visibility.Collapsed;
             RebuildList();
         });
-        Grid.SetColumn(resetOrderBtn, 2);
-        header.Children.Add(resetOrderBtn);
+        probeTools.Children.Add(resetOrderBtn);
 
         filterBox.TextChanged += (_, _) => RebuildList();
         stack.Unloaded += (_, _) => probe?.Cancel();
@@ -895,6 +901,32 @@ public static class LibraryAndSettingsViews
             }));
         }
 
+        // 按本地化文本和当前字号的自然宽度排布。空间不足时先给标题独占一行，再按组纵排按钮。
+        void ArrangeTools()
+        {
+            double width = header.ActualWidth;
+            if (width <= 0) return;
+            var unconstrained = new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity);
+            title.Measure(unconstrained);
+            foreach (var tools in new[] { probeTools, orderTools, domainTools })
+            {
+                double required = 0;
+                foreach (var button in tools.Children.Where(child => child.Visibility == Visibility.Visible))
+                {
+                    button.Measure(unconstrained);
+                    if (required > 0) required += tools.Spacing;
+                    required += button.DesiredSize.Width;
+                }
+                tools.Orientation = required <= width ? Orientation.Horizontal : Orientation.Vertical;
+                if (tools != probeTools) continue;
+                bool sameRow = title.DesiredSize.Width + header.ColumnSpacing + required <= width;
+                Grid.SetColumn(probeTools, sameRow ? 1 : 0);
+                Grid.SetRow(probeTools, sameRow ? 0 : 1);
+                Grid.SetColumnSpan(probeTools, sameRow ? 1 : 2);
+                header.RowSpacing = sameRow ? 0 : 8;
+            }
+        }
+        stack.SizeChanged += (_, _) => ArrangeTools();
         stack.Children.Add(header);
         stack.Children.Add(orderTools);
         stack.Children.Add(domainTools);
@@ -902,7 +934,12 @@ public static class LibraryAndSettingsViews
         stack.Children.Add(filterBox);
         stack.Children.Add(listContainer);
         RebuildList();
-        return new ScrollViewer { Content = stack };
+        return new ScrollViewer
+        {
+            Content = stack,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            HorizontalScrollMode = ScrollMode.Disabled,
+        };
     }
 
     private static Expander DiscoveryInterests()
@@ -1256,7 +1293,25 @@ public static class LibraryAndSettingsViews
         var bookCheck=new CheckBox {Content=L.Tr("书库"),IsChecked=true};
         var appCheck=new CheckBox {Content=L.Tr("应用设置"),IsChecked=true};
         var sourceCheck=new CheckBox {Content=L.Tr("站点列表与站点设置"),IsChecked=true};
-        var credentialWarning=new TextBlock {Text=L.Tr("包含 Cookie、Token、插件私有数据和站点验证状态。文件未加密，请妥善保管；过期或绑定设备的会话可能需要重新验证。"),TextWrapping=TextWrapping.Wrap,Visibility=Visibility.Collapsed};
+        var encrypted = new CheckBox { Content = L.Tr("密码加密"), IsChecked = true };
+        var exportKey = new PasswordBox { Header = L.Tr("备份密码") };
+        var confirmKey = new PasswordBox { Header = L.Tr("确认备份密码") };
+        var warning = new TextBlock { Text = L.Tr("未加密的备份可被他人直接读取。"),
+            TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        var keepPassword = new TextBlock { Text = L.Tr("请妥善保管密码，遗失后无法恢复备份。"), TextWrapping = TextWrapping.Wrap };
+        var credentialNote = new TextBlock { Text = L.Tr("包括 Cookie、令牌、私有数据和敏感请求头。部分站点可能需要重新验证。"),
+            TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        includeCredsCheck.Checked += (_, _) => { credentialNote.Visibility = Visibility.Visible; encrypted.IsChecked = true; encrypted.IsEnabled = false; };
+        includeCredsCheck.Unchecked += (_, _) => { credentialNote.Visibility = Visibility.Collapsed; encrypted.IsEnabled = true; };
+        encrypted.Checked += (_, _) => {
+            keepPassword.Visibility = exportKey.Visibility = confirmKey.Visibility = Visibility.Visible;
+            warning.Visibility = Visibility.Collapsed;
+        };
+        encrypted.Unchecked += (_, _) => {
+            exportKey.Password = confirmKey.Password = "";
+            keepPassword.Visibility = exportKey.Visibility = confirmKey.Visibility = Visibility.Collapsed;
+            warning.Visibility = Visibility.Visible;
+        };
         var backupFeedback = new TextBlock { FontSize = 12.5, Foreground = c.Primary, TextWrapping = TextWrapping.Wrap };
 
         var exportBtn = ParkKit.PrimaryButton(L.Tr("导出 .parkbak 备份"), "\uEDE1", async () =>
@@ -1265,11 +1320,20 @@ public static class LibraryAndSettingsViews
             exporting=true;
             try
             {
+                bool protect = encrypted.IsChecked == true || includeCredsCheck.IsChecked == true;
+                if (protect && (exportKey.Password.Length == 0 || exportKey.Password != confirmKey.Password))
+                {
+                    backupFeedback.Text = exportKey.Password.Length == 0 ? L.Tr("请输入密码") : L.Tr("两次输入的密码不一致");
+                    return;
+                }
                 var path = await AppHost.Instance.Backups.WriteToDirectoryAsync(
                     AppPaths.BackupsDir,
                     new BackupOptions(bookCheck.IsChecked==true,appCheck.IsChecked==true,sourceCheck.IsChecked==true,
-                        sourceCheck.IsChecked==true&&includeCredsCheck.IsChecked==true));
+                        sourceCheck.IsChecked==true&&includeCredsCheck.IsChecked==true),
+                    protect ? exportKey.Password : null);
                 includeCredsCheck.IsChecked=false;
+                exportKey.Password = confirmKey.Password = "";
+                encrypted.IsChecked = true;
                 backupFeedback.Text = L.Tr("备份已导出至：{path}", new Dictionary<string, object?> { ["path"] = path });
                 await backupCatalog.Refresh();
             }
@@ -1280,7 +1344,6 @@ public static class LibraryAndSettingsViews
         void RefreshScope(){
             includeCredsCheck.IsEnabled=sourceCheck.IsChecked==true;
             if(!includeCredsCheck.IsEnabled)includeCredsCheck.IsChecked=false;
-            credentialWarning.Visibility=includeCredsCheck.IsChecked==true?Visibility.Visible:Visibility.Collapsed;
             exportBtn.IsEnabled=bookCheck.IsChecked==true||appCheck.IsChecked==true||sourceCheck.IsChecked==true;
         }
         foreach(var option in new[]{bookCheck,appCheck,sourceCheck,includeCredsCheck}){
@@ -1297,11 +1360,12 @@ public static class LibraryAndSettingsViews
                 picker.FileTypeFilter.Add(".parkbak");
                 var file = await picker.PickSingleFileAsync();
                 if (file is null) return;
-                if(!await LocalBackupCatalog.ConfirmRestore(backupFeedback.XamlRoot,file.Name))return;
-                await AppHost.Instance.Backups.RestoreAsync(file.Path);
+                var restore = await LocalBackupCatalog.ConfirmRestore(backupFeedback.XamlRoot,file.Name);
+                if (!restore.Accepted) return;
+                await AppHost.Instance.Backups.RestoreAsync(file.Path, restore.Password);
                 backupFeedback.Text = L.Tr("恢复完成");
             }
-            catch(Park.Native.Bindings.StorageException.InvalidBackup){backupFeedback.Text=L.Tr("备份数据无效");}
+            catch(Park.Native.Bindings.StorageException.InvalidBackup){backupFeedback.Text=L.Tr("密码或本机密钥不匹配，或备份文件无效。");}
             catch(Exception){backupFeedback.Text=L.Tr("操作失败，请重试");}
             finally{picking=false;}
         });
@@ -1310,7 +1374,12 @@ public static class LibraryAndSettingsViews
         backupRow.Children.Add(new TextBlock{Text=L.Tr("备份内容")});
         backupRow.Children.Add(bookCheck);backupRow.Children.Add(appCheck);backupRow.Children.Add(sourceCheck);
         backupRow.Children.Add(includeCredsCheck);
-        backupRow.Children.Add(credentialWarning);
+        backupRow.Children.Add(credentialNote);
+        backupRow.Children.Add(encrypted);
+        backupRow.Children.Add(keepPassword);
+        backupRow.Children.Add(warning);
+        backupRow.Children.Add(exportKey);
+        backupRow.Children.Add(confirmKey);
         var backupBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         backupBtns.Children.Add(exportBtn);
         backupBtns.Children.Add(importBtn);

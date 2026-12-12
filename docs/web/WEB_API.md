@@ -147,7 +147,8 @@ SSE 帧的 `id` 是全局 `sequence`，`event` 是事件类型，`data` 包含�
 | --- | --- | --- |
 | GET | `/api/v1/settings` | 外观、语言、网络、过滤、下载、通知和隐私设置 |
 | PATCH | `/api/v1/settings` | 版本校验的设置写入；冲突返回 `CONFLICT` |
-| POST | `/api/v1/backup/export` | 按用户选择导出数据库、站点设置和下载元数据 |
+| POST | `/api/v1/backup/export` | 兼容旧版 JSON 导出，拒绝敏感分区 |
+| POST | `/api/v1/backup/export-file` | 请求体提供 include、format（json 或 parkbak）、password。仅不含凭据时可省略密码并显式设置 plaintext 为 true。返回二进制文件 |
 | POST | `/api/v1/backup/import/preview` | 只读预览真实合并结果及分区冲突计数 |
 | POST | `/api/v1/backup/import` | 校验 manifest 后事务合并，失败保留当前数据 |
 | GET | `/api/v1/diagnostics` | API、数据库、worker、插件宿主和站点诊断 |
@@ -229,7 +230,7 @@ legacy参数仅在source-runtime单一适配器转换：metadataDetail接收(id,
 - subscription-events提供带稳定内容身份、关联目标及跳转信息的更新；events/read只接eventIds。目标先normalize，再query/check；基线扫描游标可恢复，账号/设置/插件语义变化重建基线。
 - translate与search/translate仅在启用内容翻译且本次confirmed时向固定翻译服务发送选定文字。tag-packs导入/导出/删除按来源和语言分区，原文与搜索身份不变。
 
-备份导出响应是纯备份文件，请求跟踪号仅在响应头。源设置从Host读取只读快照；source_settings/source_accounts只保存待导入队列，成功持久恢复后消费。普通源设置不包含密码声明或内部账号标志；账户/Cookie须显式选择。预览与提交均做私有结构校验，提交按当时数据库状态重新计算合并。
+旧版 GET 导出同样拒绝账号、Cookie 和模型密钥分区。备份导出响应是纯备份文件，请求跟踪号仅在响应头。源设置从Host读取只读快照；source_settings/source_accounts只保存待导入队列，成功持久恢复后消费。普通源设置不包含密码声明或内部账号标志；账户/Cookie须显式选择。预览与提交均做私有结构校验，提交按当时数据库状态重新计算合并。
 
 
 ## 模型连接与词包管理
@@ -238,7 +239,7 @@ legacy参数仅在source-runtime单一适配器转换：metadataDetail接收(id,
 
 `GET /api/v1/tag-packs/available`读取固定官方索引；`POST /api/v1/tag-packs/download`只接受来源、语言、确认版本/SHA256及confirmed，不接受下载URL。资源限固定提交官方路径，拒重定向、坏SHA、超限和版本降级，失败保留旧包。
 
-备份预览校验输入，不修改数据库；确认导入后再提交事务。预览和导入的请求上限为 128 MiB，普通 API 为 16 MiB。JSON 与 `.parkbak` 导出须遵循同一份[备份分区约定](../DEVELOPMENT.md#数据语义)。选择站点凭据分区仅授权导出站点登录数据。
+备份预览校验输入，不修改数据库；确认导入后再提交事务。预览和导入通过 parkbakBase64 传递加密文件和可选的 password 参数，解码后文件上限为 128 MiB，传输时另外预留 Base64 封装空间，普通 API 为 16 MiB。JSON 与 `.parkbak` 导出须遵循同一份[备份分区约定](../DEVELOPMENT.md#数据语义)。选择站点凭据分区仅授权导出站点登录数据。
 
 ## 发现分区、历史筛选与界面状态
 

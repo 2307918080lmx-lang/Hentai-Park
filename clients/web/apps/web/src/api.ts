@@ -453,6 +453,8 @@ export function requestErrorMessage(code?: string) {
       return t('图片或媒体来源地址未通过安全校验，请检查站点或网络设置。');
     case 'VALIDATION':
     case 'VALIDATION_ERROR':
+    case 'BACKUP_DECRYPT_FAILED':
+      return t('无法解密备份，请检查密码、实例密钥或文件是否完整。');
     case 'BAD_REQUEST':
       return t('提交的内容无效，请检查后重试。');
     case 'CONFIRM_REQUIRED':
@@ -478,6 +480,8 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     if (!search || init.signal?.aborted || !(error instanceof TypeError)) throw error;
     throw new ApiError(requestErrorMessage('NETWORK'), 0, { code: 'NETWORK' });
   });
+  // 备份文件保持二进制，非成功响应继续使用统一的错误与会话处理。
+  if (response.ok && path === '/api/v1/backup/export-file') return (await response.blob()) as T;
   const body = (await response.json().catch((error: unknown) => {
     if (error instanceof Error && error.name === 'AbortError') throw error;
     return null;
@@ -930,15 +934,11 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ settings, version, requestKey: requestKey() }),
     }),
-  backupExport: async (include?: string[]) => {
-    const { requestId: _requestId, ...backup } = await request<Record<string, unknown>>('/api/v1/backup/export', {
+  backupExportFile: (include: string[], format: 'json' | 'parkbak', password?: string) =>
+    request<Blob>('/api/v1/backup/export-file', {
       method: 'POST',
-      body: JSON.stringify({ include, requestKey: requestKey() }),
-    });
-    return backup;
-  },
-  backupExportParkbakUrl: (include?: string[]) =>
-    API_BASE + '/api/v1/backup/export-file' + (include?.length ? '?include=' + enc(include.join(',')) : ''),
+      body: JSON.stringify({ include, format, password, plaintext: password === undefined }),
+    }),
   backupPreview: (backup: Record<string, unknown>) =>
     request<{
       partitions: Record<string, { incoming: number; added: number; replaced: number; retained: number; conflicts: number }>;
@@ -947,7 +947,7 @@ export const api = {
       preview: true;
       canImport: true;
     }>('/api/v1/backup/import/preview', { method: 'POST', body: JSON.stringify({ backup }) }),
-  backupPreviewParkbak: async (file: File) => {
+  backupPreviewParkbak: async (file: File, password?: string) => {
     const parkbakBase64 = bytesToBase64(await file.arrayBuffer());
     return request<{
       partitions: Record<string, { incoming: number; added: number; replaced: number; retained: number; conflicts: number }>;
@@ -955,18 +955,18 @@ export const api = {
       restoredSourcesDisabled: boolean;
       preview: true;
       canImport: true;
-    }>('/api/v1/backup/import/preview', { method: 'POST', body: JSON.stringify({ parkbakBase64 }) });
+    }>('/api/v1/backup/import/preview', { method: 'POST', body: JSON.stringify({ parkbakBase64, password }) });
   },
   backupImport: (backup: Record<string, unknown>) =>
     request<Record<string, unknown>>('/api/v1/backup/import', {
       method: 'POST',
       body: JSON.stringify({ backup, requestKey: requestKey() }),
     }),
-  backupImportParkbak: async (file: File) => {
+  backupImportParkbak: async (file: File, password?: string) => {
     const parkbakBase64 = bytesToBase64(await file.arrayBuffer());
     return request<Record<string, unknown>>('/api/v1/backup/import', {
       method: 'POST',
-      body: JSON.stringify({ parkbakBase64, requestKey: requestKey() }),
+      body: JSON.stringify({ parkbakBase64, password, requestKey: requestKey() }),
     });
   },
   diagnostics: () => request<Record<string, unknown>>('/api/v1/diagnostics'),

@@ -566,6 +566,8 @@ function hasConflict(name:string,before:Row,incoming:Row):boolean{
 /** Read-only snapshot: merge simulation never writes a page, WAL frame or event to the real database. */
 function previewDatabase(db:DatabaseSync):DatabaseSync{
     const scratch=new DatabaseSync(':memory:');
+    // 预览复制了待恢复的密文，临时库必须用原实例的密钥读取。
+    volumeKey(db).bind(scratch);
     try{scratch.exec('PRAGMA temp_store=MEMORY;PRAGMA journal_mode=MEMORY;PRAGMA foreign_keys=OFF');const names=[...new Set([...Object.values(tables).map(table=>table.table),'domain_events','event_outbox'])];
         for(const table of names){const schema=db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name=?").get(table);if(!schema?.sql)invalid('database.schema');scratch.exec(String(schema.sql));}
         scratch.exec('BEGIN');

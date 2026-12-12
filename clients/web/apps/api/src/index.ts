@@ -1,3 +1,11 @@
+import {
+  // 根据文件头区分加密归档和旧格式。
+  encryptedBackup,
+  // 导出时在服务端加密，防止明文凭据进入下载响应。
+  sealBackup,
+  // 预览与正式恢复走同一个认证解密入口。
+  openBackup,
+} from './backup-encryption.js';
 // 待恢复的站点账号和配置与宿主文件共享卷外密钥，按字段及站点隔离。
 import {volumeKey} from './data-key.js';
 import {readdir,readFile,stat} from 'node:fs/promises';
@@ -356,15 +364,15 @@ export function buildApp(db = new AppDatabase(), media = new MediaProxy(), optio
         registerDataRoutes(router,{daemon,db:db.db,downloadDir:options.downloadDir??join(dataDirectory,'downloads')});
         async function snapshotSourceSettings(){let settingsSnapshots:Record<string,{settings:Row;updatedAt:string}>|undefined;if(options.sourceOperations){settingsSnapshots={};for(const row of db.db.prepare('SELECT source,settings_json,updated_at FROM source_settings').all())settingsSnapshots[String(row.source)]={settings:JSON.parse(volumeKey(db.db).open('settings_json:'+row.source,String(row.settings_json))),updatedAt:String(row.updated_at)};for(const row of db.db.prepare('SELECT source,account_json,updated_at FROM source_accounts').all()){const state=JSON.parse(volumeKey(db.db).open('account_json:'+row.source,String(row.account_json)));if(state.settings&&(!settingsSnapshots[String(row.source)]||String(row.updated_at)>=settingsSnapshots[String(row.source)]!.updatedAt))settingsSnapshots[String(row.source)]={settings:state.settings,updatedAt:String(row.updated_at)};}for(const record of options.sourceOperations.host.registry.list()){const current=await options.sourceOperations.host.getSettings(record.source),pending=settingsSnapshots[record.source];if(!pending||current.version>0&&current.updatedAt>pending.updatedAt)settingsSnapshots[record.source]={settings:current.settings,updatedAt:current.updatedAt};}}return settingsSnapshots;}
         if(options.sourceOperations){const packages=new SourcePackages(options.sourceOperations.host,join(dataDirectory,'plugin-management'));registerSourceManagementRoutes(router,options.sourceOperations,{restorePrivate:source=>catalog?.restorePrivate(source)??Promise.resolve(),signal,write:sourceWrite,packages});if(options.dataDirectory&&catalog){const maintenance=new Maintenance(db.db,dataDirectory,signal=>catalog.checkLibraryUpdates(signal),signal=>packages.checkOfficial(signal),options.notifyControl,async()=>exportBackup(db.db,undefined,undefined,await snapshotSourceSettings()));app.addHook('onReady',async()=>maintenance.start());app.addHook('preClose',()=>maintenance.stop());}}
-        router.get('/maintenance/backups',async()=>{const names=await readdir(join(dataDirectory,'automatic-backups')).catch(()=>[]);return {items:names.filter(name=>/^backup-\d+-[a-f0-9-]+\.json$/.test(name)).sort().reverse()};});
-        router.get('/maintenance/backups/:name',async(request,reply)=>{const name=String((request.params as Query).name);if(!/^backup-\d+-[a-f0-9-]+\.json$/.test(name))throw bad('Invalid backup');const body=await readFile(join(dataDirectory,'automatic-backups',name)).catch(()=>{throw notFound('Backup not found');});return reply.type('application/json').header('content-disposition','attachment; filename="'+name+'"').send(body);});
+        router.get('/maintenance/backups',async()=>{const names=await readdir(join(dataDirectory,'automatic-backups')).catch(()=>[]);return {items:names.filter(name=>/^backup-\d+-[a-f0-9-]+\.(?:json|hpenc)$/.test(name)).sort().reverse()};});
+        router.get('/maintenance/backups/:name',async(request,reply)=>{const name=String((request.params as Query).name);if(!/^backup-\d+-[a-f0-9-]+\.(?:json|hpenc)$/.test(name))throw bad('Invalid backup');const body=await readFile(join(dataDirectory,'automatic-backups',name)).catch(()=>{throw notFound('Backup not found');});return reply.type(name.endsWith('.hpenc')?'application/octet-stream':'application/json').header('cache-control','no-store').header('content-disposition','attachment; filename="'+name+'"').send(body);});
         router.get('/maintenance',async()=>({backup:readSetting('maintenanceBackup'),library:readSetting('maintenanceLibrary'),sources:readSetting('maintenanceSource')}));
         router.get('/maintenance/storage',async()=>{
           const backups=await readdir(join(dataDirectory,'automatic-backups')).catch(()=>[]);
-          let backupBytes=0;for(const name of backups.filter(value=>/^backup-\d+-[a-f0-9-]+\.json$/.test(value))){backupBytes+=Number((await stat(join(dataDirectory,'automatic-backups',name)).catch(()=>({size:0}))).size??0);}
+          let backupBytes=0;for(const name of backups.filter(value=>/^backup-\d+-[a-f0-9-]+\.(?:json|hpenc)$/.test(value))){backupBytes+=Number((await stat(join(dataDirectory,'automatic-backups',name)).catch(()=>({size:0}))).size??0);}
           const databaseBytes=Number((await stat(db.path).catch(()=>({size:0}))).size??0);
           const downloadBytes=Number((db.db.prepare("SELECT COALESCE(SUM(bytes),0) AS value FROM download_files WHERE status='completed'").get() as Row).value??0);
-          return {databaseBytes,downloadBytes,backupBytes,backupCount:backups.filter(value=>/^backup-\d+-[a-f0-9-]+\.json$/.test(value)).length};
+          return {databaseBytes,downloadBytes,backupBytes,backupCount:backups.filter(value=>/^backup-\d+-[a-f0-9-]+\.(?:json|hpenc)$/.test(value)).length};
         });
         router.post('/maintenance/delete-read-downloads',async(request,reply)=>{const body=bodyObject(request.body);return idempotent(db,request,reply,'maintenance.delete-read-downloads',body,{},()=>{const rows=db.db.prepare("SELECT t.task_id,t.resource_key,t.status FROM download_tasks t JOIN chapters c USING(source,work_id,chapter_id) JOIN works w USING(source,work_id) WHERE t.source NOT IN ('_local','local') AND w.media_kind='comic' AND c.read_state='read' AND t.status='completed'").all() as Row[];const now=new Date().toISOString();for(const row of rows){const taskId=String(row.task_id),resourceKey=String(row.resource_key),intentId=randomUUID();db.db.prepare('INSERT OR IGNORE INTO deletion_intents(intent_id,resource_key,task_id,status,requested_at) VALUES(?,?,?,?,?)').run(intentId,resourceKey,taskId,'pending',now);db.db.prepare("UPDATE download_tasks SET status='cancelling',updated_at=?,version=version+1 WHERE task_id=? AND status='completed'").run(now,taskId);options.notifyControl?.(taskId);appendEvent(db,'download.statusChanged','download',taskId,{taskId,resourceKey,status:'cancelling',deletionIntentId:intentId});}return {count:rows.length,requestId:request.id};});});
         router.get('/discovery',async request=>{if(!catalog)throw unavailable('source host unavailable');const query=queryObject(request),source=query.source===undefined?undefined:sourceKey(query.source),categories=categoryScope(query),forceRefresh=query.refresh==='true';const {limit}=pageArgs(request),result=await catalog.discovery(source,signal(request),undefined,categories,forceRefresh);if(!result.items.length&&result.sources.length&&result.sources.every(value=>value.status==='error')){const error=toPluginError(result.sources[0]),status:Record<string,number>={AUTH:401,LOGIN_REQUIRED:401,VERIFICATION_REQUIRED:409,CLOUDFLARE:409,CONFIG:409,BLOCKED:403,NOT_FOUND:404,RATE_LIMITED:429,UNSUPPORTED:422,TIMEOUT:504,CANCELLED:499};throw new HttpError(status[error.code]??502,error.code,'All source feeds failed','source',error.retryable,{...error.details,sources:result.sources});}const shelves=result.shelves.map(shelf=>{const items=visible(shelf.items as Row[]);const preview=source&&shelf.sectionIndex!==undefined?items:items.slice(0,limit);return {...shelf,itemCount:items.length,previewTruncated:preview.length<items.length,items:presentWorks(request,preview)};});return {items:shelves.flatMap(shelf=>shelf.items),shelves,sources:result.sources,partial:result.sources.some(value=>value.status==='error'),page:{limit,nextCursor:null},requestId:request.id};});
@@ -700,7 +708,9 @@ export function buildApp(db = new AppDatabase(), media = new MediaProxy(), optio
             identifier(key, 'settingKey', 128);if(key.startsWith('__'))throw bad('settingKey is reserved');
             db.db.prepare('INSERT INTO app_settings(key,value_json,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at').run(key, JSON.stringify(value), now);
         } const version = current + 1; db.db.prepare("INSERT INTO app_settings(key,value_json,updated_at) VALUES('__version',?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at").run(JSON.stringify(version), now); appendEvent(db, 'account.updated', 'account', 'app', { keys: Object.keys(suppliedSettings), version }); return { settings: readMergedSettings(), version, updatedAt: now, requestId: request.id }; }); });
-        const buildBackupPayload = async (include?: string[]) => {
+        const buildBackupPayload = async (include?: string[], protectedFile=false) => {
+          if(!protectedFile&&include?.some(name=>['accounts','cookies','tavernConnectionSecrets'].includes(name)))
+            throw bad('Encrypted backup required');
           let snapshots:Record<string,Row>|undefined;
           if(options.sourceOperations&&(include?.includes('accounts')||include?.includes('cookies'))){snapshots={};for(const row of db.db.prepare('SELECT source,account_json FROM source_accounts').all())snapshots[String(row.source)]=JSON.parse(volumeKey(db.db).open('account_json:'+row.source,String(row.account_json)));for(const record of options.sourceOperations.host.registry.list()){const state=await options.sourceOperations.host.exportPrivateState(record.source,{includeAccounts:include.includes('accounts'),includeCookies:include.includes('cookies')});snapshots[record.source]={...state,...snapshots[record.source]};}}
           const settingsSnapshots=(!include||include.includes('sourceSettings'))?await snapshotSourceSettings():undefined;
@@ -710,15 +720,36 @@ export function buildApp(db = new AppDatabase(), media = new MediaProxy(), optio
         };
         router.post('/backup/export',async(request)=>{const body=bodyObject(request.body,true);if(body.include!==undefined&&(!Array.isArray(body.include)||body.include.some(value=>typeof value!=='string')))throw bad('include is invalid');return buildBackupPayload(body.include as string[]|undefined);});
         router.get('/backup/export-file',async(request,reply)=>{const q=queryObject(request);const include=typeof q.include==='string'&&q.include?q.include.split(','):undefined;const backup=await buildBackupPayload(include);const buf=encodeParkbak(backup);const stamp=new Date().toISOString().slice(0,10);return reply.type('application/gzip').header('content-disposition',`attachment; filename="hentai-park-${stamp}.parkbak"`).send(buf);});
+        router.post('/backup/export-file',async(request,reply)=>{
+          const body=bodyObject(request.body);
+          const {include,password,format}=body;
+          if(!Array.isArray(include)||include.some(name=>typeof name!=='string')||!['parkbak','json'].includes(String(format)))throw bad('Invalid backup options');
+          const encrypt=typeof password==='string'&&password.length>0;
+          if(!encrypt&&(body.plaintext!==true||password!==undefined))throw bad('Backup password required');
+          const backup=await buildBackupPayload(include,encrypt);
+          const data=format==='parkbak'?encodeParkbak(backup):Buffer.from(JSON.stringify(backup));
+          const bytes=encrypt?await sealBackup(data,format==='parkbak'?'parkbak':'json',password):data;
+          if(bytes.length>128*1024*1024-4096)throw new HttpError(413,'BAD_REQUEST','Backup too large','validation');
+          return reply.type('application/octet-stream').header('cache-control','private, no-store').send(bytes);
+        });
         const connectionSecrets=async(backup:unknown)=>{const rows=bodyObject(backup).tavernConnectionSecrets;if(rows===undefined)return undefined;if(!special){if(Array.isArray(rows)&&rows.length===0)return [];throw bad('Model credential storage is unavailable');}return special.connections.prepareEncryptedSecrets(rows);};
-        const unpackIncomingBackup=(request:FastifyRequest):{body:Row;normalized:Row}=>{
+        const unpackIncomingBackup=async(request:FastifyRequest)=>{
           if(Buffer.isBuffer(request.body)){return {body:{requestKey:request.headers['idempotency-key']},normalized:normalizeIncomingBackup(request.body,db.db)};}
           const body=bodyObject(request.body);
-          if(typeof body.parkbakBase64==='string'){return {body,normalized:normalizeIncomingBackup(Buffer.from(body.parkbakBase64,'base64'),db.db)};}
+          if(typeof body.parkbakBase64==='string'){
+            let bytes:Buffer=Buffer.from(body.parkbakBase64,'base64');
+            if(bytes.length>128*1024*1024)throw bad('Backup too large');
+            if(encryptedBackup(bytes)){
+              try{bytes=await openBackup(bytes,body.password,volumeKey(db.db).backupKey());}
+              catch{throw new HttpError(400,'BACKUP_DECRYPT_FAILED','Invalid backup or password','validation');}
+            }
+            return {body:{requestKey:body.requestKey},normalized:normalizeIncomingBackup(bytes,db.db)};
+          }
+          if(Buffer.byteLength(JSON.stringify(body))>128*1024*1024)throw bad('Backup too large');
           return {body,normalized:normalizeIncomingBackup(body.backup,db.db)};
         };
-        router.post('/backup/import/preview',{bodyLimit:128*1024*1024},async(request)=>{if(!Buffer.isBuffer(request.body)){const body=bodyObject(request.body);if(Object.keys(body).some(key=>!['backup','parkbakBase64'].includes(key)))throw bad('Unexpected preview field');}const {normalized}=unpackIncomingBackup(request);await preparePrivateBackup(db.db,normalized,validatePrivateState);const encrypted=await connectionSecrets(normalized);return {...previewBackupImport(db.db,normalized,encrypted),requestId:request.id};});
-        router.post('/backup/import',{bodyLimit:128*1024*1024},async(request,reply)=>{const {body,normalized}=unpackIncomingBackup(request);await preparePrivateBackup(db.db,normalized,validatePrivateState);const encrypted=await connectionSecrets(normalized);return idempotent(db,request,reply,'backup.import',body,normalized,()=>{const result=importBackup(db.db,normalized,encrypted);appendEvent(db,'account.updated','account','app',{restored:true});return {...result,requestId:request.id};});});
+        router.post('/backup/import/preview',{bodyLimit:Math.ceil(128*1024*1024/3)*4+4096},async(request)=>{if(!Buffer.isBuffer(request.body)){const body=bodyObject(request.body);if(Object.keys(body).some(key=>!['backup','parkbakBase64','password'].includes(key)))throw bad('Unexpected preview field');}const {normalized}=await unpackIncomingBackup(request);await preparePrivateBackup(db.db,normalized,validatePrivateState);const encrypted=await connectionSecrets(normalized);return {...previewBackupImport(db.db,normalized,encrypted),requestId:request.id};});
+        router.post('/backup/import',{bodyLimit:Math.ceil(128*1024*1024/3)*4+4096},async(request,reply)=>{const {body,normalized}=await unpackIncomingBackup(request);await preparePrivateBackup(db.db,normalized,validatePrivateState);const encrypted=await connectionSecrets(normalized);return idempotent(db,request,reply,'backup.import',body,normalized,()=>{const result=importBackup(db.db,normalized,encrypted);appendEvent(db,'account.updated','account','app',{restored:true});return {...result,requestId:request.id};});});
         router.get('/diagnostics', async (request) => { const sourceCount = Number((db.db.prepare('SELECT COUNT(*) AS count FROM source_registry').get() as Row).count); const taskCount = Number((db.db.prepare("SELECT COUNT(*) AS count FROM download_tasks WHERE status NOT IN ('completed','cancelled')").get() as Row).count); return { api: { status: 'ok' }, database: { status: 'ok', userVersion: Number((db.db.prepare('PRAGMA user_version').get() as Row).user_version) }, worker: options.workerStatus?.() ?? 'unknown', sources: { count: sourceCount }, downloads: { pending: taskCount }, runtime:options.runtimeDiagnostics?.(), sensitiveFieldsRedacted: true, requestId: request.id }; });
         router.get('/diagnostics/logs', async (request) => { const q = queryObject(request); const limit = q.limit === undefined ? 200 : integer(q.limit, 'limit', 1, 500); return { items: await logger.list(limit), sensitiveFieldsRedacted: true, requestId: request.id }; });
         router.delete('/diagnostics/logs', async (request) => { await logger.clear(); return { cleared: true, requestId: request.id }; });

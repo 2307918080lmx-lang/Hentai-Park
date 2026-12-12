@@ -1,6 +1,6 @@
 services:
   web:
-    image: ${WEB_IMAGE:-drdon1234/hentai-park:latest}
+    image: ${WEB_IMAGE:-hentai-park-web:local}
     build:
       context: ../..
       dockerfile: clients/web/Dockerfile

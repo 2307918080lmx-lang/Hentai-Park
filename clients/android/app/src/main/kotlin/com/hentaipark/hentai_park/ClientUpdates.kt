@@ -62,7 +62,7 @@ internal fun ClientUpdates(prefs:ReaderPreferences,manual:Int,check:AppUpdateChe
     var fromAbout by remember { mutableStateOf(false) }
     LaunchedEffect(check.requests) {
         val explicit = check.requests > 0
-        if (!explicit && !prefs.autoAppUpdates) return@LaunchedEffect
+        if (!explicit && (prefs.incognito || !prefs.autoAppUpdates)) return@LaunchedEffect
         fromAbout = explicit && onAbout
         sessionManual = explicit
         if (explicit) release = null
@@ -89,7 +89,7 @@ internal fun ClientUpdates(prefs:ReaderPreferences,manual:Int,check:AppUpdateChe
         }
     }
     LaunchedEffect(Unit) {
-        if (!prefs.autoSourceUpdates) return@LaunchedEffect
+        if (prefs.incognito || !prefs.autoSourceUpdates) return@LaunchedEffect
         try {
             sourceCall(context, prefs.proxy) { service, request -> service.checkPluginUpdates(request) }.use { changes ->
                 clearPending()

@@ -91,12 +91,14 @@ public sealed class SubscriptionChecks(ParkDatabase database, SourceManager sour
         using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
         while (await timer.WaitForNextTickAsync(ct))
         {
-            if (sources.HostWindowHandle == 0 || !AppSettings.Instance.AdultConfirmed || AppSettings.Instance.SubscriptionUpdateHours <= 0) continue;
+            if (sources.HostWindowHandle == 0 || !AppSettings.Instance.AdultConfirmed ||
+                AppSettings.Instance.Incognito || AppSettings.Instance.SubscriptionUpdateHours <= 0) continue;
             try
             {
                 if (JsonNode.Parse(await database.DueSubscriptionsAsync(ct)) is not JsonArray targets) continue;
                 foreach (var target in targets.OfType<JsonObject>())
                 {
+                    if (AppSettings.Instance.Incognito) break;
                     await CheckAsync(target["id"]!.GetValue<string>(), target["source"]!.GetValue<string>(), false, ct);
                 }
             }

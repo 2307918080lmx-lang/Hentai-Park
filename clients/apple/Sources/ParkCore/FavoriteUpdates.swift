@@ -23,6 +23,7 @@ public enum FavoriteFilter: String, CaseIterable, Sendable {
 public struct FavoritePreferences: Decodable, Sendable {
   public let askCategoryOnFavorite: Bool?
   public let libraryUpdateHours: Int?
+  let incognito: Bool?
   let adultConfirmed: Bool?
   let downloadDirectory: String?
   private let updateOnlyMultiChapter: Bool?
@@ -70,7 +71,7 @@ extension ProgressSession {
 
   public func checkFavorites(_ library: SourceLibrary, category: Int64?, force: Bool) async throws -> FavoriteCheck? {
     let prefs = try await favoritePreferences()
-    guard prefs.adultConfirmed == true, force || (prefs.libraryUpdateHours ?? 0) > 0 else { return nil }
+    guard prefs.adultConfirmed == true, force || (prefs.incognito != true && (prefs.libraryUpdateHours ?? 0) > 0) else { return nil }
     let root = directory
     let volume = prefs.enabled(.autoDownloadNew) ? try downloadDirectory(configured: prefs.downloadDirectory).path : ""
     return try await run { store, request in

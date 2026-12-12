@@ -23,6 +23,8 @@ export class Maintenance {
  async stop(){if(this.timer)clearInterval(this.timer);this.abort.abort();await this.running;}
  private async run(){
   for(const [name,hours,action] of [['Backup',Number(this.read('autoBackupHours',24)),()=>this.backup()],['Library',Number(this.read('libraryUpdateHours',0)),()=>this.library(this.abort.signal)],['Source',this.read('autoSourceUpdates',true)?12:0,()=>this.sources(this.abort.signal)]] as const){
+   // 跳过联网检查不写时间戳，退出无痕后仍按原周期判断。备份仅在本地执行。
+   if(name!=='Backup' && this.read('incognito',false)===true)continue;
    if(this.abort.signal.aborted)return;const elapsed=Date.now()-Number(this.read('last'+name+'Update',0));if(hours<=0||elapsed>=0&&elapsed<hours*3600000)continue;
    try{const result=await action();this.write('last'+name+'Update',Date.now());this.write('maintenance'+name,{at:new Date().toISOString(),status:'completed',result});}
    catch(error){if(this.abort.signal.aborted)return;this.write('maintenance'+name,{at:new Date().toISOString(),status:'failed',code:(error as {code?:string}).code??'MAINTENANCE_FAILED'});this.write('last'+name+'Update',Date.now());}

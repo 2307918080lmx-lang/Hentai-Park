@@ -1245,6 +1245,8 @@ export class WorkerScheduler {
                 while (nextQueue < queues.length && !this.stopping) {
                     const sourceRows = queues[nextQueue++]!;
                     for (const row of sourceRows) {
+                        // 同批任务可能跨越隐私切换，在领取下一个目标前重新读取设置。
+                        if (this.options.subscriptionSettings?.().enabled === false) return;
                         if (this.stopping || masterController.signal.aborted) break;
                         const subscriptionId = String(row.subscription_id);
                         const controller = new AbortController();

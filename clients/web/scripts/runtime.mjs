@@ -234,7 +234,7 @@ export async function createRuntime(config = {}) {
       downloadDir: downloads,
       downloadSettings,
       subscriptionSettings: () => ({
-        enabled: readSetting('subscriptionsEnabled', true) !== false,
+        enabled: readSetting('subscriptionsEnabled', true) !== false && readSetting('incognito', false) !== true,
         intervalMs: Number(readSetting('subscriptionIntervalMs', 21600000)),
       }),
       publishEvent: (event) => events.emit('domain-event', event),

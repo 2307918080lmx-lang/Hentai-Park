@@ -1236,7 +1236,7 @@ private enum DetailDestination: Hashable, Identifiable {
       if let status { Text(status).font(.caption) }
       if checkFailed {
         Text(tr("部分订阅检查失败，请查看订阅状态")).font(.caption)
-        Button(tr("重试")) { checkSubscription() }
+        Button(tr("重试")) { checkSubscription(automatic: false) }
       }
     }.sheet(isPresented: $translating) {
       VStack(alignment: .leading, spacing: 12) {
@@ -1274,7 +1274,7 @@ private enum DetailDestination: Hashable, Identifiable {
         save {
           try await session.subscribeToTag(tag, source: site.key, library: library)
           status = tr("已添加更新订阅")
-          checkSubscription()
+          checkSubscription(automatic: true)
         }
       }
     }
@@ -1293,13 +1293,17 @@ private enum DetailDestination: Hashable, Identifiable {
     }
   }
 
-  private func checkSubscription() {
+  private func checkSubscription(automatic: Bool) {
     guard !checkingSubscription else { return }
     checkingSubscription = true
     checkFailed = false
     Task {
       defer { checkingSubscription = false }
-      do { checkFailed = try await !session.checkSubscriptions(library, force: true) }
+      do {
+        // 订阅已保存，仅跳过自动基线检查，手动重试不受限制。
+        if automatic, try await session.privacySettings().incognito == true { return }
+        checkFailed = try await !session.checkSubscriptions(library, force: true)
+      }
       catch { if !Task.isCancelled { checkFailed = true } }
     }
   }

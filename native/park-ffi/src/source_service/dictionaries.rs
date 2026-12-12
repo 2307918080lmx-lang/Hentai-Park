@@ -1,5 +1,10 @@
 use super::{
-    plugins::{base, CONTRACT},
+    plugins::{
+        base,
+        // 将旧版词包索引中的仓库前缀规范为当前发布地址。
+        canonical_asset,
+        CONTRACT,
+    },
     *,
 };
 use serde::Deserialize;
@@ -46,7 +51,8 @@ impl DictionaryIndex {
             return Err(SourceFailure::Unsupported);
         }
         let mut entries = BTreeMap::new();
-        for entry in index.packs {
+        for mut entry in index.packs {
+            entry.url = canonical_asset(&entry.url);
             let (commit, path) = entry
                 .url
                 .strip_prefix(base())

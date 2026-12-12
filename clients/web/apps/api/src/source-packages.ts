@@ -12,7 +12,14 @@ export interface RepositoryEntry {key:string;name:string;version:string;url:stri
 interface Candidate {id:string;path:string;manifest:PluginManifest;sha256:string;url:string;repository?:string;official:boolean;expires:number;currentVersion:string|null;currentSha256:string|null;}
 const release=(value:unknown)=>typeof value==='string'&&/^\d+\.\d+\.\d+$/.test(value);
 function publicUrl(value:unknown){if(typeof value!=='string'||value.length>8192)throw fail('BAD_REQUEST');let url:URL;try{url=new URL(value);}catch{throw fail('BAD_REQUEST');}if(url.protocol!=='https:'||url.username||url.password||url.port||url.hash)throw fail('BLOCKED',403);return url.href;}
-function officialAsset(entry:RepositoryEntry){const url=new URL(entry.url);return url.origin==='https://raw.githubusercontent.com'&&!url.search&&new RegExp('^/drdon1234/Hentai-Park/[a-f0-9]{40}/assets/sources/'+entry.key+'\\.js$','i').test(url.pathname);}
+// 旧索引只接受原来固定的仓库前缀，实际下载一律指向当前仓库。
+function officialAsset(entry:RepositoryEntry){
+  const commit=new URL(entry.url).pathname.split('/')[3];
+  if(!commit||!/^[a-f0-9]{40}$/i.test(commit))throw fail('BLOCKED');
+  const path='/'+commit+'/assets/sources/'+entry.key+'.js';
+  if(entry.url!==officialBase+path&&entry.url!==officialRepositories.legacyBase+path)throw fail('BLOCKED');
+  return officialBase+path;
+}
 export function parseSourceRepository(raw:unknown,official=false):{entries:RepositoryEntry[];failures:Record<string,string>} {
   if(!raw||typeof raw!=='object'||Array.isArray(raw)||!('apiVersion'in raw)||raw.apiVersion!==sourceContract.apiVersion||!('sources'in raw)||!Array.isArray(raw.sources)||raw.sources.length>2000)throw fail('INVALID_MANIFEST');
   const entries=new Map<string,RepositoryEntry>(),seen=new Set<string>(),failures:Record<string,string>={};
@@ -20,7 +27,7 @@ export function parseSourceRepository(raw:unknown,official=false):{entries:Repos
     const key=value&&typeof value==='object'&&typeof value.key==='string'?value.key:'#'+position;
     if(seen.has(key)){entries.delete(key);failures[key]='DUPLICATE_SOURCE';continue;}seen.add(key);
     try{if(!value||typeof value!=='object'||Array.isArray(value)||!isSourceKey(value.key)||typeof value.name!=='string'||!value.name.trim()||value.name.length>256||!release(value.version)||!release(value.minAppVersion)||typeof value.sha256!=='string'||!/^[a-f0-9]{64}$/i.test(value.sha256)||!Number.isInteger(value.apiVersion)||value.apiVersion<1||['rankingOnly','reverseSearchOnly','metadataOnly'].some(flag=>value[flag]!==undefined&&typeof value[flag]!=='boolean')||['rankingOnly','reverseSearchOnly','metadataOnly'].filter(flag=>value[flag]===true).length>1)throw fail('INVALID_MANIFEST');
-      const entry={key:value.key,name:value.name,version:value.version,url:publicUrl(value.url),sha256:value.sha256.toLowerCase(),apiVersion:value.apiVersion,minAppVersion:value.minAppVersion,...(value.rankingOnly?{rankingOnly:true}:{}),...(value.reverseSearchOnly?{reverseSearchOnly:true}:{}),...(value.metadataOnly?{metadataOnly:true}:{})};if(official&&!officialAsset(entry))throw fail('BLOCKED');entries.set(key,entry);
+      const entry={key:value.key,name:value.name,version:value.version,url:publicUrl(value.url),sha256:value.sha256.toLowerCase(),apiVersion:value.apiVersion,minAppVersion:value.minAppVersion,...(value.rankingOnly?{rankingOnly:true}:{}),...(value.reverseSearchOnly?{reverseSearchOnly:true}:{}),...(value.metadataOnly?{metadataOnly:true}:{})};if(official)entry.url=officialAsset(entry);entries.set(key,entry);
     }catch{failures[key]='INVALID_ENTRY';}
   }
   return {entries:[...entries.values()],failures};

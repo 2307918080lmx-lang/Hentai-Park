@@ -29,7 +29,7 @@ Web 目前处于 **Beta 阶段**，使用体验仍在持续优化。将 HentaiPa
 ### 1. 获取配置
 
 ```sh
-git clone https://github.com/drdon1234/Hentai-Park.git
+git clone https://github.com/twobirdsfly/Hentai-Park.git
 cd Hentai-Park
 cp clients/web/.env.example clients/web/.env
 ```

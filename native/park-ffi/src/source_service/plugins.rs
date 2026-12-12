@@ -67,6 +67,15 @@ impl PluginOffer {
     }
 }
 
+/// 只在解析官方索引时兼容旧仓库，后续校验和下载都使用当前仓库。
+pub(super) fn canonical_asset(raw: &str) -> String {
+    let legacy = CONTRACT["officialRepositories"]["legacyBase"].as_str().unwrap();
+    match raw.strip_prefix(legacy).and_then(|s| s.strip_prefix('/')) {
+        Some(path) => format!("{}/{path}", base()),
+        None => raw.to_owned(),
+    }
+}
+
 fn valid_entry(row: &Value, channel: &str) -> bool {
     let Some(key) = row["key"]
         .as_str()
@@ -309,11 +318,15 @@ impl SourceService {
                     incomplete = true;
                     continue;
                 }
-                if !valid_entry(row, channel) {
+                let mut row = row.clone();
+                if let Some(url) = row["url"].as_str() {
+                    row["url"] = Value::String(canonical_asset(url));
+                }
+                if !valid_entry(&row, channel) {
                     incomplete = true;
                     continue;
                 }
-                entries.insert(key.to_owned(), row.clone());
+                entries.insert(key.to_owned(), row);
             }
         }
         let list = self.catalog.management(&budget(&request))?;

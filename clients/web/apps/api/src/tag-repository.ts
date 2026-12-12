@@ -13,6 +13,8 @@ export function parseTagRepository(value:unknown):Entry[]{
   const seen=new Set<string>();return value.packs.map(item=>{if(!item||typeof item!=='object'||Array.isArray(item))throw fail('INVALID_MANIFEST');const row=item as Record<string,unknown>;
     if(!isSourceKey(row.source)||!tagLocales.includes(String(row.locale))||!isReleaseVersion(row.version)||typeof row.sha256!=='string'||!/^[a-f0-9]{64}$/i.test(row.sha256)||typeof row.url!=='string')throw fail('INVALID_MANIFEST');
     const entry={source:String(row.source),locale:String(row.locale),version:row.version,url:row.url,sha256:row.sha256.toLowerCase()},key=JSON.stringify([entry.source,entry.locale]);let url:URL;try{url=new URL(entry.url);}catch{throw fail('INVALID_MANIFEST');}
+    // 只转换官方旧地址，之后仍逐项验证提交、站点及语言路径。
+    if(entry.url.startsWith(officialRepositories.legacyBase+'/'))entry.url=base+entry.url.slice(officialRepositories.legacyBase.length);
     const commit=url.pathname.split('/')[3];if(!commit||!/^[a-f0-9]{40}$/i.test(commit)||entry.url!==base+'/'+commit+'/assets/tag_translations/'+entry.source+'/'+entry.locale+'.json'||seen.has(key))throw fail('INVALID_MANIFEST');seen.add(key);return entry;
   });
 }

@@ -968,6 +968,7 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
                 <span>
                   <strong>{t('无痕模式')}</strong>
                   <small>{t('暂停记录历史、阅读进度与已读状态')}</small>
+                  <small>{t('暂停在线联想和自动联网检查。酒馆临时会话不会保存。')}</small>
                 </span>
                 <input
                   type="checkbox"

@@ -69,6 +69,7 @@ internal static class SiteAccountDialog
             }
             else if (form["fields"] is JsonArray fields && fields.Count > 0)
             {
+                panel.Children.Add(new TextBlock { Text = L.Tr("登录信息会发送给原站，登录会话会保存在本机。"), TextWrapping = TextWrapping.Wrap });
                 if (form["hint"]?.ToString() is { Length: > 0 } hint)
                     panel.Children.Add(new TextBlock { Text = Caption(hint), TextWrapping = TextWrapping.Wrap });
                 var inputs = new Dictionary<string, Func<string>>();

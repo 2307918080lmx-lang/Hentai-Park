@@ -249,6 +249,7 @@ export function ReverseSearch({ navigate }: { navigate: (to: string) => void }) 
       }}
     >
       <p>{t('候选只用于核对出处，可拖拽或粘贴图片，裁剪主体后再上传检索。')}</p>
+      <p>{t('点击搜索后，图片会经本实例上传至所选服务。请勿上传私人或敏感图片。')}</p>
 
       {available.length > 1 ? (
         <div className="action-row" style={{ flexBasis: '100%', margin: 0 }}>

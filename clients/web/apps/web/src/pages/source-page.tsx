@@ -1509,6 +1509,7 @@ export function SourcePage({
                   {t('从剪贴板解析')}
                 </button>
               </div>
+              <p>{t('登录信息会经本实例发送给原站，登录会话会保存在本实例。')}</p>
               {account.type === 'cookies' ? (
                 <>
                   <p>{t('支持直接粘贴浏览器 Cookie 字符串、JSON 或 Netscape 格式。登录成功后自动清空输入。')}</p>

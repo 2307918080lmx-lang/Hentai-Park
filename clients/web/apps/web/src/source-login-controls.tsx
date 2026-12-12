@@ -189,6 +189,7 @@ export function SourceLoginControls({
       ) : (
         <div>
           <h3>{t(verification ? '站点人工验证' : '原站网页登录')}</h3>
+          {!verification && <p>{t('登录信息会经本实例发送给原站，登录会话会保存在本实例。')}</p>}
           {status?.url ? (
             <p className="muted" style={{ fontSize: 12, overflowWrap: 'anywhere' }}>
               {status.title ? `${status.title} · ` : ''}

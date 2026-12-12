@@ -150,6 +150,7 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
                 }
             }else if(fields.isNotEmpty() || account.optString("loginUrl").isNotBlank()){
                 val loginUrl=account.optString("loginUrl")
+                Text(prefs.tr("登录信息会发送给原站，登录会话会保存在本机。"))
                 if(loginUrl.isNotBlank()) OutlinedButton(enabled=!busy,onClick={webLogin=true;document=loginUrl}){Text(prefs.tr("网页登录"))}
                 if(fields.isNotEmpty()) OutlinedButton(enabled=!busy,onClick={signing=true}){Text(prefs.tr("登录"))}
             }
@@ -215,6 +216,7 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
         }
         AlertDialog(onDismissRequest=dismissLogin,title={Text(label(account.optString("title").ifBlank{"登录"}))},text={
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Text(prefs.tr("登录信息会发送给原站，登录会话会保存在本机。"))
                 account.optString("hint").takeIf{it.isNotBlank()}?.let{Text(label(it))}
                 TextButton(onClick={
                     try {

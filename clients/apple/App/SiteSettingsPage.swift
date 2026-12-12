@@ -109,6 +109,7 @@ import SwiftUI
 
   private func login(_ form: SiteLoginForm, _ settings: SiteSettings) -> some View {
     Form {
+      Text(tr("登录信息会发送给原站，登录会话会保存在本机。")).font(.caption)
       if let hint = form.hint, !hint.isEmpty { Text(settings.localized(hint)) }
       ForEach(form.fields ?? []) { field in
         let binding = Binding<String>(get: { values[field.key] ?? "" }, set: { values[field.key] = $0 })

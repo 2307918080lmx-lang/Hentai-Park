@@ -15,6 +15,27 @@ import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.park_ffi.reviewTavernProposal
 
+/** 只展示接收方主机，避免将含路径的连接地址或认证信息显示在对话页。 */
+@Composable
+internal fun TavernRecipientNotice(prefs:ReaderPreferences, conversation:Boolean) {
+    val context = LocalContext.current
+    val recipient by produceState<Result<String?>?>(null, context) {
+        try {
+            val base = TavernService.config(context).optString("baseUrl")
+            value = Result.success(android.net.Uri.parse(base).host)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            value = Result.failure(error)
+        }
+    }
+    val message = if (conversation) "生成时，消息、对话历史、角色、人设、记忆和匹配的世界书内容可能发送给 {host}。"
+        else "生成时，创作要求和编辑中的内容会发送给 {host}。"
+    val host = recipient?.getOrNull() ?: prefs.tr("你配置的 AI 服务")
+    Text(prefs.tr(message, mapOf("host" to host)), style=MaterialTheme.typography.bodySmall)
+    if (recipient?.isFailure == true) Text(prefs.tr("加载失败"), color=MaterialTheme.colorScheme.error)
+}
+
 @Composable
 internal fun TavernSettings(prefs:ReaderPreferences,leave:()->Unit) {
     val context=LocalContext.current
@@ -110,6 +131,7 @@ internal fun TavernTextEditor(prefs:ReaderPreferences,initial:String,task:String
             TextButton(enabled=job==null && (!requireGeneration || generated),onClick={apply(text)}){Text(prefs.tr("应用"))}
         }
         Text(prefs.tr("AI 创作"),style=MaterialTheme.typography.headlineSmall)
+        TavernRecipientNotice(prefs, conversation=false)
         OutlinedTextField(text,{text=it},Modifier.fillMaxWidth(),enabled=job==null,label={Text(prefs.tr("内容"))})
         OutlinedTextField(brief,{brief=it},Modifier.fillMaxWidth(),enabled=job==null,label={Text(prefs.tr("描述你想创作的内容"))})
         if (job!=null) TextButton(onClick={job?.cancel()}) { Text(prefs.tr("停止生成")) }
@@ -167,7 +189,7 @@ internal fun TavernProposal(prefs:ReaderPreferences,kind:String,base:String,appl
         verticalArrangement=Arrangement.spacedBy(10.dp)) {
         TextButton(onClick=leave){Text(prefs.tr("返回"))}
         Text(prefs.tr("AI 创作酒馆资源"),style=MaterialTheme.typography.headlineSmall)
-        Text(prefs.tr("酒馆需要自行配置兼容 OpenAI 的 AI 服务；对话内容会发送到所选服务。"))
+        TavernRecipientNotice(prefs, conversation=false)
         Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
             FilterChip(!structured,{structured=false},{Text(prefs.tr("自然语言"))},enabled=job==null)
             FilterChip(structured,{structured=true},{Text(prefs.tr("结构化输入"))},enabled=job==null)

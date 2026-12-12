@@ -17,7 +17,7 @@ Park.register({
   },
   key: 'pica',
   name: '哔咔漫画',
-  version: '0.0.15', minAppVersion: '0.9.2',
+  version: '0.0.16', minAppVersion: '0.9.2',
   type: 'comic',
   category: 'doujin',
   color: '#EC97B6',
@@ -66,11 +66,12 @@ Park.register({
     },
   ],
 
-  // 升级或导入旧备份后只保留手动账号标识，不影响已有令牌及专用账号。
+  // credentials 的空对象只用于兼容旧版手动账号判断，身份信息不落盘。
   async init() {
     const legacy = this.store.get('credentials');
-    if (legacy && 'password' in legacy) {
-      this.store.set('credentials', { email: legacy.email });
+    if (legacy && (legacy.password !== undefined || legacy.email !== undefined || this.store.get('name') != null)) {
+      this.store.set('credentials', {});
+      this.store.set('name', null);
       await this.store.flush();
     }
   },
@@ -92,11 +93,11 @@ Park.register({
       if (!email || !password) throw Park.error('LOGIN_REQUIRED', '请输入账号和密码');
       if (this.config.managedAccount) throw Park.error('CONFIG', '请先关闭专用自动维护账号，再配置自己的账号');
       const token = await this.signIn(email, password);
-      this.store.set('credentials', { email });
+      this.store.set('credentials', {});
       this.store.set('token', token);
       const profile = await this.request('users/profile').catch(() => null);
       const name = (profile && profile.user && profile.user.name) || email;
-      this.store.set('name', name);
+      this.store.set('name', null);
       await this.store.flush();
       return { name };
     },
@@ -120,7 +121,7 @@ Park.register({
     },
     async status() {
       const account = this.activeAccount();
-      return { loggedIn: !!(account && account.token), configured: !!(account && account.email && (account.token || account.password)), name: account && (account.name || account.email) || '' };
+      return { loggedIn: !!(account && account.token), configured: !!(account && (account.token || (account.email && account.password))), name: account && (account.name || account.email) || '' };
     },
   },
 
@@ -333,7 +334,7 @@ Park.register({
   activeAccount() {
     if (this.config.managedAccount && !this.store.get('credentials')) return this.store.get('managedAccount');
     const credentials = this.store.get('credentials');
-    return credentials ? { ...credentials, token: this.store.get('token'), name: this.store.get('name', '') } : null;
+    return credentials ? { token: this.store.get('token') } : null;
   },
 
   /** Shared login promise prevents concurrent feed/detail requests from repeatedly refreshing. */

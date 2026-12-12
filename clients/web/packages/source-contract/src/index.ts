@@ -9,9 +9,14 @@ export * from './diagnostics.js';
 // 只修改传入的私有副本，返回是否需要重写已持久化的旧数据。
 export function stripRetiredFields(source:string,data:unknown):boolean {
   if(!Object.hasOwn(retiredStoreFields,source)||!data||typeof data!=='object')return false;
-  const [group,field]=retiredStoreFields[source]!;
-  const entry=(data as Record<string,unknown>)[group];
-  if(!entry||typeof entry!=='object'||!Object.hasOwn(entry,field))return false;
-  delete (entry as Record<string,unknown>)[field];
-  return true;
+  const store=data as Record<string,unknown>;
+  let changed=false;
+  for(const path of retiredStoreFields[source]!){
+    const parent=path.length===2?store[path[0]]:store;
+    const field=path.length===2?path[1]:path[0];
+    if(!parent||typeof parent!=='object'||!Object.hasOwn(parent,field))continue;
+    delete (parent as Record<string,unknown>)[field];
+    changed=true;
+  }
+  return changed;
 }

@@ -22,7 +22,7 @@ static KEY: OnceLock<[u8; 32]> = OnceLock::new();
 #[derive(serde::Deserialize)]
 struct StoreRules {
     #[serde(rename = "retiredStoreFields")]
-    retired: HashMap<String, [String; 2]>,
+    retired: HashMap<String, Vec<Vec<String>>>,
 }
 
 static RULES: LazyLock<serde_json::Result<StoreRules>> =
@@ -102,7 +102,7 @@ fn context(path: &Path) -> Option<String> {
 }
 
 /// Windows 用 store，移动端和 Apple 用 data。只删除指定对象的退役字段，
-/// 保留令牌、账号标识和独立的专用账号。没有命中时不重新序列化。
+/// 保留令牌、空的手动账号标记和独立的专用账号。没有命中时不重新序列化。
 fn strip_retired(path: &Path, bytes: &mut Vec<u8>) -> io::Result<bool> {
     let Some(name) = path
         .file_name()
@@ -124,19 +124,28 @@ fn strip_retired(path: &Path, bytes: &mut Vec<u8>) -> io::Result<bool> {
         },
     };
     let rules = RULES.as_ref().map_err(|_| invalid())?;
-    let Some([object, field]) = rules.retired.get(source) else {
+    let Some(paths) = rules.retired.get(source) else {
         return Ok(false);
     };
     let mut state: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| invalid())?;
-    let removed = state
-        .get_mut(store)
-        .and_then(|data| data.get_mut(object))
-        .and_then(serde_json::Value::as_object_mut)
-        .and_then(|entry| entry.remove(field));
-    if removed.is_some() {
+    let Some(data) = state.get_mut(store) else {
+        return Ok(false);
+    };
+    let mut changed = false;
+    for path in paths {
+        let (parent, field) = match path.as_slice() {
+            [field] => (Some(&mut *data), field),
+            [object, field] => (data.get_mut(object), field),
+            _ => return Err(invalid()),
+        };
+        if let Some(entry) = parent.and_then(serde_json::Value::as_object_mut) {
+            changed |= entry.remove(field).is_some();
+        }
+    }
+    if changed {
         *bytes = serde_json::to_vec(&state).map_err(|_| invalid())?;
     }
-    Ok(removed.is_some())
+    Ok(changed)
 }
 
 pub fn encode(path: &Path, data: &[u8]) -> io::Result<Vec<u8>> {

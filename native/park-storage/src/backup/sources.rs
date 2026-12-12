@@ -33,7 +33,7 @@ pub(crate) fn cookies_on_disk(root: &Path, key: &str) -> Result<Files> {
             .file_name()
             .into_string()
             .map_err(|_| Error::Invalid)?;
-        files.insert(format!("ie0_ps1/{name}"), fs::read_to_string(entry.path())?);
+        files.insert(format!("ie0_ps1/{name}"), crate::privacy::read_text(&entry.path())?);
     }
     cookies::parse(&files, true).map_err(|_| Error::Invalid)?;
     Ok(files)

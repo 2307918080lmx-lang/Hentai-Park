@@ -7,6 +7,23 @@ use tokio_util::sync::CancellationToken;
 
 type Result<T> = std::result::Result<T, StorageError>;
 
+/// 由平台系统密钥库调用，永远不向插件暴露密钥。
+#[uniffi::export]
+pub fn set_private_storage_key(key: Vec<u8>) -> Result<()> {
+    park_storage::privacy::install(key).map_err(|_| StorageError::IoFailure)
+}
+
+/// Windows 宿主直接操作站点文件，与 Rust 备份和恢复使用同一格式。
+#[uniffi::export]
+pub fn protect_site_data(path: String, data: Vec<u8>) -> Result<Vec<u8>> {
+    park_storage::privacy::encode(Path::new(&path), &data).map_err(|_| StorageError::IoFailure)
+}
+
+#[uniffi::export]
+pub fn unprotect_site_data(path: String, data: Vec<u8>) -> Result<Vec<u8>> {
+    park_storage::privacy::decode(Path::new(&path), data).map_err(|_| StorageError::IoFailure)
+}
+
 #[derive(uniffi::Object, Default)]
 pub struct Request {
     pub(crate) cancelled: CancellationToken,
@@ -171,6 +188,8 @@ impl ProgressStore {
         db.prepare(&format!("{CHAPTERS} LIMIT 0"))?;
         db.prepare("SELECT source,work_id,time,chapter_id,chapter_title,page,page_count,position FROM history LIMIT 0")?;
         crate::recovery::recover(&root, &db, browser)?;
+        // 先重放旧事务，在独占锁释放前完成明文迁移。
+        park_storage::privacy::migrate(&root).map_err(|_| StorageError::IoFailure)?;
         let settings = std::fs::read(root.join("settings.json"))
             .ok()
             .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())

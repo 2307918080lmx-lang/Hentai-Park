@@ -1089,13 +1089,10 @@ public sealed partial class SourceManager
             var fname = Path.GetFileName(file);
             if (fname.StartsWith("source_install_", StringComparison.Ordinal)) continue;
             var key = Path.GetFileNameWithoutExtension(fname);
-            try
-            {
-                var root = JsonNode.Parse(await File.ReadAllTextAsync(file, ct).ConfigureAwait(false)) as JsonObject;
-                if (root?["settings"] is JsonObject st) _sourceSettings[key] = st;
-                if (root?["store"] is JsonObject sr) _sourceStore[key] = sr;
-            }
-            catch { /* ignore damaged local state */ }
+            var bytes = await File.ReadAllBytesAsync(file, ct).ConfigureAwait(false);
+            var root = JsonNode.Parse(Park.Native.Bindings.ParkFfiMethods.UnprotectSiteData(file, bytes)) as JsonObject;
+            if (root?["settings"] is JsonObject st) _sourceSettings[key] = st;
+            if (root?["store"] is JsonObject sr) _sourceStore[key] = sr;
         }
     }
 
@@ -1103,13 +1100,16 @@ public sealed partial class SourceManager
     {
         var path = Path.Combine(AppPaths.SourceStateDir, $"{key}.json");
         return stateWrites.RunAsync(async () => {
-            var saved = File.Exists(path) ? JsonNode.Parse(await File.ReadAllTextAsync(path))!.AsObject() : new JsonObject();
+            var saved = File.Exists(path)
+                ? JsonNode.Parse(Park.Native.Bindings.ParkFfiMethods.UnprotectSiteData(path, await File.ReadAllBytesAsync(path)))!.AsObject()
+                : new JsonObject();
             saved["settings"] ??= new JsonObject();
             saved["store"] ??= new JsonObject();
             if (changes != null)
                 foreach (var (name, value) in changes) saved["settings"]![name] = value?.DeepClone();
             if (store != null) saved["store"] = store.DeepClone();
-            await AppPaths.WriteTextAtomicAsync(path, saved.ToJsonString());
+            var encrypted = Park.Native.Bindings.ParkFfiMethods.ProtectSiteData(path, Encoding.UTF8.GetBytes(saved.ToJsonString()));
+            await AppPaths.WriteFileAtomicAsync(path, encrypted);
             if (updateCache && changes != null) UpdateSettingsCache(key, changes);
         });
     }

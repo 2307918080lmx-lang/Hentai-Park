@@ -38,6 +38,8 @@ public sealed class AppHost
         if (_initialized) return;
         AppPaths.EnsureDirectories();
 
+        // 必须在核心重放备份事务与读取站点文件前交付当前用户的密钥。
+        await Park.Engine.Security.SecretVault.InitializeStorageAsync();
         Database = new ParkDatabase();
         await Database.InitializeAsync();
         await AppLog.Instance.InitializeAsync();

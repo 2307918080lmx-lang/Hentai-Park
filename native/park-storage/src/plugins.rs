@@ -17,7 +17,7 @@ type Result<T> = std::result::Result<T, Error>;
 
 fn read(path: &Path) -> Result<Option<Vec<u8>>> {
     match fs::symlink_metadata(path) {
-        Ok(info) if info.is_file() => fs::read(path).map(Some).map_err(|_| Error::IoFailure),
+        Ok(info) if info.is_file() => crate::privacy::read(path).map(Some).map_err(|_| Error::IoFailure),
         Ok(_) => Err(Error::InvalidJournal),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         Err(_) => Err(Error::IoFailure),

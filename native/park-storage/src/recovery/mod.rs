@@ -69,7 +69,8 @@ pub fn try_lock_file(file: &fs::File, exclusive: bool) -> Result<bool, Error> {
 
 pub(crate) fn atomic(root: &Path, name: &str, data: &[u8]) -> Result<(), Error> {
     let mut temp = tempfile::NamedTempFile::new_in(root).map_err(|_| Error::IoFailure)?;
-    temp.write_all(data)
+    let bytes = crate::privacy::encode(&root.join(name), data).map_err(|_| Error::IoFailure)?;
+    temp.write_all(&bytes)
         .and_then(|_| temp.as_file().sync_all())
         .map_err(|_| Error::IoFailure)?;
     let dest = root.join(name);
@@ -165,7 +166,7 @@ pub fn recover(
     browser: Option<&dyn RecoveryBrowser>,
 ) -> Result<(), StorageError> {
     let journal = root.join("backup_restore.json");
-    let data = match fs::read(&journal) {
+    let data = match crate::privacy::read(&journal) {
         Ok(data) => data,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
         Err(_) => return Err(StorageError::IoFailure),
@@ -237,7 +238,7 @@ pub fn apply(
         let path = asset_path(root, name)?;
         let old = match fs::symlink_metadata(&path) {
             Ok(m) if m.is_file() => {
-                Some(BASE64_STANDARD.encode(fs::read(path).map_err(|_| Error::IoFailure)?))
+                Some(BASE64_STANDARD.encode(crate::privacy::read(&path).map_err(|_| Error::IoFailure)?))
             }
             Ok(_) => return Err(Error::InvalidJournal),
             Err(e) if e.kind() == ErrorKind::NotFound => None,

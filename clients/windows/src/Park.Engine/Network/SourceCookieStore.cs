@@ -44,16 +44,10 @@ public sealed class SourceCookieStore
         foreach (var file in Directory.EnumerateFiles(AppPaths.CookiesDir, "*.json"))
         {
             var partition = Path.GetFileNameWithoutExtension(file);
-            try
-            {
-                var raw = await File.ReadAllTextAsync(file, ct).ConfigureAwait(false);
-                var list = JsonSerializer.Deserialize<List<StoredCookie>>(raw) ?? [];
-                loaded[partition] = PruneExpired(list);
-            }
-            catch (Exception ex) when (ex is IOException or JsonException)
-            {
-                // Ignore damaged cache file
-            }
+            var raw = await File.ReadAllBytesAsync(file, ct).ConfigureAwait(false);
+            var json = Park.Native.Bindings.ParkFfiMethods.UnprotectSiteData(file, raw);
+            var list = JsonSerializer.Deserialize<List<StoredCookie>>(json) ?? [];
+            loaded[partition] = PruneExpired(list);
         }
         CancellationTokenSource[] previous;
         lock (_sync)
@@ -229,7 +223,9 @@ public sealed class SourceCookieStore
 
     private static Task PersistPartitionAsync(string partition, List<StoredCookie> cookies, CancellationToken ct)
     {
-        var json = JsonSerializer.Serialize(cookies);
-        return AppPaths.WriteTextAtomicAsync(GetPartitionPath(partition), json, ct);
+        var path = GetPartitionPath(partition);
+        var json = JsonSerializer.SerializeToUtf8Bytes(cookies);
+        var encrypted = Park.Native.Bindings.ParkFfiMethods.ProtectSiteData(path, json);
+        return AppPaths.WriteFileAtomicAsync(path, encrypted, ct);
     }
 }

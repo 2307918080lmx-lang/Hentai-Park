@@ -1,3 +1,4 @@
+// 按站点、分区与筛选条件加载列表，验证后的重试保留已读页及滚动位置。
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { AdaptiveSheet, StatusMessage, confirmAction, showToast } from '@hentai-park/design-system';
 import { workIdentityKey } from '@hentai-park/domain-model';
@@ -17,6 +18,8 @@ import {
 } from '../search-tools.js';
 import ShortVideoPage from '../short-video.js';
 import { SourceManagement } from '../source-management.js';
+// 仅为当前目录请求失败的分页提供原地验证与恢复。
+import { ReadVerification } from '../source-login-controls.js';
 import { SourcePackageControls } from '../source-packages-controls.js';
 import { WorkCard, WorkGrid } from '../shared/work-card.js';
 
@@ -993,6 +996,7 @@ export function SourcePage({
     (sourceInfo.manifest?.capabilities as Record<string, unknown> | undefined)?.feed === true &&
     (sourceInfo.manifest?.category !== 'shortvideo' || isShortVideoList);
 
+  const [feedRetry, retryFeed] = useState(0);
   const feed = useAsync(
     async (signal) => {
       if (!canLoadFeed) {
@@ -1002,22 +1006,32 @@ export function SourcePage({
     },
     [canLoadFeed, source, browseFeed, browseFilters, browseLink, browseCursor],
     undefined,
-    { cacheKey: 'source-feed:' + JSON.stringify([source, canLoadFeed, browseFeed, browseFilters, browseLink, browseCursor]), refreshKey: version },
+    { cacheKey: 'source-feed:' + JSON.stringify([source, canLoadFeed, browseFeed, browseFilters, browseLink, browseCursor]), refreshKey: version + '/' + feedRetry },
   );
 
   const [extraItems, setExtraItems] = useState<ApiWork[]>([]);
   const [cursor, setCursor] = useState<string | null>();
   const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState<unknown>();
+  const pageRequest = useRef<AbortController | undefined>(undefined);
   const sentinelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setExtraItems([]);
     setCursor(feed.data?.page?.nextCursor);
-  }, [feed.data]);
+    setMoreError(undefined);
+    setLoadingMore(false);
+    return () => {
+      pageRequest.current?.abort();
+      pageRequest.current = undefined;
+    };
+  }, [feed.data, source, browseFeed, browseFilters, browseLink, browseCursor]);
 
   const loadMore = async () => {
-    if (!cursor || loadingMore) return;
+    if (!cursor || pageRequest.current) return;
+    const request = pageRequest.current = new AbortController();
     setLoadingMore(true);
+    setMoreError(undefined);
     try {
       const nextPage = await api.works({
         source,
@@ -1026,22 +1040,27 @@ export function SourcePage({
         filters: browseFilters,
         cursor,
         limit: 24,
-      });
+      }, request.signal);
+      if (request.signal.aborted) return;
       setExtraItems((prev) => {
         const seen = new Set(prev.map((w) => w.workId));
         return [...prev, ...nextPage.items.filter((w) => !seen.has(w.workId))];
       });
       setCursor(nextPage.page?.nextCursor);
     } catch (err) {
-      setMessage(errorMessage(err));
+      if (!request.signal.aborted) setMoreError(err);
     } finally {
-      setLoadingMore(false);
+      if (pageRequest.current === request) {
+        pageRequest.current = undefined;
+        setLoadingMore(false);
+      }
     }
   };
 
   useEffect(() => {
     const node = sentinelRef.current;
-    if (!node || !cursor || loadingMore || prefs.settings.dataSavingMode === 'super') return;
+    // 失败后保留原游标并等用户处理，避免哨兵留在视口内时反复刷新验证请求。
+    if (!node || !cursor || loadingMore || moreError || prefs.settings.dataSavingMode === 'super') return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) void loadMore();
@@ -1050,7 +1069,7 @@ export function SourcePage({
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [cursor, loadingMore, prefs.settings.dataSavingMode]);
+  }, [cursor, loadingMore, moreError, prefs.settings.dataSavingMode]);
 
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -1381,6 +1400,7 @@ export function SourcePage({
               <StateView
                 loading={feed.loading}
                 error={feed.error}
+                read={{ source, onRetry: () => retryFeed(value => value + 1) }}
                 empty={!feed.loading && !feed.error && !allItems.length && !sections.length}
               >
                 {sections.map((section) => {
@@ -1431,10 +1451,14 @@ export function SourcePage({
               </p>
             )}
 
-            {capabilities.feed === true && cursor ? (
+            {capabilities.feed === true && cursor && !feed.error ? (
               <nav className="pagination" aria-label={t('列表分页')}>
+                {moreError ? <>
+                  <span role="status">{errorMessage(moreError)}</span>
+                  <ReadVerification source={source} error={moreError} onRetry={() => void loadMore()} />
+                </> : null}
                 <button className="chip" disabled={loadingMore} onClick={() => void loadMore()}>
-                  {loadingMore ? t('正在加载') : t('加载更多')}
+                  {loadingMore ? t('正在加载') : t(moreError ? '重试' : '加载更多')}
                 </button>
               </nav>
             ) : null}

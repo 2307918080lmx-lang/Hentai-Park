@@ -1,3 +1,4 @@
+// 封装实例请求、会话与错误文案。受控浏览器的操作保持局部更新，避免重置当前结果。
 import { t } from './i18n.js';
 import { sharedStateStore, type DownloadIdentity } from './native.js';
 import { workIdentityKey } from '@hentai-park/domain-model';
@@ -433,6 +434,8 @@ export function requestErrorMessage(code?: string) {
     case 'VERIFICATION_REQUIRED':
     case 'CLOUDFLARE':
       return t('请完成站点验证后重试。');
+    case 'VERIFICATION_EXPIRED':
+      return t('验证请求已过期，请重新加载内容。');
     case 'BLOCKED':
     case 'FORBIDDEN':
     case 'PERMISSION_DENIED':
@@ -523,8 +526,13 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     }
     clearSession();
   }
+  // 验证弹窗的启动、操作、关闭和完成均由发起页局部处理。网页登录成功仍需通知账号界面。
+  const verificationAction = path.endsWith('/verify-browser') ||
+    (path.startsWith('/api/v1/source-logins/') && (!path.endsWith('/complete') ||
+      (body && typeof body === 'object' && 'verification' in body && body.verification === 'completed')));
   if (
     response.ok &&
+    !verificationAction &&
     !path.startsWith('/api/v1/web-player/') &&
     init.method &&
     init.method !== 'GET' &&

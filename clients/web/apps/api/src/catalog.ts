@@ -1,5 +1,10 @@
+// 将请求参数交给相应站点并缓存读取结果与游标。失败页只在内存中传递验证上下文。
 // 待恢复的站点账号和配置与宿主文件共享卷外密钥，按字段及站点隔离。
 import {volumeKey} from './data-key.js';
+// 站点验证的内部地址标记只随失败传递，在 API 边界换成当前会话的临时标识。
+import {verificationPage} from '@hentai-park/source-host';
+// 给重读游标留出打开入口和操作验证窗口的时间，普通分页仍按原有效期处理。
+import { verificationDurationMs } from './source-login.js';
 import {AlbumResources,type MediaAttachment} from './album-resource.js';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {dirname,join} from 'node:path';
@@ -38,7 +43,22 @@ function object(value: unknown): Row { if (!value || typeof value !== 'object' |
 function text(value: unknown, field: string, max = 2048) { if (typeof value !== 'string' || !value || value.length > max || /[\u0000-\u001f\u007f]/.test(value)) throw fail('PARSE'); return value; }
 function stableUrl(value: unknown) { if (typeof value !== 'string' || !value) return null; try { const url = new URL(value); if (url.protocol !== 'https:' || url.username || url.password || [...url.searchParams.keys()].some(key => /^(?:token|access_token|refresh_token|auth|authorization|auth_token|key|api_key|apikey|signature|sign|expires?|password|session|sessionid|x-amz-.*|x-goog-.*)$/i.test(key))) return null; return url.toString(); } catch { return null; } }
 type SearchState = { sources: Array<{source:string;keyword:string;page:number;cursor?:string;done:boolean}>;turn:number;pending:Row[];seen:string[] };
-type Continuation = { fingerprint: string; state: SearchState; expires: number; result?: { items: Row[]; page: { limit: number; nextCursor: string | null }; sources: Row[] } };
+type SearchPage = { fingerprint: string; state: SearchState };
+type Continuation = {
+  page: SearchPage;
+  // 验证请求以单站条件校验，返回的下一页仍绑定整批原始查询。
+  retry?: { fingerprint: string; index: number };
+  expires: number;
+  result?: { items: Row[]; page: { limit: number; nextCursor: string | null }; sources: Row[] };
+};
+// 普通失败不延期。只有可验证的列表或目录才需要等待用户完成确认。
+function retainFailedPage(error: unknown, cursor: { expires: number } | undefined): never {
+  if (cursor && error instanceof Error && verificationPage in error) {
+    cursor.expires = Date.now() + 2 * verificationDurationMs;
+  }
+  throw error;
+}
+
 export class SourceCatalog {
   private readonly detailThumbnails=new Map<string,Row[]>();
   private readonly detailImages=new Map<string,Array<{url:string;thumbnail?:string}>>();
@@ -66,13 +86,15 @@ export class SourceCatalog {
   constructor(private readonly db: AppDatabase, readonly host: CatalogHost,private readonly browser?:BrowserWorker,private readonly sourceOrder:ReadonlyMap<string,number>=new Map()) {const baseDir=db.path===':memory:'?(process.env.DATA_DIR??'test/album-resources'):dirname(db.path);this.cacheDirectory=join(baseDir,'cache');this.albumResources=new AlbumResources(join(baseDir,'album-cache'),()=>{const row=db.db.prepare('SELECT value_json FROM app_settings WHERE key=?').get('cacheLimitMb');return (row?Number(JSON.parse(String(row.value_json))):1024)*1024*1024;});if(browser)this.webPlayers=new ControlledWebPlayers(browser,host);}
   private registered(source: string) { const record = this.host.registry.get(source); const persisted=this.db.db.prepare('SELECT enabled FROM source_registry WHERE source=?').get(source); if (!record || !record.enabled || persisted?.enabled===0) throw fail('CONFIG', 409); return record; }
   manifest(source: string) { return this.registered(source).manifest; }
-  async invoke(source: string, method: string, params?: unknown, signal?: AbortSignal, searchDeadlineAt?: number) {
+  async invoke(source: string, method: string, params?: unknown, signal?: AbortSignal, deadlineAt?: number) {
     const record = this.registered(source);
     let controller=this.sourceControllers.get(source);if(!controller){controller=new AbortController();this.sourceControllers.set(source,controller);}const active=signal?AbortSignal.any([signal,controller.signal]):controller.signal;
     await this.restorePrivate(source);
     active.throwIfAborted();
     const capability=operationCapability(method);if(!capability||record.manifest.capabilities?.[capability] !== true) throw fail('UNSUPPORTED', 422);
-    try { const result=await this.host.invoke(record.manifest, record.packagePath, method, params, { signal:active, timeoutMs: 30_000, searchDeadlineAt });active.throwIfAborted();if(this.registered(source).packagePath!==record.packagePath)throw fail('CONFIG',409);return result; }
+    const searchDeadlineAt = method === 'search' || method === 'metadataSearch' ? deadlineAt : undefined;
+    const timeoutMs = deadlineAt === undefined || searchDeadlineAt !== undefined ? 30_000 : Math.max(1, deadlineAt - Date.now());
+    try { const result=await this.host.invoke(record.manifest, record.packagePath, method, params, { signal:active, timeoutMs, searchDeadlineAt });active.throwIfAborted();if(this.registered(source).packagePath!==record.packagePath)throw fail('CONFIG',409);return result; }
     catch (error) {
       active.throwIfAborted();
       const value = toPluginError(error);
@@ -89,7 +111,11 @@ export class SourceCatalog {
           }
         }
       }
-      throw Object.assign(fail(value.code, status[value.code] ?? 502), {retryable: value.retryable, details});
+      const failure = Object.assign(fail(value.code, status[value.code] ?? 502), {retryable: value.retryable, details});
+      if (error && typeof error === 'object' && verificationPage in error) {
+        Object.assign(failure, { [verificationPage]: error[verificationPage] });
+      }
+      throw failure;
     }
   }
   async restorePrivate(source: string): Promise<void> {
@@ -177,7 +203,11 @@ export class SourceCatalog {
     for(const [key,value]of this.voiceCursors)if(value.expires<Date.now())this.voiceCursors.delete(key);
     const prior=cursor?this.voiceCursors.get(cursor):undefined;if(cursor&&(!prior||prior.source!==source||prior.workId!==workId||prior.directoryId!==directory||prior.limit!==limit||prior.artifact!==artifact))throw fail('BAD_REQUEST',400);if(prior?.result)return prior.result;
     const state=prior?structuredClone(prior):{source,workId,directoryId:directory,page:1,offset:0,upstream:undefined as string|undefined,pending:[] as Row[],hasNext:true,expires:Date.now()+10*60_000,limit,artifact,result:undefined as Record<string,unknown>|undefined};state.result=undefined;
-    let rounds=0;while(state.pending.length<limit&&state.hasNext&&rounds++<20){const raw=object(await this.invoke(source,'voiceDirectory',{id:workId,directoryId:directory,page:state.page,cursor:state.upstream},signal));if(!Array.isArray(raw.items)||raw.items.length>1000)throw fail('PARSE');const seen=new Set<string>();for(const value of raw.items){const node=object(value);const id=text(node.id,'node.id',512);if(seen.has(id))throw fail('PARSE');seen.add(id);const title=text(node.name??node.title??node.id,'node.title');const nodeType=text(node.type,'node.type',32);if(!['directory','audio','video','subtitle','image','script','other'].includes(nodeType))throw fail('PARSE');if(node.subtitleIds!==undefined&&(!Array.isArray(node.subtitleIds)||node.subtitleIds.length>50||node.subtitleIds.some(value=>typeof value!=='string'||!value)))throw fail('PARSE');state.pending.push({source,workId,chapterId:id,title,nodeType,version:1,subtitleIds:node.subtitleIds,subtitleLanguage:node.subtitleLanguage});}state.page++;state.hasNext=raw.hasNext===true;state.upstream=typeof raw.cursor==='string'?raw.cursor:undefined;}
+    let rounds=0;while(state.pending.length<limit&&state.hasNext&&rounds++<20){
+      const raw = object(await this.invoke(source, 'voiceDirectory', {
+        id: workId, directoryId: directory, page: state.page, cursor: state.upstream,
+      }, signal).catch(error => retainFailedPage(error, prior)));
+      if(!Array.isArray(raw.items)||raw.items.length>1000)throw fail('PARSE');const seen=new Set<string>();for(const value of raw.items){const node=object(value);const id=text(node.id,'node.id',512);if(seen.has(id))throw fail('PARSE');seen.add(id);const title=text(node.name??node.title??node.id,'node.title');const nodeType=text(node.type,'node.type',32);if(!['directory','audio','video','subtitle','image','script','other'].includes(nodeType))throw fail('PARSE');if(node.subtitleIds!==undefined&&(!Array.isArray(node.subtitleIds)||node.subtitleIds.length>50||node.subtitleIds.some(value=>typeof value!=='string'||!value)))throw fail('PARSE');state.pending.push({source,workId,chapterId:id,title,nodeType,version:1,subtitleIds:node.subtitleIds,subtitleLanguage:node.subtitleLanguage});}state.page++;state.hasNext=raw.hasNext===true;state.upstream=typeof raw.cursor==='string'?raw.cursor:undefined;}
     const items=state.pending.splice(0,limit);const baseOffset=state.offset;state.offset+=items.length;this.db.db.exec('BEGIN IMMEDIATE');try{for(const [idx,node] of items.entries())if(node.nodeType!=='directory')this.db.db.prepare('INSERT INTO chapters(source,work_id,chapter_id,title,sort,node_type,node_metadata_json) VALUES(?,?,?,?,?,?,?) ON CONFLICT(source,work_id,chapter_id) DO UPDATE SET title=excluded.title,sort=excluded.sort,node_type=excluded.node_type,node_metadata_json=excluded.node_metadata_json').run(source,workId,String(node.chapterId),String(node.title),baseOffset+idx,String(node.nodeType),JSON.stringify({directoryId:directory,subtitleIds:node.subtitleIds??[],subtitleLanguage:node.subtitleLanguage}));this.db.db.exec('COMMIT');}catch(error){this.db.db.exec('ROLLBACK');throw error;}
     let nextCursor:string|null=null;if(state.pending.length||state.hasNext){if(this.voiceCursors.size>=1000)throw fail('RATE_LIMITED',429);nextCursor=randomBytes(24).toString('base64url');this.voiceCursors.set(nextCursor,state);}
     for(const node of items){const saved=this.db.db.prepare('SELECT * FROM chapters WHERE source=? AND work_id=? AND chapter_id=?').get(source,workId,String(node.chapterId));if(saved)Object.assign(node,{version:saved.version,sort:saved.sort,readState:saved.read_state,pageProgress:saved.page_progress,videoPosition:saved.video_position,duration:saved.duration});else delete node.version;}const result={items,directoryId:directory,page:{limit,nextCursor}};if(prior)prior.result=result;return result;
@@ -235,10 +265,13 @@ export class SourceCatalog {
   }
   revokeSession(sessionId: string) {this.webPlayers?.revoke(sessionId);void this.albumResources.closeSession(sessionId).catch(()=>{});for(const [key,value]of this.channelPostsCache)if(key.startsWith(JSON.stringify([sessionId]).slice(0,-1)+','))this.channelPostsCache.delete(key);for(const [key,value]of this.reverseCursors)if(value.sessionId===sessionId)this.reverseCursors.delete(key); for (const [key,value] of this.authorizations) if (value.sessionId === sessionId) this.forgetAuthorization(key); }
   async close(){for(const controller of this.sourceControllers.values())controller.abort();await this.albumResources.close();}
-  async revokeSource(source:string){
+  async revokeSource(source:string, preserveReadCursors = false){
     this.sourceControllers.get(source)?.abort();this.sourceControllers.set(source,new AbortController());const closing=[this.webPlayers?.revokeSource(source),this.albumResources.closeSource(source)];
-    for(const [key,value]of this.authorizations)if(value.source===source)this.forgetAuthorization(key);for(const [key,value]of this.channelPostsCache)if(value.source===source)this.channelPostsCache.delete(key);for(const [key,value]of this.reverseCursors)if(value.source===source)this.reverseCursors.delete(key);for(const [key,value]of this.voiceCursors)if(value.source===source)this.voiceCursors.delete(key);
-    const belongs=(key:string)=>{try{return JSON.parse(key)[0]===source;}catch{return false;}};for(const key of this.detailThumbnails.keys())if(belongs(key))this.detailThumbnails.delete(key);for(const key of this.detailImages.keys())if(belongs(key))this.detailImages.delete(key);for(const key of this.articles.keys())if(belongs(key))this.articles.delete(key);for(const key of this.covers.keys())if(belongs(key))this.covers.delete(key);for(const [key,value]of this.albumCursors)if(belongs(value.fingerprint))this.albumCursors.delete(key);for(const key of this.tagDictCache.keys())if(key.startsWith(source+':'))this.tagDictCache.delete(key);this.discoveryCache.clear();this.cursors.clear();this.catalogCursors.clear();await Promise.all(closing);
+    for(const [key,value]of this.authorizations)if(value.source===source)this.forgetAuthorization(key);for(const [key,value]of this.channelPostsCache)if(value.source===source)this.channelPostsCache.delete(key);for(const [key,value]of this.reverseCursors)if(value.source===source)this.reverseCursors.delete(key);if(!preserveReadCursors)for(const [key,value]of this.voiceCursors)if(value.source===source)this.voiceCursors.delete(key);
+    const belongs=(key:string)=>{try{return JSON.parse(key)[0]===source;}catch{return false;}};for(const key of this.detailThumbnails.keys())if(belongs(key))this.detailThumbnails.delete(key);for(const key of this.detailImages.keys())if(belongs(key))this.detailImages.delete(key);for(const key of this.articles.keys())if(belongs(key))this.articles.delete(key);for(const key of this.covers.keys())if(belongs(key))this.covers.delete(key);for(const [key,value]of this.albumCursors)if(belongs(value.fingerprint))this.albumCursors.delete(key);for(const key of this.tagDictCache.keys())if(key.startsWith(source+':'))this.tagDictCache.delete(key);this.discoveryCache.clear();
+    // 手动验证只更新本站访问凭据。保留原读取的游标，避免其他站点和当前失败页被重置。
+    if (!preserveReadCursors) { this.cursors.clear(); this.catalogCursors.clear(); }
+    await Promise.all(closing);
   }
   async reader(source: string, workId: string, chapterId: string, sessionId: string, signal?: AbortSignal) {
     if(!this.db.db.prepare('SELECT 1 FROM works WHERE source=? AND work_id=?').get(source,workId)||!this.db.db.prepare('SELECT 1 FROM chapters WHERE source=? AND work_id=? AND chapter_id=?').get(source,workId,chapterId))await this.detail(source,workId,signal);
@@ -308,7 +341,7 @@ export class SourceCatalog {
     for(let round=0;state.pending.filter(entry=>entry.item).length<limit&&!state.done&&round<20;round++){
       // A feed can return a short page. Deliver its cards before fetching the continuation.
       if (preserveSections && state.pending.some(entry => entry.item)) break;
-      const raw=object(await load(state.page,state.offset,state.upstream));
+      const raw = object(await load(state.page, state.offset, state.upstream).catch(error => retainFailedPage(error, prior)));
       const groups:Array<{section?:CatalogSection;values:unknown[]}>=[];
       if(Array.isArray(raw.sections)&&(preserveSections||!Array.isArray(raw.items))){
         if(raw.sections.length>100)throw fail('PARSE');
@@ -342,8 +375,12 @@ export class SourceCatalog {
     const manifest=this.manifest(input.source);if(!manifest.capabilities?.feed)throw fail('UNSUPPORTED',422);const key=input.feed??manifest.defaultFeed??manifest.feeds?.[0]?.key;
     const feed=manifest.feeds?.find(value=>value.key===key);if(!key||(manifest.feeds?.length&&!feed))throw fail('BAD_REQUEST',400);const {filters,common}=normalizeFilters(input.filters,feed?.commonFilters);
     if(input.link){let url:URL;try{url=new URL(input.link);}catch{throw fail('BAD_REQUEST',400);}if(url.protocol!=='https:'||url.username||url.password||url.port||!manifest.domains.some(d=>url.hostname===d||url.hostname.endsWith('.'+d)))throw fail('BAD_REQUEST',400);}
-    const fingerprint=createHash('sha256').update(JSON.stringify(['feed',input.link,input.source,manifest.version,this.registered(input.source).packagePath,key,filters,common,input.limit])).digest('hex');const timeout=AbortSignal.timeout(20000);const active=signal?AbortSignal.any([signal,timeout]):timeout;
-    const load=()=>this.catalogPage(fingerprint,input.cursor,input.limit,(page,_offset,cursor)=>input.link?this.invoke(input.source,'searchLink',{url:input.link,page,cursor},active):this.invoke(input.source,'feed',{key,page,cursor,options:filters,...(common===undefined?{}:{common})},active),value=>{const item=this.persistWork(input.source,value,{method:input.link?'searchLink':'feed',params:input.link?{url:input.link}:{key,options:filters,...(common===undefined?{}:{common})}});return {item,identity:JSON.stringify([item.source,item.workId])};},true);
+    const fingerprint=createHash('sha256').update(JSON.stringify(['feed',input.link,input.source,manifest.version,this.registered(input.source).packagePath,key,filters,common,input.limit])).digest('hex');
+    const budget = 20_000, deadlineAt = Date.now() + budget;
+    const timeout = AbortSignal.timeout(budget), active = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const load=()=>this.catalogPage(fingerprint,input.cursor,input.limit,(page,_offset,cursor)=>input.link
+      ? this.invoke(input.source,'searchLink',{url:input.link,page,cursor},active,deadlineAt)
+      : this.invoke(input.source,'feed',{key,page,cursor,options:filters,...(common===undefined?{}:{common})},active,deadlineAt),value=>{const item=this.persistWork(input.source,value,{method:input.link?'searchLink':'feed',params:input.link?{url:input.link}:{key,options:filters,...(common===undefined?{}:{common})}});return {item,identity:JSON.stringify([item.source,item.workId])};},true);
     if(input.cursor!==undefined)return load();
     const pending=this.browseInflight.get(fingerprint);
     if(pending)return pending;
@@ -383,24 +420,113 @@ export class SourceCatalog {
       return this.db.db.prepare('SELECT enabled FROM source_registry WHERE source=?').get(record.source)?.enabled !== 0;
     }).sort((a,b)=>(this.sourceOrder.get(a.source)??Number.MAX_SAFE_INTEGER)-(this.sourceOrder.get(b.source)??Number.MAX_SAFE_INTEGER)||a.source.localeCompare(b.source));
     if(input.source&&!sources.length)throw fail('UNSUPPORTED',422);
-    const fingerprint=createHash('sha256').update(JSON.stringify([keywords,input.scope,input.source,input.sources,input.mediaKind,input.category,input.limit,input.filters,sources.map(value=>[value.source,value.manifest.version,value.packagePath])])).digest('hex');
+    const searchKey = (source?: string) => createHash('sha256').update(JSON.stringify([
+      keywords, input.scope, source, input.sources, input.mediaKind, input.category, input.limit, input.filters,
+      sources.filter(value => !source || source === value.source).map(value => [value.source, value.manifest.version, value.packagePath]),
+    ])).digest('hex');
+    const fingerprint = searchKey(input.source);
     for(const [key,value]of this.cursors)if(value.expires<Date.now())this.cursors.delete(key);
-    const prior=input.cursor?this.cursors.get(input.cursor):undefined;if(input.cursor&&(!prior||prior.fingerprint!==fingerprint))throw fail('BAD_REQUEST',400);if(prior?.result)return prior.result;
-    const state:SearchState=prior?structuredClone(prior.state):{sources:sources.flatMap(record=>keywords.map(keyword=>({source:record.source,keyword,page:1,done:false}))),pending:[],seen:[],turn:0};const seen=new Set(state.seen);const statuses:Row[]=[];let firstError:unknown;
+    const prior = input.cursor ? this.cursors.get(input.cursor) : undefined;
+    if (input.cursor && (!prior || (prior.retry?.fingerprint ?? prior.page.fingerprint) !== fingerprint)) {
+      throw fail('BAD_REQUEST', 400);
+    }
+    if (prior?.result) {
+      // 缓存页再次签发验证入口，重读有效期也从本次返回算起。
+      for (const row of prior.result.sources) {
+        if (!(verificationPage in row)) continue;
+        const retry = this.cursors.get(String(object(row.details).retryCursor));
+        if (retry) retry.expires = Date.now() + 2 * verificationDurationMs;
+      }
+      return prior.result;
+    }
+    let state: SearchState;
+    if (prior?.retry) {
+      // 一次用户确认只对应一个站点、关键词和上游页。其他关键词即使同站也不能重放。
+      const entry = prior.page.state.sources[prior.retry.index]!;
+      state = { sources: [{ ...entry, done: false }], turn: 0, pending: [], seen: prior.page.state.seen };
+    } else {
+      state = prior ? structuredClone(prior.page.state) : {
+        sources: sources.flatMap(record => keywords.map(keyword => ({ source: record.source, keyword, page: 1, done: false }))),
+        pending: [], seen: [], turn: 0,
+      };
+    }
+    const seen=new Set(state.seen);const statuses:Row[]=[];let firstError:unknown;
     // 多站、分页和浏览器验证共用一次搜索的时间预算，排队后不重新计时。
     const searchBudgetMs=20_000;
     const searchDeadlineAt=Date.now()+searchBudgetMs;
     const deadline=AbortSignal.timeout(searchBudgetMs);const active=signal?AbortSignal.any([signal,deadline]):deadline;
-    let rounds=0;while(state.pending.length<input.limit&&state.sources.some(value=>!value.done)&&rounds++<20){
+    const maxRounds = prior?.retry ? 1 : 20;
+    let rounds=0;while(state.pending.length<input.limit&&state.sources.some(value=>!value.done)&&rounds++<maxRounds){
       const batch:Array<SearchState['sources'][number]>=[];for(let scanned=0;scanned<state.sources.length&&batch.length<4;scanned++){const index=state.turn++%state.sources.length;const value=state.sources[index]!;if(!value.done)batch.push(value);}
       const results=await Promise.all(batch.map(async entry=>{try{const manifest=this.manifest(entry.source);const {filters,common}=normalizeFilters(input.filters,manifest.searchCommonFilters);
         const method = (input.scope === 'metadata' && !manifest.metadataOnly) || !manifest.capabilities?.search ? 'metadataSearch' : 'search';
         const context=method==='metadataSearch' && input.category ? {category:input.category} : {};
         const rawResult=await this.invoke(entry.source,method,{keyword:entry.keyword,scope:input.scope,...context,page:entry.page,cursor:entry.cursor,filters,...(common===undefined?{}:{common})},active,searchDeadlineAt);const raw=Array.isArray(rawResult)?{items:rawResult,hasNext:false}:object(rawResult);const items=Array.isArray(raw.items)?raw.items:Array.isArray(raw.sections)?raw.sections.flatMap(section=>object(section).items??[]):undefined;if(!items||items.length>10000)throw fail('PARSE');entry.done=raw.hasNext!==true;entry.page++;entry.cursor=typeof raw.cursor==='string'?raw.cursor:undefined;return {entry,items,locator:{method,params:{keyword:entry.keyword,scope:input.scope,filters,...(common===undefined?{}:{common})}}};}catch(error){if(signal?.aborted)throw error;entry.done=true;return {entry,error};}}));
-      for(const result of results){if('error'in result){firstError??=result.error;const error=toPluginError(result.error);statuses.push({source:result.entry.source,keyword:result.entry.keyword,status:'error',code:error.code,retryable:error.retryable,...(error.details?{details:error.details}:{})});continue;}statuses.push({source:result.entry.source,keyword:result.entry.keyword,status:'ready'});for(const item of result.items!){const work=this.persistWork(result.entry.source,item,result.locator);if(input.mediaKind&&work.mediaKind!==input.mediaKind)continue;const key=JSON.stringify([work.source,work.workId]);const haystack=input.scope==='title'?work.title:input.scope==='summary'?work.summary:input.scope==='id'?work.workId:input.scope==='link'?work.sourceUrl:null;if(haystack!==null&&!String(haystack??'').toLowerCase().includes(result.entry.keyword.toLowerCase()))continue;if(!seen.has(key)){seen.add(key);state.pending.push(work);if(seen.size>50000)throw fail('RATE_LIMITED',429);}}}
+      for(const result of results){if('error'in result){firstError??=result.error;const error=toPluginError(result.error);
+        const status = {source:result.entry.source,keyword:result.entry.keyword,status:'error',code:error.code,retryable:error.retryable,...(error.details?{details:error.details}:{})};
+        if (result.error && typeof result.error === 'object' && verificationPage in result.error) {
+          Object.assign(status, { [verificationPage]: result.error[verificationPage] });
+        }
+        statuses.push(status);
+        continue;
+      }statuses.push({source:result.entry.source,keyword:result.entry.keyword,status:'ready'});for(const item of result.items!){const work=this.persistWork(result.entry.source,item,result.locator);if(input.mediaKind&&work.mediaKind!==input.mediaKind)continue;const key=JSON.stringify([work.source,work.workId]);const haystack=input.scope==='title'?work.title:input.scope==='summary'?work.summary:input.scope==='id'?work.workId:input.scope==='link'?work.sourceUrl:null;if(haystack!==null&&!String(haystack??'').toLowerCase().includes(result.entry.keyword.toLowerCase()))continue;if(!seen.has(key)){seen.add(key);state.pending.push(work);if(seen.size>50000)throw fail('RATE_LIMITED',429);}}}
     }
-    if(!state.pending.length&&statuses.length&&statuses.every(value=>value.status==='error'))throw firstError;const items=state.pending.splice(0,input.limit);state.seen=[...seen];let nextCursor:string|null=null;
-    if(state.pending.length||state.sources.some(value=>!value.done)){if(this.cursors.size>=1000)throw fail('RATE_LIMITED',429);nextCursor=randomBytes(24).toString('base64url');this.cursors.set(nextCursor,{fingerprint,state,expires:Date.now()+10*60_000});}
+    const allFailed = !state.pending.length && statuses.length > 0 && statuses.every(value => value.status === 'error');
+    const items = state.pending.splice(0, input.limit);
+    state.seen = [...seen];
+    // 同页的验证入口共享恢复进度，普通翻页游标保留独立快照。
+    const page = prior?.retry ? prior.page : { fingerprint, state };
+    for (const row of statuses) {
+      if (!(verificationPage in row)) continue;
+      let retryCursor = input.cursor;
+      if (prior?.retry) {
+        // 连续验证沿用同一读取位置；新的验证标识由 API 按会话签发。
+        prior.expires = Date.now() + 2 * verificationDurationMs;
+      } else {
+        // 为正常翻页留出空间。没有可用位置时不提供会重放整批关键词的验证入口。
+        if (this.cursors.size >= 999) {
+          Reflect.deleteProperty(row, verificationPage);
+          if (firstError instanceof Error && row === statuses[0]) Reflect.deleteProperty(firstError, verificationPage);
+          continue;
+        }
+        const index = state.sources.findIndex(entry => entry.source === row.source && entry.keyword === row.keyword);
+        retryCursor = randomBytes(24).toString('base64url');
+        this.cursors.set(retryCursor, {
+          page, retry: { fingerprint: searchKey(String(row.source)), index }, expires: Date.now() + 2 * verificationDurationMs,
+        });
+      }
+      row.details = { ...object(row.details ?? {}), retryCursor };
+    }
+    if (allFailed) {
+      // 整批失败仍按首个错误返回 HTTP 状态；混合视图要保留其他来源及关键词遇到的验证。
+      if (firstError instanceof Error && statuses.some(row => verificationPage in row)) {
+        if (!input.source || statuses.length > 1) {
+          Object.assign(firstError, { failedSources: statuses.map(({ keyword, ...row }) => row) });
+        } else {
+          Object.assign(firstError, { details: statuses[0]!.details });
+        }
+      }
+      throw firstError;
+    }
+    if (prior?.retry) {
+      // 只把本次恢复的读取位置合回整批，先前未展示的结果、轮询顺序和其他站点的页码都要保留。
+      const original = page.state;
+      const combined = original.sources.slice();
+      combined[prior.retry.index] = state.sources[0]!;
+      state = {
+        ...original,
+        sources: combined,
+        pending: [...original.pending, ...state.pending],
+        seen: [...new Set([...original.seen, ...state.seen])],
+      };
+    }
+    let nextCursor: string | null = null;
+    if (state.pending.length || state.sources.some(value => !value.done)) {
+      if (this.cursors.size >= 1000) throw fail('RATE_LIMITED', 429);
+      nextCursor = randomBytes(24).toString('base64url');
+      this.cursors.set(nextCursor, { page: { fingerprint: page.fingerprint, state }, expires: Date.now() + 10 * 60_000 });
+    }
+    if (prior?.retry) page.state = state;
     const result={items,page:{limit:input.limit,nextCursor},sources:statuses};if(prior)prior.result=result;return result;
   }
   async discovery(source?:string,signal?:AbortSignal,category?:string,categories?:string[],forceRefresh=false){
@@ -427,8 +553,8 @@ export class SourceCatalog {
     }
     const shelves:Row[]=[],statuses:Row[]=[];
     for(let start=0;start<records.length;start+=4){const results=await Promise.all(records.slice(start,start+4).map(async record=>{try{
-      const timeout=AbortSignal.timeout(15000),active=signal?AbortSignal.any([signal,timeout]):timeout;
-      const key=record.manifest.defaultFeed??record.manifest.feeds?.[0]?.key,raw=object(await this.invoke(record.source,'feed',{key,page:1},active));
+      const budget=15_000,deadlineAt=Date.now()+budget,timeout=AbortSignal.timeout(budget),active=signal?AbortSignal.any([signal,timeout]):timeout;
+      const key=record.manifest.defaultFeed??record.manifest.feeds?.[0]?.key,raw=object(await this.invoke(record.source,'feed',{key,page:1},active,deadlineAt));
       const sections=Array.isArray(raw.sections)?[...raw.sections,...(Array.isArray(raw.items)&&raw.items.length?[{title:record.manifest.name,items:raw.items}]:[])]:[{title:record.manifest.feeds?.find(f=>f.key===key)?.label??record.manifest.name,items:raw.items}];
       if(sections.length>100)throw fail('PARSE');return {source:record.source,shelves:sections.map((value,index)=>{const section=object(value);if(!Array.isArray(section.items)||section.items.length>10000)throw fail('PARSE');return {key:JSON.stringify([record.source,key,index]),source:record.source,sourceName:record.manifest.name,category:record.manifest.category,layout:record.manifest.browseLayout??'grid',feedKey:key,...(Array.isArray(raw.sections)?{sectionIndex:index}:{}),hasNext:raw.hasNext===true,title:typeof section.title==='string'?section.title:record.manifest.name,items:section.items.map(item=>this.persistWork(record.source,item))};})};
     }catch(error){if(signal?.aborted)throw error;return {source:record.source,error};}}));

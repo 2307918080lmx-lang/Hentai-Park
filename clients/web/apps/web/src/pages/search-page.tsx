@@ -1,3 +1,4 @@
+// 从地址栏恢复搜索条件，分别处理分组与混合分页。人工验证完成后只更新失败来源。
 import { useContext, useEffect, useRef, useState } from 'react';
 import { Button, StatusMessage } from '@hentai-park/design-system';
 import type { WorkTag } from '@hentai-park/domain-model';
@@ -30,6 +31,12 @@ import { SourceSearchForm, withinWorkDates } from './source-page.js';
 import { usePreferences } from '../preferences.js';
 import { ReverseHistory } from '../reverse-history.js';
 import { SearchScope } from '../search-scope.js';
+import {
+  // 在失败的站点旁打开人工验证，完成后只重读该站。
+  ReadVerification,
+  // 从同站多个关键词的结果中选择服务端允许验证的一项。
+  verificationIdOf,
+} from '../source-login-controls.js';
 import { ImageCropModal } from '../shared/image-crop-modal.js';
 import { MediaLightboxModal, type LightboxMediaItem } from '../shared/media-lightbox.js';
 import { SearchBox } from '../shared/search-combobox.js';
@@ -500,9 +507,16 @@ async function queryGroup(
   };
 }
 
-function failedSource(source: string, error: unknown): SearchStatus {
+/** 全部失败时 HTTP 主错误可能来自另一个站点或关键词，按服务端提供的分项恢复。 */
+function failedSources(error: unknown, source?: string): SearchStatus[] {
   const failure = error as { code?: string; details?: unknown } | null;
-  return { source, status: 'error', code: diagnosticCode(failure?.code, 'UNKNOWN'), details: failure?.details };
+  const rows = (failure?.details as { sources?: unknown } | undefined)?.sources;
+  if (Array.isArray(rows)) {
+    const statuses = rows.filter((row): row is SearchStatus =>
+      row?.status === 'error' && typeof row.source === 'string' && (!source || source === row.source));
+    if (statuses.length) return statuses;
+  }
+  return source ? [{ source, status: 'error', code: diagnosticCode(failure?.code, 'UNKNOWN'), details: failure?.details }] : [];
 }
 
 type SearchVisit = SearchBatch & { groups?: Map<string, SearchBatch> };
@@ -695,7 +709,7 @@ export function SearchPage({
             groupBatches.current.set(src, batch);
           } catch (err) {
             if (controller.signal.aborted || current !== generation.current) return;
-            accumulatedSources.push(failedSource(src, err));
+            accumulatedSources.push(...failedSources(err, src));
           } finally {
             done++;
             if (!controller.signal.aborted && current === generation.current) {
@@ -745,12 +759,17 @@ export function SearchPage({
         }
       })
       .catch((reason) => {
-        if (!controller.signal.aborted && current === generation.current) setError(reason);
+        if (controller.signal.aborted || current !== generation.current) return;
+        const sources = failedSources(reason, initialSource || undefined);
+        if (sources.some(verificationIdOf)) {
+          saveVisit(searchKey, { items: [], sources });
+          setSourceResults(sources);
+        } else setError(reason);
       })
       .finally(() => {
         if (!controller.signal.aborted && current === generation.current) setLoading(false);
       });
-    return () => controller.abort();
+    return () => abortRef.current?.abort();
   }, [selection, initialQuery, initialKeywords, initialScope, initialSource, initialCursor, initialLimit, initialFilters, initialView, awaitingCatalog, execution]);
 
   const submitUrl = (
@@ -783,10 +802,10 @@ export function SearchPage({
     setExecution(value => value + 1);
   };
 
-  const retrySource = async (source: string) => {
+  const retrySource = async (source: string, inPlace = false) => {
     if (loading) return;
     // 混合结果的游标绑定整个站点集合。打开独立结果页，返回时复用原集合及位置。
-    if (!grouped || !previous?.groups) {
+    if (!inPlace && (!grouped || !previous?.groups)) {
       if (source === initialSource && !initialCursor) repeatSearch();
       else navigate(submitUrl(initialQuery, initialScope, source, '', initialLimit, 'grid')
         + (initialFilters || dateParams.has('filters') ? '' : '&filters='));
@@ -797,30 +816,61 @@ export function SearchPage({
     abortRef.current = controller;
     setLoading(true);
     setCancelled(false);
+    setError(undefined);
+    const prior = previous?.groups?.get(source);
+    const priorItems = prior?.items ?? loadedResults.filter(work => work.source === source);
+    // 与当前弹窗对应的错误仅代表一个关键词，其他关键词的成功和失败都保留。
+    const failure = inPlace ? sourceResults.find(row => row.source === source && verificationIdOf(row)) : undefined;
+    const retryCursor = (failure?.details as { retryCursor?: string } | undefined)?.retryCursor;
     let batch: SearchBatch;
     try {
-      batch = await queryGroup(source, {
+      const params = {
         query: initialQuery,
         keywords: initialKeywords ? JSON.parse(initialKeywords) : undefined,
         filters: initialFilters ? JSON.parse(initialFilters) : undefined,
         scope: initialScope,
         ...JSON.parse(selection),
         requestGeneration: generation.current,
-      }, controller.signal);
+      };
+      if (previous?.groups) {
+        batch = await queryGroup(source, { ...params, cursor: retryCursor || undefined }, controller.signal);
+      } else {
+        const page = await api.search({
+          ...params, source, cursor: retryCursor || (initialSource ? initialCursor || undefined : undefined), limit: initialLimit,
+        }, controller.signal);
+        batch = { items: page.items, sources: Array.isArray(page.sources) ? page.sources : [], nextCursor: page.page?.nextCursor };
+      }
     } catch (error) {
       // 重试仍失败时保留该站已成功的其他关键词结果及其游标。
-      const prior = previous.groups.get(source);
-      batch = { items: prior?.items ?? [], nextCursor: prior?.nextCursor, sources: [failedSource(source, error)] };
+      batch = { items: [], nextCursor: prior?.nextCursor ?? previous?.nextCursor, sources: failedSources(error, source) };
+      if (retryCursor) {
+        for (const row of batch.sources) {
+          if (verificationIdOf(row)) row.details = { retryCursor, ...row.details as object };
+        }
+      }
     }
     if (controller.signal.aborted) return;
     setLoading(false);
     if (visitKey(initialFilters) !== key || searchVisits.get(key) !== previous) return;
-    const groups = new Map(previous.groups);
-    groups.set(source, batch);
-    const items = [...groups.values()].flatMap(group => group.items);
-    const sources = [...previous.sources.filter(status => status.source !== source), ...batch.sources];
-    saveVisit(key, { items, sources, groups });
-    groupBatches.current = groups;
+    const groups = previous?.groups && new Map(previous.groups);
+    const mixed = !groups && !initialSource;
+    if (mixed || (inPlace && priorItems.length) || batch.sources.some(status => status.status === 'error')) {
+      const known = new Set(priorItems.map(item => item.workId));
+      const fresh = batch.items.filter(item => !known.has(item.workId));
+      batch.items = mixed ? fresh : [...priorItems, ...fresh];
+    }
+    if (retryCursor) {
+      batch.sources = sourceResults.filter(row => row.source === source).flatMap(row => row === failure ? batch.sources : [row]);
+    }
+    groups?.set(source, batch);
+    const items = groups ? [...groups.values()].flatMap(group => group.items)
+      : mixed ? [...loadedResults, ...batch.items] : batch.items;
+    const sources = [...sourceResults.filter(status => status.source !== source), ...batch.sources];
+    // 专用重读返回的下一页仍绑定原混合查询，包含恢复站点的后续页及积压结果。
+    const cursor = initialSource ? batch.nextCursor : mixed && retryCursor ? batch.nextCursor ?? previous?.nextCursor : previous?.nextCursor;
+    saveVisit(key, { items, sources, groups, nextCursor: cursor });
+    if (groups) groupBatches.current = groups;
+    setNextCursor(cursor);
     setResults(items);
     setSourceResults(sources);
   };
@@ -1045,6 +1095,9 @@ export function SearchPage({
             <button className="chip" disabled={loading} onClick={() => void retrySource(source)}>
               {t('重新查询')}
             </button>
+            <ReadVerification source={source} disabled={loading || cancelled}
+              error={sourceResults.find(status => status.source === source && status.status === 'error' && verificationIdOf(status))}
+              onRetry={() => void retrySource(source, true)} />
           </StatusMessage>
         ))}
 
@@ -1057,7 +1110,7 @@ export function SearchPage({
       <StateView
         loading={loading && !results.length}
         error={error}
-        empty={!loading && !error && !cancelled && Boolean(initialQuery || initialFilters) && !results.length}
+        empty={!loading && !error && !cancelled && Boolean(initialQuery || initialFilters) && !results.length && !sourceResults.some(row => row.status === 'error')}
         emptyDetail={t('没有匹配结果，可修改关键词或筛选条件后重试。')}
       >
         {view === 'grouped'

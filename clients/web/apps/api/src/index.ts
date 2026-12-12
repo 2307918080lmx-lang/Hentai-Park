@@ -1,3 +1,4 @@
+// 组装实例 API。读取失败经错误处理器或逐站状态返回，验证标识只在响应边界按会话签发。
 import {
   // 根据文件头区分加密归档和旧格式。
   encryptedBackup,
@@ -295,7 +296,24 @@ export function buildApp(db = new AppDatabase(), media = new MediaProxy(), optio
     const cancellations = new WeakMap<FastifyRequest, AbortController>();
     app.addHook('onRequest', async (request, reply) => { const controller = new AbortController(); cancellations.set(request,controller); request.raw.once('aborted', () => controller.abort()); reply.raw.once('close',()=>controller.abort()); });
     const signal = (request: FastifyRequest) => cancellations.get(request)?.signal;
-    if(options.sourceOperations){logins=new SourceLogins(options.sourceOperations.host,undefined,{executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH,onChanged:async(source,phase)=>{media.revokeSource(source);await catalog?.revokeSource(source);await special?.revokeSource(source);chats?.revokeSource(source);if(phase==='after')appendEvent(db,'account.updated','account',source,{source,operation:'sources.login-browser'});}});registerSourceLoginRoutes(app,logins,{sessionId:request=>sessions.id(request),restorePrivate:source=>catalog?.restorePrivate(source)??Promise.resolve()});}
+    if (options.sourceOperations) {
+      logins = new SourceLogins(options.sourceOperations.host, undefined, {
+        executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH,
+        adultConfirmed: () => readSetting('ageConfirmed') === true,
+        onChanged: async (source, phase, verification) => {
+          media.revokeSource(source);
+          await catalog?.revokeSource(source, verification);
+          await special?.revokeSource(source);
+          chats?.revokeSource(source);
+          if (phase === 'after') {
+            const operation = verification ? 'sources.verify-browser' : 'sources.login-browser';
+            appendEvent(db, 'account.updated', 'account', source, { source, operation });
+          }
+        },
+      });
+      registerSourceLoginRoutes(app, logins, { sessionId: request => sessions.id(request),
+        restorePrivate: source => catalog?.restorePrivate(source) ?? Promise.resolve() });
+    }
     if(catalog){chats=new LiveChats(catalog);registerLiveChatRoutes(app,chats,{sessionId:request=>sessions.id(request),valid:request=>sessions.valid(request)});registerContentRoutes(app,catalog,{sessionId:request=>sessions.id(request),signal,media,isBlocked});special=registerSpecialRoutes(app,catalog,db.db,{daemon,sessionId:request=>sessions.id(request),signal,dataDirectory,allowLoopbackAi:sessions.mode==='local'||process.env.WEB_ALLOW_LOCAL_AI==='true'});}
     const pendingWrites = new Map<string,Promise<unknown>>();
     const sourceWrite = async (request:FastifyRequest,reply:FastifyReply,operation:string,body:Row,source:string,action:()=>Promise<Row>) => {
@@ -332,7 +350,13 @@ export function buildApp(db = new AppDatabase(), media = new MediaProxy(), optio
         reply.header('content-security-policy', "default-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
     });
     app.addHook('onSend', async (request, reply, payload) => {reply.header('cross-origin-resource-policy','same-origin').header('x-content-type-options','nosniff').header('referrer-policy','no-referrer').header('x-frame-options','DENY').header('x-request-id',request.id);return payload;});
-    app.setErrorHandler((error:Error&{statusCode?:number;code?:string;publicError?:boolean;retryable?:boolean;causeCategory?:string;details?:unknown},request,reply)=>{
+    // 缓存的搜索结果可能由另一个会话读取，验证标识必须在发送响应时按接收方生成。
+    const searchStatuses = (rows: Row[], request: FastifyRequest) => rows.map(row => {
+      if (row.status !== 'error' || !logins) return row;
+      const verificationId = logins.offer(row, sessions.id(request));
+      return verificationId ? { ...row, details: { ...(row.details as Row), verificationId } } : row;
+    });
+    app.setErrorHandler((error:Error&{failedSources?:Row[];statusCode?:number;code?:string;publicError?:boolean;retryable?:boolean;causeCategory?:string;details?:unknown},request,reply)=>{
       const publicInfo=error as {statusCode?:number;retryable?:boolean;causeCategory?:string;details?:unknown};const sqliteConflict=/UNIQUE constraint failed|constraint failed/i.test(error.message),mapped=toPluginError(error),host=error instanceof HostError;
       const known=error instanceof HttpError||error.publicError===true||host;
       const lowLevel=!known&&['NETWORK','TIMEOUT','CANCELLED'].includes(mapped.code);
@@ -345,7 +369,17 @@ export function buildApp(db = new AppDatabase(), media = new MediaProxy(), optio
         codes[408] = codes[504] = 'TIMEOUT';
       }
       const code=lowLevel?mapped.code:known?error.code??codes[status]??'INTERNAL_ERROR':sqliteConflict?'CONFLICT':codes[status]??'INTERNAL_ERROR';
-      const details=lowLevel||host&&['NETWORK','TIMEOUT','CANCELLED'].includes(mapped.code)?mapped.details:error.details;
+      let details=lowLevel||host&&['NETWORK','TIMEOUT','CANCELLED'].includes(mapped.code)?mapped.details:error.details;
+      // 只给前台公开读取签发验证入口。普通确认、写操作及后台任务不接收验证地址。
+      const route = request.routeOptions.url;
+      if (search && error.failedSources) {
+        details = { ...(details as Row), sources: searchStatuses(error.failedSources, request) };
+      } else if (logins && ['CLOUDFLARE','VERIFICATION_REQUIRED','CONFIRM_REQUIRED'].includes(code) &&
+          (search || route === '/api/v1/works' || route === '/api/v1/works/:source/:workId' ||
+           route === '/api/v1/works/:source/:workId/chapters')) {
+        const verificationId = logins.offer(error, sessions.id(request));
+        if (verificationId) details = { ...(details as Row), verificationId };
+      }
       if(status>=500||host&&code!=='CANCELLED'){
         const p=request.params as Record<string,unknown>|undefined;
         const isUpstream=host||lowLevel||publicInfo.causeCategory==='source'||publicInfo.causeCategory==='network';
@@ -385,7 +419,10 @@ export function buildApp(db = new AppDatabase(), media = new MediaProxy(), optio
         router.post('/search', async (request) => {
           const body=bodyObject(request.body); const query=body.query===''&&body.source&&body.filters&&typeof body.filters==='object'&&!Array.isArray(body.filters)&&Object.keys(body.filters).length?'':stringValue(body.query,'query',512); const source=body.source===undefined?undefined:sourceKey(body.source); const scope=body.scope ?? 'all'; if(!['all','title','summary','id','link','metadata'].includes(String(scope)))throw bad('scope is invalid');
           const limit=body.limit===undefined?50:integer(body.limit,'limit',1,200); const generation=body.requestGeneration===undefined?0:integer(body.requestGeneration,'requestGeneration'); const cursor=body.cursor===undefined?undefined:stringValue(body.cursor,'cursor',256);const filters=body.filters===undefined?undefined:bodyObject(body.filters);if(filters)jsonValue(filters,'filters',32000);
-          if(body.keywords!==undefined&&(!Array.isArray(body.keywords)||body.keywords.length<1||body.keywords.length>8||body.keywords.some(value=>typeof value!=='string'||!value.trim()||value.length>512)))throw bad('keywords is invalid');if(catalog){const selected=body.sources===undefined?undefined:Array.isArray(body.sources)&&body.sources.length<=101?body.sources.map(value=>sourceKey(value)):(()=>{throw bad('sources is invalid');})();const mediaKind=body.mediaKind===undefined?undefined:stringValue(body.mediaKind,'mediaKind',32);if(mediaKind&&!sourceContract.mediaKinds.includes(mediaKind as never))throw bad('mediaKind is invalid');const category=body.category===undefined?undefined:stringValue(body.category,'category',64);const input={query,scope:String(scope),source,sources:selected,mediaKind,category,cursor,limit,filters};const result=body.keywords?await catalog.searchKeywords(input,body.keywords as string[],signal(request)):await catalog.search(input,signal(request));return {...result,items:presentWorks(request,visible(result.items)),requestGeneration:generation,requestId:request.id};}
+          if(body.keywords!==undefined&&(!Array.isArray(body.keywords)||body.keywords.length<1||body.keywords.length>8||body.keywords.some(value=>typeof value!=='string'||!value.trim()||value.length>512)))throw bad('keywords is invalid');if(catalog){const selected=body.sources===undefined?undefined:Array.isArray(body.sources)&&body.sources.length<=101?body.sources.map(value=>sourceKey(value)):(()=>{throw bad('sources is invalid');})();const mediaKind=body.mediaKind===undefined?undefined:stringValue(body.mediaKind,'mediaKind',32);if(mediaKind&&!sourceContract.mediaKinds.includes(mediaKind as never))throw bad('mediaKind is invalid');const category=body.category===undefined?undefined:stringValue(body.category,'category',64);const input={query,scope:String(scope),source,sources:selected,mediaKind,category,cursor,limit,filters};const result=body.keywords?await catalog.searchKeywords(input,body.keywords as string[],signal(request)):await catalog.search(input,signal(request));
+            const sources = searchStatuses(result.sources, request);
+            return {...result,sources,items:presentWorks(request,visible(result.items)),requestGeneration:generation,requestId:request.id};
+          }
           if(filters&&Object.keys(filters).length)throw new HttpError(422,'UNSUPPORTED','Filters require source host','source');const offset=cursor===undefined?0:integer(Buffer.from(cursor,'base64url').toString('utf8'),'cursor'); const pattern='%'+query.replace(/[\\%_]/g,'\\$&')+'%';
           const fields:Record<string,string>={title:'title',summary:'summary',id:'work_id',link:'source_url'}; const column=fields[String(scope)]; const predicate=column?`${column} LIKE ? ESCAPE '\\'`:"(title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\')";
           const rows=db.db.prepare(`SELECT * FROM works WHERE ${source?'source=? AND ':''}${predicate} ORDER BY updated_at DESC,source,work_id LIMIT ? OFFSET ?`).all(...(source?[source]:[]),...(column?[pattern]:[pattern,pattern]),limit,offset) as Row[];

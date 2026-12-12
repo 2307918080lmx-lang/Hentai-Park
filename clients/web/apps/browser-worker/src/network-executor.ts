@@ -1,3 +1,4 @@
+// 执行受限的浏览器网络请求。对照文档状态及调用时限，将未解决的验证交还给发起页面。
 import dns from 'node:dns/promises';
 import {
   validateNetworkUrl,
@@ -530,7 +531,7 @@ export class BrowserNetworkExecutor implements SourceBrowserExecutor {
           waitUntil: 'domcontentloaded',
           timeout: Math.max(1, deadline - Date.now()),
         });
-        await waitForChallenge(guarded.page, () => documentResponse, signal, 'bootstrap', deadline, request.searchDeadlineAt);
+        await waitForChallenge(guarded.page, () => documentResponse, signal, 'bootstrap', deadline, request.challengeDeadlineAt);
       }
 
       let confirmedOrigin = false;
@@ -539,7 +540,7 @@ export class BrowserNetworkExecutor implements SourceBrowserExecutor {
           let acted = false;
           let gateSeen = false;
           for (;;) {
-            await waitForChallenge(guarded!.page, () => documentResponse, signal, 'confirmation', deadline, request.searchDeadlineAt);
+            await waitForChallenge(guarded!.page, () => documentResponse, signal, 'confirmation', deadline, request.challengeDeadlineAt);
             const state = await confirmPage(
               guarded!.page,
               confirmation,
@@ -547,6 +548,10 @@ export class BrowserNetworkExecutor implements SourceBrowserExecutor {
               Math.max(1, deadline - Date.now()),
             );
             gateSeen = gateSeen || state.gate;
+            // 与挑战页相同，仅在确实能看到确认层时提前回传给业务调用。
+            if (state.gate && request.challengeDeadlineAt && Date.now() >= request.challengeDeadlineAt - 1000) {
+              throw failure('VERIFICATION_REQUIRED');
+            }
             if (!state.gate) {
               if (documentContext) {
                 const html = await guarded!.page.evaluate(() => document.contentType === 'text/html');
@@ -569,7 +574,7 @@ export class BrowserNetworkExecutor implements SourceBrowserExecutor {
                     timeout: Math.max(1, deadline - Date.now()),
                   });
                 }
-                await waitForChallenge(guarded!.page, () => documentResponse, signal, 'target-document', deadline, request.searchDeadlineAt);
+                await waitForChallenge(guarded!.page, () => documentResponse, signal, 'target-document', deadline, request.challengeDeadlineAt);
                 continue;
               }
             }
@@ -595,7 +600,7 @@ export class BrowserNetworkExecutor implements SourceBrowserExecutor {
             timeout: Math.max(1, deadline - Date.now()),
           });
         }
-        await waitForChallenge(guarded.page, () => documentResponse, signal, 'target-document', deadline, request.searchDeadlineAt);
+        await waitForChallenge(guarded.page, () => documentResponse, signal, 'target-document', deadline, request.challengeDeadlineAt);
       }
       await confirmDocument();
 
@@ -672,7 +677,7 @@ export class BrowserNetworkExecutor implements SourceBrowserExecutor {
             waitUntil: 'domcontentloaded',
             timeout: Math.max(1, deadline - Date.now()),
           });
-          await waitForChallenge(guarded.page, () => documentResponse, signal, 'target-recovery', deadline, request.searchDeadlineAt);
+          await waitForChallenge(guarded.page, () => documentResponse, signal, 'target-recovery', deadline, request.challengeDeadlineAt);
           documentContext = true;
           await confirmDocument();
           if (signal.aborted) throw toAbortError(signal);

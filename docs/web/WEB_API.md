@@ -33,7 +33,8 @@
 | POST | `/api/v1/sources/:key/enable` | 启用或停用站点，body `{enabled}` |
 | POST | `/api/v1/sources/:key/update` | 安装、更新或回滚站点；操作由服务端任务化 |
 | POST | `/api/v1/sources/:key/login` | 启动站点登录流程，不返回 Cookie |
-| POST | `/api/v1/sources/:key/verify` | 启动或完成站点验证流程 |
+| POST | `/api/v1/sources/:key/verify` | 执行站点声明的访问确认 |
+| POST | `/api/v1/sources/:key/verify-browser` | 以可选的 `verificationId` 打开受控人工验证窗口，返回 `loginId`、`frameUrl` 和到期时间 |
 | POST | `/api/v1/sources/:key/filter-options` | 查询 manifest 声明的动态目录/搜索筛选候选，不修改业务状态 |
 | GET | `/api/v1/sources/:key/rankings/:board/options` | 获取榜单的实际静态/动态选项 |
 | GET | `/api/v1/rankings` | 真实榜单分页，区分作品、人物和卖家；genre 为作品筛选 |
@@ -220,6 +221,10 @@ legacy参数仅在source-runtime单一适配器转换：metadataDetail接收(id,
 ## 搜索、站点设置与书库操作
 
 - 搜索增加 keywords（最多8项）、sources、mediaKind、category；多关键词共享去重并分别保存每来源游标。GET /sources/:source/suggestions、POST /search/resolve、POST /sources/:source/random 分别用于建议、明确解析和随机作品。
+- 公开搜索、列表和详情遇到可处理的验证时，错误或搜索结果的单站状态携带 `details.verificationId`。混合搜索或单站多关键词全部失败时仍按首个错误返回 HTTP 状态，验证入口位于 `error.details.sources` 对应项中。验证标识仅在内存中保留，绑定当前实例会话、站点、插件版本和失败地址，最长有效 15 分钟。客户端不能提交目标 URL。标识失效返回 `409 VERIFICATION_EXPIRED`，需重新读取。站点管理可不带标识打开首页。
+- 搜索验证成功后，以失败项的站点为 `source`、`details.retryCursor` 为 `cursor`，保留原关键词列表、站点选择、筛选和页大小，向 `POST /search` 请求一次。服务端只读取本次验证对应的关键词和上游页。再次遇到验证时沿用该位置。成功响应只含此次恢复的结果，`page.nextCursor` 供原查询继续分页，包含其他站点与关键词尚未展示的结果。没有可用重读游标时不签发搜索验证标识。
+- 验证窗口打开后最长可操作 15 分钟。搜索专用重读游标、触发验证的站点列表和音声目录游标从出现验证起保留 30 分钟，以覆盖等待和操作时间。普通分页游标的有效期不变。
+- 人工验证复用 `/source-logins/:id` 的 `frame`、`status`、`control`、`complete` 和 DELETE。拖动使用 `fromX/fromY`、`toX/toY`。完成时检查主文档、站点声明的就绪条件和 Cookie，成功返回 `verification: "completed"`，发送 `account.updated` 事件并标明 `operation: "sources.verify-browser"`。原读取由发起页面恢复一次。取消不导入会话。
 - GET/PATCH /sources/:key/settings 为实际Host设置，PATCH带settings、version、requestKey。GET /sources/:key/account、POST logout/managed；managed必须confirmed。网页登录使用login-browser及source-logins下的frame/control/complete/DELETE，只导入声明的Cookie和localStorage键。
 - GET /works/:source/:workId/content、comments、related、thumbnails、magnets、interaction、media-choices/:chapterId、navigation/:chapterId 消费公开详情。原站互动POST必须confirmed，应用收藏保持独立。
 - channels下的normalize、targets、saved、posts与独立albums分别提供；posts/:source/:workId不假定普通detail存在。游戏、酒馆与live-chat使用各自受控服务，不把秘密描述符交给浏览器。

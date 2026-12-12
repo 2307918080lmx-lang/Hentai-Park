@@ -1,9 +1,17 @@
 /* GalgameX: public catalogue + click-time download resolution. No signed links in metadata. */
 (function () {
   const BASE = 'https://www.galgamex.net';
+  // 新版公开目录仅使用站点默认可见范围的 GET，不复用旧版内容开关或私有操作。
+  const CATALOG = BASE + '/prod-api/api/v1/catalog/';
+  const publicId = value => /^[1-9][0-9]{0,14}$/.test(String(value));
   const fail = () => Park.error('PARSE', '游戏站点返回的数据无效');
   const loginRequired = () => Park.error('LOGIN_REQUIRED', '该游戏需要登录，请在应用内登录 GalgameX 后重试');
-  const idOf = value => { const id = String(value); if (!/^[a-z0-9]{8}$/.test(id)) throw fail(); return id; };
+  const idOf = value => {
+    const id = String(value);
+    if (publicId(id)) throw Park.error('UNSUPPORTED', '该媒体暂不支持，请在原站打开');
+    if (!/^[a-z0-9]{8}$/.test(id)) throw fail();
+    return id;
+  };
   const flight = html => [...html.matchAll(/self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)/g)].map(m => JSON.parse(m[1])).join('');
   // Flight records may contain length-prefixed text with embedded newlines.
   // Read the JSON value itself, without executing remote JavaScript or assuming line boundaries.
@@ -69,29 +77,27 @@
     }
     return items;
   }
-  function catalogue(html, namespace) {
-    const text = flight(html), found = [];
-    function visit(value) {
-      if (!value || typeof value !== 'object') return;
-      if (value.queryOptions?.namespace === namespace && Array.isArray(value.games)) found.push(value);
-      for (const child of Object.values(value)) visit(child);
-    }
-    for (const match of text.matchAll(/(?:^|\n)[0-9a-f]+:([\[{])/g)) {
-      visit(valueAt(text, match.index + match[0].length - 1));
-    }
-    if (found.length !== 1) throw fail();
-    return found[0];
+  function publicItem(game) {
+    if (!publicId(game?.id) || typeof game.title !== 'string' || !game.title.trim()) throw fail();
+    const covers = game.media?.covers || [];
+    const image = game.coverUrl || covers.find(c => c.isMain)?.url || covers[0]?.url;
+    const tags = (game.tags || []).map(t => typeof t === 'string' ? t : t.name).filter(Boolean);
+    const isNsfw = game.isNsfw === true || tags.some(t => /^r-?18$/i.test(t));
+    return {
+      id: String(game.id), title: game.title, subtitle: game.alternativeTitle || (game.aliases || []).join(' / '),
+      cover: /^\/api\/v1\/catalog\/[a-zA-Z0-9_/-]+$/.test(image) ? BASE + '/prod-api' + image : '',
+      coverAspect: game.landscapeUrl ? 16 / 9 : 0.67,
+      rating: game.averageRating, views: game.viewCount, likes: game.favoriteCount,
+      uploaded: game.resourceUpdatedAt || '', tags, mediaKind: 'game', contentDomain: 'game',
+      isNsfw, contentRating: isNsfw ? 'r18' : 'unknown',
+    };
   }
-  const platforms = ['windows', 'mac', 'linux', 'android', 'ios', 'ps', 'switch', 'xbox'];
-  const languages = ['SimplifiedChinese', 'TraditionalChinese', 'English', 'Japanese', 'Korean', 'French', 'German', 'Spanish', 'Russian', 'Italian', 'Thai', 'Vietnamese'];
-  const sorts = ['resource_updated', 'newest', 'recently_added', 'rating', 'downloads'];
+  const sorts = ['resource_updated', 'newest', 'recently_added', 'downloads'];
   const filters = [
-    {key: 'platform', label: '平台', type: 'select', default: '', values: [{value: '', label: '全部'},
-      ...platforms.map((value, i) => ({value, label: ['Windows', 'macOS', 'Linux', 'Android', 'iOS', 'PlayStation', 'Nintendo Switch', 'Xbox'][i]}))]},
-    {key: 'language', label: '语言', type: 'select', default: '', values: [{value: '', label: '全部'},
-      ...languages.map((value, i) => ({value, label: ['简体中文', '繁體中文', 'English', '日本語', '한국어', 'Français', 'Deutsch', 'Español', 'Русский', 'Italiano', 'ไทย', 'Tiếng Việt'][i]}))]},
+    {key: 'platform', label: '平台', type: 'select', default: '', dynamic: true, values: []},
+    {key: 'language', label: '语言', type: 'select', default: '', dynamic: true, values: []},
     {key: 'sort', label: '排序', type: 'select', default: 'resource_updated', values:
-      sorts.map((value, i) => ({value, label: ['资源更新', '最新', '最近收录', '评分', '下载量'][i]}))},
+      sorts.map((value, i) => ({value, label: ['资源更新', '最新', '最近收录', '下载量'][i]}))},
     {key: 'tagRange', label: '索引', type: 'select', default: '1', dynamic: true, values: []},
     {key: 'tag', label: '标签', type: 'select', default: '', dynamic: true, dependsOn: ['tagRange'], values: []},
   ];
@@ -128,14 +134,14 @@
       "ru": {"GalgameX 账号": "Аккаунт GalgameX", "无法获取游戏资源，请在原站检查权限": "Недействительный ресурс или ответ загрузки. Проверьте доступ на сайте и повторите.", "游戏目录、版本资源与直链和网盘渠道": "Каталог игр, версии, прямые и облачные загрузки", "该游戏需要登录，请在应用内登录 GalgameX 后重试": "Для этой игры нужен вход. Войдите в GalgameX через приложение и повторите попытку", "部分游戏需要登录；打开网页后点击右上角账号按钮登录，完成后返回重试。Cookie 仅保存在本机。": "Некоторые игры требуют входа. Нажмите кнопку аккаунта справа вверху страницы, войдите и повторите попытку. Cookie хранятся только на устройстве."},
       "ar": {"GalgameX 账号": "حساب GalgameX", "无法获取游戏资源，请在原站检查权限": "مورد أو استجابة تنزيل غير صالحة. تحقق من صلاحيات الموقع وأعد المحاولة.", "游戏目录、版本资源与直链和网盘渠道": "دليل ألعاب وإصدارات وتنزيلات مباشرة وسحابية", "该游戏需要登录，请在应用内登录 GalgameX 后重试": "تتطلب هذه اللعبة تسجيل الدخول. سجّل الدخول إلى GalgameX داخل التطبيق ثم أعد المحاولة", "部分游戏需要登录；打开网页后点击右上角账号按钮登录，完成后返回重试。Cookie 仅保存在本机。": "تتطلب بعض الألعاب تسجيل الدخول. افتح الصفحة واستخدم زر الحساب أعلى اليمين ثم عد وأعد المحاولة. تُحفظ ملفات تعريف الارتباط على هذا الجهاز فقط."},
     },
-    key: 'galgamex', name: 'GalgameX', version: '0.0.12', minAppVersion: '0.13.6', type: 'game', category: 'game', color: '#E984AE',
+    key: 'galgamex', name: 'GalgameX', version: '0.0.13', minAppVersion: '0.13.6', type: 'game', category: 'game', color: '#E984AE',
     description: '游戏目录、版本资源与直链和网盘渠道', homepage: BASE, language: 'chinese',
     domains: ['galgamex.net'],
     imageHeaders: {Referer: BASE + '/'},
     media: { mode: 'native', scope: 'session', origin: BASE },
     network: { mode: 'native', vpnHint: true },
-    linkPatterns: ['https?://(?:www\\.)?galgamex\\.net/game/([a-z0-9]{8})'], idPattern: '^([a-z0-9]{8})$', idExample: '9476825d',
-    defaultFeed: 'ranking', feeds: [{ key: 'ranking', label: '本周热门' }, { key: 'latest', label: '资源更新', options: [
+    linkPatterns: ['https?://(?:www\\.)?galgamex\\.net/game/([1-9][0-9]{0,14}|[a-z0-9]{8})(?:[/?#]|$)'], idPattern: '^([1-9][0-9]{0,14}|[a-z0-9]{8})$', idExample: '9476825d',
+    defaultFeed: 'ranking', feeds: [{ key: 'ranking', label: '排行榜' }, { key: 'latest', label: '资源更新', options: [
       {key: 'section', label: '分区', type: 'select', default: 'gal', values: [{value: 'gal', label: 'Galgame'}, {value: 'tr', label: '同人'}]}, ...filters,
     ] }],
     searchFilters: filters,
@@ -233,17 +239,29 @@
       }
       return [{ type: 'favorite', value: data.isFavorited }];
     },
+    async catalogue(path, params) {
+      const result = await this.http.json(CATALOG + path, {params});
+      if (result?.code !== '00000' || !result.data) throw fail();
+      return result.data;
+    },
     async tagPage(page) {
       if (!Number.isInteger(page) || page < 1 || page > 500) throw Park.error('CONFIG', '筛选参数无效');
       const cached = this.tagCache.get(page);
       if (cached && Date.now() - cached.time < 300000) return cached.data;
-      const result = await this.http.json(BASE + '/api/game/tags', {params: {pageIndex: page, pageSize: 100}}), data = result?.data;
-      if (!Array.isArray(data?.tags) || !Number.isSafeInteger(data.total) || data.total < 0 || data.total > 50000) throw fail();
+      const data = await this.catalogue('game-tags', {sort: 'count', hideEmpty: true, limit: 100, offset: (page - 1) * 100});
+      if (!Array.isArray(data.items) || !Number.isSafeInteger(data.total) || data.total < 0 || data.total > 50000) throw fail();
       this.tagCache.set(page, {time: Date.now(), data});
       while (this.tagCache.size > 8) this.tagCache.delete(this.tagCache.keys().next().value);
       return data;
     },
     async filterOptions(req) {
+      if (req.filter === 'platform' || req.filter === 'language') {
+        const facets = await this.catalogue('games/facets');
+        const rows = req.filter === 'platform' ? facets.platforms : facets.languages;
+        if (!Array.isArray(rows)) throw fail();
+        return [{value: '', label: '全部'}, ...rows.map(row =>
+          typeof row === 'string' ? {value: row, label: row} : {value: String(row.id), label: row.name})];
+      }
       if (req.filter === 'tagRange') {
         const data = await this.tagPage(1);
         return Array.from({length: Math.max(1, Math.ceil(data.total / 100))}, (_, i) =>
@@ -251,43 +269,55 @@
       }
       if (req.filter !== 'tag') return [];
       const data = await this.tagPage(Number(req.values.tagRange || '1'));
-      return [{value: '', label: '全部'}, ...data.tags.map(t => {
-        if (typeof t.slug !== 'string' || !t.slug || t.slug.length > 240 || /[,\r\n]/.test(t.slug) || !t.name) throw fail();
-        return {value: t.slug, label: String(t.name)};
+      return [{value: '', label: '全部'}, ...data.items.map(t => {
+        if (!publicId(t.id) || !t.name) throw fail();
+        return {value: String(t.id), label: String(t.name)};
       })];
     },
     async list(namespace, page, values = {}, keyword) {
       if (!Number.isInteger(page) || page < 1 || page > 1000000) throw Park.error('CONFIG', '分页参数无效');
-      const params = new URLSearchParams();
-      if (keyword !== undefined) params.set('q', String(keyword));
-      params.set(namespace + '_page', String(page));
-      for (const [key, allowed, fallback] of [['platform', platforms, ''], ['language', languages, ''], ['sort', sorts, 'resource_updated']]) {
-        const value = values[key] || fallback;
-        if (value && !allowed.includes(value)) throw Park.error('CONFIG', '筛选参数无效');
-        if (value) params.set(namespace + '_' + key, value);
+      const ranking = namespace === 'ranking', limit = ranking ? 20 : 24, offset = (page - 1) * limit;
+      const params = {limit, offset};
+      if (ranking) params.kind = 'rating';
+      else {
+        params.view = 'catalog';
+        if (keyword !== undefined) params.q = keyword;
+        else params.category = namespace === 'gal' ? 'galgame' : 'doujin_game';
+        params.sort = values.sort || 'resource_updated';
+        if (!sorts.includes(params.sort) || values.tag && !publicId(values.tag)) throw Park.error('CONFIG', '筛选参数无效');
+        if (values.tag) params.tags = values.tag;
+        for (const key of ['platform', 'language']) {
+          if (!values[key]) continue;
+          if (!/^[a-zA-Z0-9_-]{1,64}$/.test(values[key])) throw Park.error('CONFIG', '筛选参数无效');
+          params[key] = values[key];
+        }
       }
-      if (values.tag) {
-        if (typeof values.tag !== 'string' || values.tag.length > 240 || /[,\r\n]/.test(values.tag)) throw Park.error('CONFIG', '筛选参数无效');
-        params.set(namespace + '_tags', values.tag);
-      }
-      const value = catalogue(await this.page((keyword === undefined ? '/games?' : '/search?') + params), namespace);
-      if (!Number.isSafeInteger(value.total) || !Number.isSafeInteger(value.limit) || value.limit < 1 || value.page !== page) throw fail();
-      return {items: value.games.map(item), page, total: value.total, hasNext: page * value.limit < value.total};
+      const value = await this.catalogue(ranking ? 'game-rankings' : 'games', params);
+      if (!Array.isArray(value.items) || !Number.isSafeInteger(value.total) || value.total < 0 ||
+          value.limit !== limit || value.offset !== offset) throw fail();
+      // 按原站总数翻页，避免本地隐藏部分条目后跳页或提前终止。
+      const items = value.items.map(publicItem).filter(game => this.config.nsfw || !game.isNsfw);
+      return {items, page, total: value.total, hasNext: offset + limit < value.total};
     },
     async feed(key, { page = 1, options = {} } = {}) {
-      if (key === 'ranking') {
-        if (page > 1) return { items: [], page, hasNext: false };
-        const games = field(flight(await this.page('/games/ranking')), 'weekly');
-        if (!Array.isArray(games)) throw fail();
-        return { items: games.map(item), page: 1, hasNext: false };
-      }
+      if (key === 'ranking') return this.list('ranking', page);
       if (key !== 'latest' || !['gal', 'tr'].includes(options.section || 'gal')) throw Park.error('CONFIG', '未知列表');
       return this.list(options.section || 'gal', page, options);
     },
     async search({ keyword, page = 1, filters = {} }) {
-      return this.list('game-list-search-default', page, filters, String(keyword || '').trim());
+      return this.list('search', page, filters, String(keyword || '').trim());
     },
     async detail(id) {
+      if (publicId(id)) {
+        const game = await this.catalogue('games/' + id);
+        if (String(game.id) !== String(id)) throw fail();
+        const result = publicItem(game);
+        if (!this.config.nsfw && result.isNsfw) throw Park.error('BLOCKED', '已隐藏屏蔽内容');
+        return {...result, url: BASE + '/game/' + id, commentsAvailable: false,
+          description: Park.html.strip(game.description || game.descriptions?.[0]?.html || ''),
+          authors: (game.companies || []).map(c => c.name).filter(Boolean),
+          tags: [{namespace: 'tags', label: '标签', tags: result.tags.map(name => ({name, keyword: name}))}]};
+      }
       id = idOf(id);
       const html = await this.page('/game/' + id);
       if (/该内容需要登录后才可以访问|此游戏包含\s*NSFW\s*内容，请登录后查看/.test(Park.html.strip(html))) throw loginRequired();

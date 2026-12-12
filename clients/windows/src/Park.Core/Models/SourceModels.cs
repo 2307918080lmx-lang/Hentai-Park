@@ -10,6 +10,8 @@ public sealed class SourceError : Exception
     public IReadOnlyDictionary<string, string> Params { get; }
     public int? Status { get; }
     public string? Url { get; }
+    // 仅宿主能绑定真实读取，不能从插件的错误 JSON 反序列化验证权限。
+    public SiteVerification? Verification { get; init; }
     public IReadOnlyDictionary<string, string> Diagnostics { get; }
 
     public SourceError(

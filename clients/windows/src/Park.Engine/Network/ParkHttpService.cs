@@ -14,7 +14,12 @@ public sealed record ParkHttpResponse(
     int Status,
     IReadOnlyDictionary<string, string> Headers,
     string Body,
-    string FinalUrl);
+    string FinalUrl)
+{
+    // 仅供宿主验证页沿用原请求身份；不经桥交给插件。
+    internal string? UserAgent { get; init; }
+    internal bool CrossedOrigin { get; init; }
+}
 
 /// <summary>
 /// Secure native HTTP client aligned with SOURCE_API.md & WEB_PLUGIN_HOST.md:
@@ -318,7 +323,11 @@ public sealed class ParkHttpService : IDisposable
                         ? Convert.ToBase64String(rawBytes)
                         : DecodeResponseText(rawBytes, resp.Content.Headers.ContentType?.CharSet);
 
-                    return new ParkHttpResponse(code, headersOut, bodyOut, currentUri.AbsoluteUri);
+                    return new ParkHttpResponse(code, headersOut, bodyOut, currentUri.AbsoluteUri)
+                    {
+                        UserAgent = req.Headers.TryGetValues("User-Agent", out var agents) ? agents.FirstOrDefault() : null,
+                        CrossedOrigin = crossedOrigin
+                    };
                 }
             }
             throw new SourceError("NETWORK", "网络请求异常中止");

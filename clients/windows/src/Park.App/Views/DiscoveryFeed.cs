@@ -5,6 +5,8 @@ using Park.App.Services;
 using Park.App.Theme;
 using Park.Core.Configuration;
 using Park.Core.Localization;
+// 接收原站验证通过后允许重读的同一条目录请求。
+using Park.Core.Models;
 
 namespace Park.App.Views;
 
@@ -15,7 +17,7 @@ internal static class DiscoveryFeed
         var shelf = new StackPanel { MinHeight = 36, Spacing = 8 };
         CancellationTokenSource? pending = null;
         bool visible = false, loaded = false;
-        async Task Load()
+        async Task Load(SiteVerification? resume = null)
         {
             if (!shelf.IsLoaded || !visible || AppSettings.Instance.DataSavingMode || !AppSettings.Instance.ShowsHomeWorks(source)) return;
             pending?.Cancel();
@@ -24,7 +26,7 @@ internal static class DiscoveryFeed
             loaded = true;
             try
             {
-                var page = await AppHost.Instance.Sources.FetchFeedAsync(source, ct: request.Token);
+                var page = await AppHost.Instance.Sources.FetchFeedAsync(source, ct: request.Token, resume: resume);
                 if (request.IsCancellationRequested) return;
                 var cards = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
                 foreach (var work in page.Items.Where(w => !AppHost.Instance.CurrentBlockEngine.IsBlocked(w)).Take(12))
@@ -35,11 +37,14 @@ internal static class DiscoveryFeed
                 else shelf.Children.Add(new TextBlock { Text = L.Tr("没有结果") });
             }
             catch (Exception) when (request.IsCancellationRequested) { }
-            catch
+            catch (Exception error)
             {
+                var verify = VerificationView.Action(error, Load);
+                var existing = shelf.Children.FirstOrDefault() as ScrollViewer;
                 shelf.Children.Clear();
-                shelf.Children.Add(new TextBlock { Text = L.Tr("加载失败") });
-                shelf.Children.Add(ParkKit.TonalButton(L.Tr("重试"), onClick: () => _ = Load()));
+                if (existing != null) shelf.Children.Add(existing);
+                shelf.Children.Add(new TextBlock { Text = verify == null ? L.Tr("加载失败") : L.Tr("站点验证暂未完成") });
+                shelf.Children.Add(verify ?? ParkKit.TonalButton(L.Tr("重试"), onClick: () => _ = Load()));
             }
             finally { if (pending == request) pending = null; }
         }

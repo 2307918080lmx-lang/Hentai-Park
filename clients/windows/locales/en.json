@@ -102,5 +102,8 @@
   "页面预览": "Page preview",
   "打开相册": "Open photo album",
   "媒体": "Media",
-  "内容分类": "Content classification"
+  "内容分类": "Content classification",
+  "正在加载": "Loading",
+  "完成并重试": "Finish and retry",
+  "请在原站完成验证后再重试": "Complete verification on the site, then retry."
 }

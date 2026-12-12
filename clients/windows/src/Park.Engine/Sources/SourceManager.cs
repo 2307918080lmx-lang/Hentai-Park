@@ -266,7 +266,7 @@ public sealed partial class SourceManager
         int page = 1,
         string? cursor = null,
         JsonObject? options = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default, SiteVerification? resume = null)
     {
         var rec = RequireSource(sourceKey);
         var effectiveFeed = feedKey
@@ -278,7 +278,7 @@ public sealed partial class SourceManager
         if (!string.IsNullOrEmpty(cursor)) req["cursor"] = cursor;
         if (options is not null) req["options"] = options.DeepClone();
 
-        var res = await InvokeRawAsync(rec, "feed", [effectiveFeed, req], ct);
+        var res = await InvokeRawAsync(rec, "feed", [effectiveFeed, req], ct, resume: resume, manualVerification: true);
         return ParseWorkPage(sourceKey, rec.Manifest.Type, res as JsonObject);
     }
 
@@ -342,11 +342,11 @@ public sealed partial class SourceManager
         return WorkItem.FromJson(source, new JsonObject { ["id"] = id }, record.Manifest.Type);
     }
 
-    public async Task<WorkPage> SearchLinkAsync(string source, string address, int page, string? cursor, CancellationToken ct = default, ReviewSitePage? review = null)
+    public async Task<WorkPage> SearchLinkAsync(string source, string address, int page, string? cursor, CancellationToken ct = default, ReviewSitePage? review = null, SiteVerification? resume = null)
     {
         var record = RequireSource(source);
         var options = new JsonObject { ["page"] = page, ["cursor"] = cursor };
-        var response = await InvokeRawAsync(record, "searchLink", [address, options], ct, review: review);
+        var response = await InvokeRawAsync(record, "searchLink", [address, options], ct, review: review, resume: resume, manualVerification: true);
         return ParseWorkPage(source, record.Manifest.Type, response as JsonObject);
     }
 
@@ -356,13 +356,15 @@ public sealed partial class SourceManager
         int page = 1,
         string? cursor = null,
         JsonObject? filters = null,
-        CancellationToken ct = default, ReviewSitePage? review = null, string? category = null)
+        CancellationToken ct = default, ReviewSitePage? review = null, string? category = null,
+        SiteVerification? resume = null, bool manualVerification = false)
     {
         var rec = RequireSource(sourceKey);
         if (rec.Manifest.Capabilities.MetadataSearch && !rec.Manifest.Capabilities.Search)
         {
             object?[] arguments = category == null ? [keyword] : [keyword, new JsonObject { ["category"] = category }];
-            var rows = await InvokeRawAsync(rec, "metadataSearch", arguments, ct, review: review) as JsonArray
+            var rows = await InvokeRawAsync(rec, "metadataSearch", arguments, ct, review: review,
+                resume: resume, manualVerification: manualVerification) as JsonArray
                        ?? throw new SourceError("PARSE", "作品资料无效");
             var items = rows.Select(row => WorkItem.FromJson(sourceKey,
                 row as JsonObject ?? throw new SourceError("PARSE", "作品资料无效"), rec.Manifest.Type)).ToList();
@@ -376,16 +378,18 @@ public sealed partial class SourceManager
         if (!string.IsNullOrEmpty(cursor)) req["cursor"] = cursor;
         if (filters is not null) req["filters"] = filters.DeepClone();
 
-        var res = await InvokeRawAsync(rec, "search", [req], ct, review: review);
+        var res = await InvokeRawAsync(rec, "search", [req], ct, review: review,
+            resume: resume, manualVerification: manualVerification);
         return ParseWorkPage(sourceKey, rec.Manifest.Type, res as JsonObject);
     }
 
-    public async Task<JsonObject> FetchMetadataAsync(string sourceKey, string workId, CancellationToken ct, ReviewSitePage review)
+    public async Task<JsonObject> FetchMetadataAsync(string sourceKey, string workId, CancellationToken ct, ReviewSitePage review, SiteVerification? resume = null)
     {
         var source = RequireSource(sourceKey);
         if (!source.Manifest.Capabilities.MetadataOnly && !source.Manifest.Capabilities.MetadataDetail)
             throw new SourceError("UNSUPPORTED", "站点不支持此功能");
-        var result = await InvokeRawAsync(source, "metadataDetail", [workId], ct, review: review) as JsonObject;
+        var result = await InvokeRawAsync(source, "metadataDetail", [workId], ct, review: review,
+            resume: resume, manualVerification: true) as JsonObject;
         if (result?["id"]?.ToString() != workId || string.IsNullOrWhiteSpace(result["title"]?.ToString()))
             throw new SourceError("PARSE", "作品资料无效");
         return result;
@@ -422,7 +426,8 @@ public sealed partial class SourceManager
         return results;
     }
 
-    public async Task<WorkDetail> FetchDetailAsync(string sourceKey, string workId, WorkItem? preview = null, CancellationToken ct = default, ReviewSitePage? review = null)
+    public async Task<WorkDetail> FetchDetailAsync(string sourceKey, string workId, WorkItem? preview = null, CancellationToken ct = default,
+        ReviewSitePage? review = null, SiteVerification? resume = null, bool manualVerification = false)
     {
         var rec = RequireSource(sourceKey);
         object? previewArg = preview is not null && preview.Source == sourceKey && preview.Id == workId
@@ -430,7 +435,8 @@ public sealed partial class SourceManager
             : null;
 
         var capabilities = rec.Manifest.Capabilities;
-        var res = await InvokeRawAsync(rec, "detail", [workId, previewArg], ct, loaded: manifest => capabilities = manifest.Capabilities, review: review) as JsonObject
+        var res = await InvokeRawAsync(rec, "detail", [workId, previewArg], ct, loaded: manifest => capabilities = manifest.Capabilities,
+            review: review, resume: resume, manualVerification: manualVerification) as JsonObject
                   ?? throw new SourceError("PARSE", "详情数据无效");
         return ParseDetail(sourceKey, workId, rec.Manifest, capabilities, res);
     }
@@ -942,11 +948,18 @@ public sealed partial class SourceManager
         catch (SourceError error) { return JsonSerializer.Serialize(new {ok = false, error = new { code = error.Code }}); }
     }
 
-    private async Task<JsonNode?> InvokeRawAsync(InstalledSourceRecord rec, string method, object?[] args, CancellationToken ct, Action<SourceManifest>? loaded = null, ReviewSitePage? review = null, string? expectedScript = null)
+    private async Task<JsonNode?> InvokeRawAsync(InstalledSourceRecord rec, string method, object?[] args, CancellationToken ct, Action<SourceManifest>? loaded = null, ReviewSitePage? review = null, string? expectedScript = null,
+        SiteVerification? resume = null, bool manualVerification = false)
     {
         if (HostWindowHandle == 0)
             throw new SourceError("CONFIG", "浏览器宿主窗口尚未就绪");
 
+        if (resume != null)
+        {
+            if (!resume.CanOpen(rec.Key, rec.ScriptSha256, rec.Enabled, AppSettings.Instance.AdultConfirmed))
+                throw new SourceError("CANCELLED", "已取消");
+            expectedScript = resume.ScriptIdentity;
+        }
         string code;
         if (expectedScript is null) code = await File.ReadAllTextAsync(rec.ScriptPath, Encoding.UTF8, ct);
         else
@@ -967,7 +980,8 @@ public sealed partial class SourceManager
 
         try
         {
-            return await _js.InvokeAsync(rec.Key, code, state, method, args, HostWindowHandle, ct, loaded, review, expectedScript is not null);
+            return await _js.InvokeAsync(rec.Key, code, state, method, args, HostWindowHandle, ct, loaded, review, expectedScript is not null,
+                resume, manualVerification);
         }
         catch (Exception ex)
         {

@@ -26,7 +26,7 @@ HentaiPark nació como una aplicación exclusiva para teléfonos Android. **La v
 - **iPhone y iPad** requieren iOS o iPadOS 15 o posterior. Hay que firmar el IPA antes de instalarlo.
 - **Windows** ofrece instaladores y archivos ZIP portátiles para x64 y ARM64.
 - **macOS** tiene un cliente nativo en desarrollo. La versión publicada aún no incluye un paquete para macOS.
-- **Web** se puede [alojar en un servidor propio](../../../clients/web/DEPLOYMENT.md) para una persona. El acceso remoto requiere HTTPS y credenciales de la instancia. Los clientes no se sincronizan automáticamente.
+- **Web** se puede [alojar en un servidor propio](../../../clients/web/DEPLOYMENT.md) para una persona. El acceso remoto requiere HTTPS y credenciales de la instancia. Los clientes no se sincronizan automáticamente. Antes de iniciar o actualizar, configura `WEB_DATA_KEY_FILE` con la ruta de un archivo de clave de 32 bytes fuera del volumen de datos. Guarda una copia de la clave por separado.
 
 [Plataformas e instalación](PLATFORMS.md)
 
@@ -71,7 +71,9 @@ Configura el acceso en Más → Sitios y el proxy en Más → Red cuando sea nec
 
 ## Limitaciones y preguntas
 
-La taberna envía los mensajes, la definición del personaje, tu perfil de rol y las entradas pertinentes del libro de mundo al servicio compatible con OpenAI que elijas. Puede haber cargos. Las copias de la biblioteca no están cifradas y pueden incluir personajes y conversaciones. Las nuevas copias web excluyen las conexiones, los parámetros y las claves API del modelo. Las copias antiguas pueden contenerlos. Las claves siguen en esos archivos tras actualizar. Guárdalos en privado. Consulta [la taberna y los libros de mundo](SITES.md).
+La taberna envía los mensajes, el historial, la definición del personaje, tu perfil de rol y las entradas pertinentes del libro de mundo al servicio de IA que elijas. Puede haber cargos. Las conversaciones de incógnito no se guardan automáticamente, pero generar una respuesta sigue enviando este contexto. Consulta [la taberna y los libros de mundo](SITES.md).
+
+Las sugerencias en línea están desactivadas de forma predeterminada. Al activarlas, los sitios pueden recibir el texto antes de que envíes la búsqueda. El modo incógnito desactiva estas sugerencias y pausa las comprobaciones automáticas de suscripciones, biblioteca y actualizaciones.
 
 La lectura, reproducción, comentarios, suscripciones y descargas dependen de cada sitio. Consulta las opciones disponibles en la app. Las actualizaciones de sitios pueden exigir actualizar la app.
 
@@ -87,7 +89,13 @@ Los comentarios, respuestas y chat son de solo lectura. Si un recurso de juego r
 
 **¿Cómo guardo favoritos y progreso?**
 
-Exporta o restaura .parkbak en Más → Copia de seguridad. La restauración combina los datos y excluye las descargas. Puedes incluir opcionalmente el estado de acceso y confirmación de los sitios, incluidas las cookies, para usarlo en otro dispositivo. Las sesiones caducadas o vinculadas al dispositivo pueden requerir una nueva verificación. Las copias no están cifradas; guárdalas de forma segura. Las partidas en línea no se incluyen en .parkbak. La importación y exportación del juego solo abarca localStorage, no IndexedDB; los archivos exportados no están cifrados.
+Exporta o restaura .parkbak en Más → Copia de seguridad. La restauración combina los datos y excluye las descargas. Puedes incluir opcionalmente el estado de acceso y confirmación de los sitios, incluidas las cookies, para usarlo en otro dispositivo. Las sesiones caducadas o vinculadas al dispositivo pueden requerir una nueva verificación. Las copias con cuentas de sitios o cookies requieren cifrado.
+
+Las copias manuales se cifran con contraseña de forma predeterminada. Solo puedes desactivar el cifrado si no incluyen credenciales. Aun así, pueden contener personajes y conversaciones. Las copias automáticas se cifran con la clave local. La actualización no cifra los archivos antiguos, así que protégelos.
+
+Por defecto, las copias web incluyen la configuración de conexión y los parámetros del modelo. Para exportar claves API debes seleccionarlas expresamente y cifrar la copia. Las copias de la biblioteca de las aplicaciones nativas excluyen las claves del modelo.
+
+Las partidas en línea no se incluyen en .parkbak. La importación y exportación del juego solo abarca localStorage. Excluye IndexedDB y genera archivos sin cifrar.
 
 **¿Cómo informo de un problema?**
 

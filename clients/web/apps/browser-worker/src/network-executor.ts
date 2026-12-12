@@ -8,7 +8,14 @@ import {
   type NetworkResponse,
 } from '@hentai-park/source-host';
 import { toAbortError } from '@hentai-park/source-contract';
-import { createGuardedContext, type GuardedPageContext } from './guarded-context.js';
+import {
+  // 全局释放后回收无人使用的浏览器，避免进程等待空闲超时。
+  closeIdleSharedBrowsers,
+  // 为文档和媒体请求创建受网络策略约束的上下文。
+  createGuardedContext,
+  // 记录执行器持有的页面及其关闭接口。
+  type GuardedPageContext,
+} from './guarded-context.js';
 import { confirmPage, browserOperationError } from './confirmation.js';
 import type { Response } from 'playwright';
 import { waitForChallenge, challengeFailure } from './challenge.js';
@@ -736,5 +743,6 @@ export class BrowserNetworkExecutor implements SourceBrowserExecutor {
           await context.close();
         }),
     );
+    if (source === undefined) await closeIdleSharedBrowsers();
   }
 }

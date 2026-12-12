@@ -608,18 +608,24 @@ public static class LibraryAndSettingsViews
     public static FrameworkElement CreateSourceManageView(Action<InstalledSourceRecord> onOpenSource)
     {
         var c = ParkTheme.Current;
-        var stack = new StackPanel { Spacing = 18, Padding = new Thickness(24, 18, 24, 36), MaxWidth = 960 };
+        // 让列表和标题共同使用滚动区的可用宽度，避免高缩放下受限宽居中影响而裁掉右侧开关。
+        var stack = new StackPanel { Spacing = 18, Padding = new Thickness(24, 18, 24, 36) };
 
         var header = new Grid { ColumnSpacing = 10 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(ParkKit.SerifHeader(L.Tr("站点管理"), 26));
+        header.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        header.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var title = ParkKit.SerifHeader(L.Tr("站点管理"), 26);
+        var probeTools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        header.Children.Add(title);
+        header.Children.Add(probeTools);
 
         var statusBanner = new TextBlock
         {
             FontSize = 12.5,
             Foreground = c.Primary,
+            TextWrapping = TextWrapping.Wrap,
             Visibility = Visibility.Collapsed,
         };
 
@@ -648,12 +654,14 @@ public static class LibraryAndSettingsViews
                 meta.Children.Add(new TextBlock
                 {
                     Text = $"{s.Manifest.Name} ({L.DomainDisplayName(s.Manifest.Category)})",
+                    TextWrapping = TextWrapping.Wrap,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = c.OnSurface,
                 });
                 meta.Children.Add(new TextBlock
                 {
                     Text = $"{s.Key} · v{s.Manifest.Version}{latencyTag}",
+                    TextWrapping = TextWrapping.Wrap,
                     FontFamily = ParkTheme.MonoFont,
                     FontSize = 11.5,
                     Foreground = c.OnSurfaceVariant,
@@ -706,8 +714,7 @@ public static class LibraryAndSettingsViews
             catch { statusBanner.Text = L.Tr("加载失败"); }
             finally { probe = null; cancelProbe.Visibility = Visibility.Collapsed; }
         });
-        Grid.SetColumn(speedBtn, 1);
-        header.Children.Add(speedBtn);
+        probeTools.Children.Add(speedBtn);
 
         var resetOrderBtn = ParkKit.TonalButton(L.Tr("恢复原显示顺序"), "\uE777", onClick: () =>
         {
@@ -715,8 +722,7 @@ public static class LibraryAndSettingsViews
             statusBanner.Visibility = Visibility.Collapsed;
             RebuildList();
         });
-        Grid.SetColumn(resetOrderBtn, 2);
-        header.Children.Add(resetOrderBtn);
+        probeTools.Children.Add(resetOrderBtn);
 
         filterBox.TextChanged += (_, _) => RebuildList();
         stack.Unloaded += (_, _) => probe?.Cancel();
@@ -780,6 +786,32 @@ public static class LibraryAndSettingsViews
             }));
         }
 
+        // 按本地化文本和当前字号的自然宽度排布。空间不足时先给标题独占一行，再按组纵排按钮。
+        void ArrangeTools()
+        {
+            double width = header.ActualWidth;
+            if (width <= 0) return;
+            var unconstrained = new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity);
+            title.Measure(unconstrained);
+            foreach (var tools in new[] { probeTools, orderTools, domainTools })
+            {
+                double required = 0;
+                foreach (var button in tools.Children.Where(child => child.Visibility == Visibility.Visible))
+                {
+                    button.Measure(unconstrained);
+                    if (required > 0) required += tools.Spacing;
+                    required += button.DesiredSize.Width;
+                }
+                tools.Orientation = required <= width ? Orientation.Horizontal : Orientation.Vertical;
+                if (tools != probeTools) continue;
+                bool sameRow = title.DesiredSize.Width + header.ColumnSpacing + required <= width;
+                Grid.SetColumn(probeTools, sameRow ? 1 : 0);
+                Grid.SetRow(probeTools, sameRow ? 0 : 1);
+                Grid.SetColumnSpan(probeTools, sameRow ? 1 : 2);
+                header.RowSpacing = sameRow ? 0 : 8;
+            }
+        }
+        stack.SizeChanged += (_, _) => ArrangeTools();
         stack.Children.Add(header);
         stack.Children.Add(orderTools);
         stack.Children.Add(domainTools);
@@ -787,7 +819,12 @@ public static class LibraryAndSettingsViews
         stack.Children.Add(filterBox);
         stack.Children.Add(listContainer);
         RebuildList();
-        return new ScrollViewer { Content = stack };
+        return new ScrollViewer
+        {
+            Content = stack,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            HorizontalScrollMode = ScrollMode.Disabled,
+        };
     }
 
     private static Expander DiscoveryInterests()

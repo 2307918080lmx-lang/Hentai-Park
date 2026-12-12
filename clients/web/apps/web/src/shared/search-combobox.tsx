@@ -3,9 +3,13 @@ import { api } from '../api.js';
 import { navigateClick, searchSelectionQuery } from '../app/app-context.js';
 import { NavigationIcon } from '../browse-ui.js';
 import { t } from '../i18n.js';
-import { useSharedState } from '../native.js';
 import { usePreferences } from '../preferences.js';
-import { SearchTools } from '../search-tools.js';
+import {
+  // 提供手动识别和翻译，联想由本组合框处理。
+  SearchTools,
+  // 仅在当前输入允许联网时请求联想。
+  useSearchInputPrivacy,
+} from '../search-tools.js';
 
 function looksResolvable(input: string): boolean {
   const trimmed = input.trim();
@@ -36,7 +40,7 @@ export function SearchBox({
   filters?: string;
   onSearch?: (query: string) => void;
 }) {
-  const shared = useSharedState();
+  const { privateMode, allowSuggestions, recordInput } = useSearchInputPrivacy();
   const prefs = usePreferences();
   const [value, setValue] = useState(initial);
   const [composing, setComposing] = useState(false);
@@ -49,13 +53,13 @@ export function SearchBox({
     setValue(initial);
   }, [initial, scope, source, view]);
 
-  const historyItems = Array.isArray(prefs.settings.searchHistory)
+  const historyItems = !privateMode && Array.isArray(prefs.settings.searchHistory)
     ? (prefs.settings.searchHistory as unknown[]).filter((x): x is string => typeof x === 'string' && Boolean(x.trim()))
     : [];
 
   const recordHistory = (term: string) => {
     const clean = term.trim();
-    if (!clean || shared.incognito) return;
+    if (!clean || privateMode) return;
     const next = [clean, ...historyItems.filter((item) => item !== clean)].slice(0, 20);
     void prefs.save({ searchHistory: next });
     try {
@@ -91,9 +95,9 @@ export function SearchBox({
       : '');
 
   useEffect(() => {
-    if (composing || !focused) return;
     const trimmed = value.trim();
-    if (!trimmed) {
+    // 自动识别可能调用站点插件，和联想共用授权与取消逻辑。
+    if (!allowSuggestions || !trimmed || composing || !focused) {
       setSuggestions([]);
       setResolved([]);
       return;
@@ -121,7 +125,7 @@ export function SearchBox({
       clearTimeout(timer);
       abort.abort();
     };
-  }, [value, composing, focused, effectiveSource]);
+  }, [value, composing, focused, effectiveSource, allowSuggestions]);
 
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
@@ -153,7 +157,7 @@ export function SearchBox({
           onFocus={() => setFocused(true)}
           onCompositionStart={() => setComposing(true)}
           onCompositionEnd={() => setComposing(false)}
-          onChange={(event) => setValue(event.target.value)}
+          onChange={(event) => { recordInput(); setValue(event.target.value); }}
           placeholder={t('搜索作品、标签或番号')}
           aria-label={t('搜索关键词')}
           autoComplete="off"
@@ -176,6 +180,7 @@ export function SearchBox({
           {t('搜索')}
         </button>
         <SearchTools
+          requestSuggestions={false}
           keyword={composing ? '' : value}
           source={effectiveSource}
           navigate={navigate}

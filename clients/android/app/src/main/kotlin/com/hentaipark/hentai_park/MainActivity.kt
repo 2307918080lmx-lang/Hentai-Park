@@ -70,6 +70,12 @@ internal class ReaderPreferences(activity: Activity, internal val store: Progres
     }
     var incognito by mutableStateOf(data.optBoolean("incognito"))
         private set
+    var onlineSearchSuggestions by mutableStateOf(data.optBoolean("onlineSearchSuggestions", false))
+        private set
+    suspend fun updateSearchSuggestions(enabled: Boolean) {
+        save("onlineSearchSuggestions", enabled)
+        onlineSearchSuggestions = enabled
+    }
     var privacyGeneration = 0
         private set
     suspend fun setPrivateMode(enabled: Boolean) {

@@ -1,4 +1,7 @@
 {
+  "在线搜索联想": "Sugerencias de búsqueda en línea",
+  "开启后，输入中的关键词、链接或编号会发送给本实例，并可能发送给站点。无痕模式下暂停。": "Al activar esta opción, las palabras, enlaces e identificadores se envían a esta instancia mientras escribes y pueden enviarse a los sitios. Se pausa en modo privado.",
+  "用当前关键词加载筛选选项": "Cargar filtros con la búsqueda actual",
   "当前分区的搜索站点": "Sitio de búsqueda para esta categoría",
   "分区首选站点": "Sitio preferido de la categoría",
   "自定义 User-Agent": "User-Agent personalizado",

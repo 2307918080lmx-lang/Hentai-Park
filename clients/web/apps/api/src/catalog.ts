@@ -606,7 +606,9 @@ export class SourceCatalog {
         }
       }
     }
-    if(!manifest.capabilities?.searchSuggestions){
+    // 旧标签页可能尚未收到隐私设置变更。调用插件前再次确认，默认仅使用实例词典。
+    const allowed = this.db.db.prepare("SELECT 1 FROM app_settings WHERE key='onlineSearchSuggestions' AND value_json='true' AND NOT EXISTS (SELECT 1 FROM app_settings WHERE key='incognito' AND value_json='true')").get();
+    if(!allowed || !manifest.capabilities?.searchSuggestions){
       return {items:localMatches};
     }
     const raw=await this.invoke(source,'searchSuggestions',{keyword,...(Object.keys(dict).length?{dictionary:dict}:{})},signal);

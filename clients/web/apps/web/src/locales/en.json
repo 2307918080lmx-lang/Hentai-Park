@@ -1,4 +1,7 @@
 {
+  "在线搜索联想": "Online search suggestions",
+  "开启后，输入中的关键词、链接或编号会发送给本实例，并可能发送给站点。无痕模式下暂停。": "When enabled, search terms, links and IDs go to this server as you type and may be sent to sites. Paused in private mode.",
+  "用当前关键词加载筛选选项": "Load filters using this search term",
   "当前分区的搜索站点": "Search site for this category",
   "分区首选站点": "Preferred site in this category",
   "自定义 User-Agent": "Custom User-Agent",

@@ -189,6 +189,8 @@ internal fun SettingsPage(prefs: ReaderPreferences, section: String, appUpdateCh
                     NetworkSettingsFields(prefs,!saving,{scope.launch { notices.showSnackbar(prefs.tr("代理地址格式无效，请填写主机:端口")) }},::save)
                 }
                 "隐私与安全" -> {
+                    PrivacyChoice(prefs.tr("在线搜索联想"), prefs.tr("开启后，输入中的关键词可能发送给多个站点。无痕模式下暂停。"),
+                        prefs.onlineSearchSuggestions, !saving) { save { prefs.updateSearchSuggestions(it) } }
                     PrivacyChoice(prefs.tr("模糊封面"), prefs.tr("在列表与预览中模糊所有封面"), prefs.blurCovers, !saving) { save { prefs.setBlurCovers(it) } }
                     AppLockChoice(prefs, !saving) { save { prefs.setAppLock(it) } }
                     if (prefs.locked) {

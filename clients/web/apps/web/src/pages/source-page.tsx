@@ -9,7 +9,12 @@ import { MaintenanceStatus } from '../maintenance-status.js';
 import { useBackDismissable } from '../native.js';
 import { PageHeader, StateView, errorMessage, useAsync, useServerVersion } from '../page-ui.js';
 import { usePreferences } from '../preferences.js';
-import { SearchTools } from '../search-tools.js';
+import {
+  // 展示本站的搜索辅助操作与用户授权的联想。
+  SearchTools,
+  // 判断是否允许自动请求含有输入词的动态筛选与联想。
+  useSearchInputPrivacy,
+} from '../search-tools.js';
 import ShortVideoPage from '../short-video.js';
 import { SourceManagement } from '../source-management.js';
 import { SourcePackageControls } from '../source-packages-controls.js';
@@ -385,6 +390,8 @@ function SourceFilterFields({
     : [];
   const selectedFeed = feeds.find((item) => item.key === feedKey);
   const [query, setQuery] = useState(!browse && routeApplies ? params.get('q') ?? '' : '');
+  const [filterKeyword, setFilterKeyword] = useState(query);
+  const { allowSuggestions, recordInput } = useSearchInputPrivacy();
   const [filters, setFilters] = useState<Record<string, unknown>>(() => {
     try {
       const value = JSON.parse(initial.get('filters') ?? '{}');
@@ -551,9 +558,15 @@ function SourceFilterFields({
       ) : results ? null : (
         <label>
           {t('站内关键词')}
-          <input aria-label={t('站内关键词')} required value={query} onChange={(event) => setQuery(event.target.value)} />
+          <input aria-label={t('站内关键词')} required value={query} onChange={(event) => { recordInput(); setQuery(event.target.value); }} />
         </label>
       )}
+      {!browse && !results && !allowSuggestions && query.trim() && query !== filterKeyword &&
+        declarations.some((item) => item.dynamic && item.keywordDependent) ? (
+        <button className="chip" type="button" onClick={() => setFilterKeyword(query)}>
+          {t('用当前关键词加载筛选选项')}
+        </button>
+      ) : null}
       {declarations.map((item) => {
         const options = item.values ?? item.options ?? [];
         const value = filters[item.key] ?? item.default;
@@ -566,7 +579,8 @@ function SourceFilterFields({
               feed={browse ? feedKey : undefined}
               item={item}
               values={effectiveValues}
-              keyword={browse ? undefined : query}
+              // 非关键词筛选不需要搜索框内容，关键词筛选须等提交或明确授权。
+              keyword={!browse && item.keywordDependent && (allowSuggestions || query === filterKeyword) ? query : undefined}
               value={value}
               onChange={(next) => updateValue(item.key, next)}
             />
@@ -754,6 +768,7 @@ function SourceFilterFields({
       </div>
       {!browse && !results ? (
         <SearchTools
+          requestSuggestions={allowSuggestions}
           keyword={query}
           source={source}
           navigate={navigate}

@@ -134,7 +134,11 @@ internal fun SearchField(
     val context = LocalContext.current
     val focus = LocalFocusManager.current
     var focused by remember { mutableStateOf(false) }
-    val term = value.text.takeIf { focused && value.composition?.collapsed != false && it.isNotBlank() && !it.last().isWhitespace() }
+    // 关闭授权时改变协程键，同时取消等待中的请求并清空旧候选。
+    val term = value.text.takeIf {
+        prefs.onlineSearchSuggestions && !prefs.incognito && focused &&
+            value.composition?.collapsed != false && it.isNotBlank() && !it.last().isWhitespace()
+    }
     val results = remember(term, sites) { mutableStateMapOf<String,List<Suggestion>>() }
     LaunchedEffect(results, term, sites) {
         val keyword = term?.trim() ?: return@LaunchedEffect

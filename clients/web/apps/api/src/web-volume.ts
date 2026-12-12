@@ -49,7 +49,7 @@ async function readBackup(path: string) {
 }
 
 export async function prepareWebVolume(root: string, file: string, downloads: string, backup?: string) {
-    const {key,initialize}=await loadVolumeKey(root,downloads);
+    const {key,initialize,finish}=await loadVolumeKey(root,downloads,file);
     const input = backup === undefined ? undefined : await readBackup(backup);
     if (!input && !await containsData(file)) {
         const assets = [downloads, ...['game-state', 'tavern-private', 'plugins', 'private', 'automatic-backups', 'plugin-management',
@@ -65,6 +65,12 @@ export async function prepareWebVolume(root: string, file: string, downloads: st
     try {
         await migrateDatabase(database.db,root,key);
         await migrateHostFiles(root,key);
+        if(finish){
+            // 旧版队列曾经写入明文，普通 UPDATE 无法回收已删除记录占用的页面。
+            database.db.exec('VACUUM');
+            if(database.db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get()?.busy!==0)throw Error('WEB_DATA_KEY_MIGRATION_BUSY');
+            await finish();
+        }
         if (!input) return key;
         const {source, digest} = input;
         const db = database.db;
@@ -102,7 +108,7 @@ async function main() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
     main().catch(error => {
-        const code = error instanceof Error && /^WEB_DATA_KEY_[A-Z]+$/.test(error.message) ? error.message : error instanceof Error && error.message === 'missing_web_database' ? 'missing_web_database' : 'import_failed';
+        const code = error instanceof Error && /^WEB_DATA_KEY_[A-Z_]+$/.test(error.message) ? error.message : error instanceof Error && error.message === 'missing_web_database' ? 'missing_web_database' : 'import_failed';
         process.stderr.write('event=web_volume code=' + code + '\n');
         process.exitCode = 1;
     });

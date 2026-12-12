@@ -1,9 +1,9 @@
 // Web 私密状态的读写边界。启动先核验卷外密钥，再迁移文件和数据库。
 // 主密钥只在进程内使用，密文绑定用途及站点，认证失败时不尝试按明文读取。
 import {createCipheriv,createDecipheriv,randomBytes,randomUUID,hkdfSync} from 'node:crypto';
-import {readFile,realpath,stat,writeFile,rename,unlink,readdir} from 'node:fs/promises';
+import {open,readFile,realpath,stat,writeFile,rename,unlink,readdir} from 'node:fs/promises';
 import {join,resolve,relative,isAbsolute,sep} from 'node:path';
-import type {DatabaseSync} from 'node:sqlite';
+import {DatabaseSync} from 'node:sqlite';
 
 const prefix='hp1:';
 const bindings=new WeakMap<DatabaseSync,VolumeKey>();
@@ -46,7 +46,36 @@ export class VolumeKey {
   }
 }
 
-export async function loadVolumeKey(root:string,downloads:string){
+// 迁移前识别漏复制验证文件的加密卷，不能用本次输入的密钥重新绑定旧数据。
+async function alreadyEncrypted(root:string,database:string){
+  for(const subdir of ['automatic-backups','private']){
+    const dir=join(root,subdir);
+    const files=await readdir(dir).catch(e=>{if(missing(e))return [];throw e;});
+    if(subdir==='automatic-backups'){
+      if(files.some(name=>name.endsWith('.hpenc')))return true;
+      continue;
+    }
+    for(const name of files.filter(name=>name.endsWith('.json'))){
+      const handle=await open(join(dir,name),'r');
+      try{
+        const head=Buffer.alloc(prefix.length);
+        await handle.read(head,0,head.length,0);
+        if(head.toString()===prefix)return true;
+      }finally{await handle.close();}
+    }
+  }
+  if(!await stat(database).catch(e=>{if(missing(e))return;throw e;}))return false;
+  const db=new DatabaseSync(database,{readOnly:true});
+  try{
+    for(const [table,field] of [['source_accounts','account_json'],['source_settings','settings_json'],['tavern_connections','secret_cipher']]){
+      if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)&&
+        db.prepare(`SELECT 1 FROM ${table} WHERE ${field} LIKE 'hp1:%' LIMIT 1`).get())return true;
+    }
+    return false;
+  }finally{db.close();}
+}
+
+export async function loadVolumeKey(root:string,downloads:string,database:string){
   const path=process.env.WEB_DATA_KEY_FILE;
   if(!path) throw Error('WEB_DATA_KEY_REQUIRED');
   let key:VolumeKey;
@@ -64,13 +93,25 @@ export async function loadVolumeKey(root:string,downloads:string){
     key=new VolumeKey(bytes);
   }catch{throw Error('WEB_DATA_KEY_INVALID');}
   const marker=join(root,'.park-key-check');
+
+  // 旧库迁移中断后仍要清除空闲页，直至回收和 WAL 截断都成功才替换标记。
+  const finish=async()=>{
+    const temp=marker+'.'+randomUUID()+'.tmp';
+    try{
+      await writeFile(temp,key.seal('volume','park-web'),{flag:'wx',mode:0o600,flush:true});
+      await rename(temp,marker);
+    }catch(error){await unlink(temp).catch(()=>{});throw error;}
+  };
   try{
-    const proof=await readFile(marker,'utf8');
-    if(key.open('volume',proof)!=='park-web') throw Error();
+    const proof=key.open('volume',await readFile(marker,'utf8'));
+    if(proof==='park-web-migrating')return {key,finish};
+    if(proof!=='park-web')throw Error();
   }catch(error){
     if(!missing(error)) throw Error('WEB_DATA_KEY_MISMATCH');
-    // 只在首次启用加密时写入验证值，不保存密钥本身。
-    return {key,initialize:async()=>writeFile(marker,key.seal('volume','park-web'),{flag:'wx',mode:0o600,flush:true})};
+    if(await alreadyEncrypted(root,database))throw Error('WEB_DATA_KEY_MARKER_MISSING');
+    const legacy=await stat(database).then(info=>info.size>0).catch(e=>{if(missing(e))return false;throw e;});
+    const proof=key.seal('volume',legacy?'park-web-migrating':'park-web');
+    return {key,initialize:async()=>writeFile(marker,proof,{flag:'wx',mode:0o600,flush:true}),finish:legacy?finish:undefined};
   }
   return {key};
 }

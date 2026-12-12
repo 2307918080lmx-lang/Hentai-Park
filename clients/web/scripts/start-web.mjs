@@ -32,7 +32,7 @@ async function start() {
 }
 try { await start(); }
 catch (error) {
-  const code = /^WEB_DATA_KEY_[A-Z]+$/.test(error?.message) ? error.message : 'INITIALIZATION_FAILURE';
+  const code = /^WEB_DATA_KEY_[A-Z_]+$/.test(error?.message) ? error.message : 'INITIALIZATION_FAILURE';
   writeSync(2, 'event=runtime.startFailed code=' + code + '\n');
   process.exitCode=1;
 }

@@ -47,6 +47,16 @@ pub(super) fn portable_metadata(row: &Value) -> Value {
         .into()
 }
 
+// 站点级网络设置与插件私有数据分开保存，普通备份不能携带自定义认证头。
+pub(super) fn settings_for_backup(mut settings: Object, credentials: bool) -> Value {
+    settings.remove("siteCookieImport");
+    if !credentials {
+        settings.remove("siteRequestHeaders");
+        settings.remove("managedAccount");
+    }
+    settings.into()
+}
+
 pub(super) fn snapshot(root: &Path, credentials: bool) -> Result<Value> {
     let mut registry = object(read_json(&root.join("sources.json"))?)?;
     let removed = registry
@@ -84,7 +94,7 @@ pub(super) fn snapshot(root: &Path, credentials: bool) -> Result<Value> {
     let mut cookies = Object::new();
     for key in keys {
         let mut state = object(read_json(&root.join(format!("source_state_{key}.json")))?)?;
-        settings.insert(key.clone(), object(state.remove("settings"))?.into());
+        settings.insert(key.clone(), settings_for_backup(object(state.remove("settings"))?, credentials));
         if !registered.contains(&key) {
             if let Some(meta) = state.remove("restoreMetadata") {
                 if meta["key"] != key {

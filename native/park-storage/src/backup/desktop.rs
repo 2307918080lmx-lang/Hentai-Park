@@ -157,7 +157,7 @@ fn snapshot(root: &Path, installed: &Object, credentials: bool) -> Result<Value>
             }
             records.push(super::sources::portable_metadata(meta));
         }
-        settings.insert(k.clone(), opts.into());
+        settings.insert(k.clone(), super::sources::settings_for_backup(opts, credentials));
         if credentials {
             private.insert(k.clone(), object(state.get("store").cloned())?.into());
             let rows = if let Some(pending) = state.get("restoreCookies") {

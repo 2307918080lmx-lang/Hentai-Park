@@ -92,7 +92,7 @@ export class TavernLibrary {
  }
 }
 export function registerSpecialRoutes(app:FastifyInstance,catalog:SourceCatalog,db:DatabaseSync,options:ContentRouteOptions&{dataDirectory?:string;daemon:WebDaemon}){
- const configured=options.dataDirectory??process.env.DATA_DIR??'test/special-content',memory=!db.prepare('PRAGMA database_list').all().some(row=>row.name==='main'&&row.file),directory=memory&&resolve(configured)===process.cwd()?join('test','tavern-memory-'+randomUUID()):configured,terms=new WorldbookTerms(db),connections=new TavernConnections(db,join(directory,'tavern-private'),options.allowLoopbackAi===true),library=new TavernLibrary(db,catalog,options.allowLoopbackAi===true,terms,connections),games=new GameSessions(catalog,join(directory,'game-state')),files=new Map<string,GameFileTicket>();
+ const configured=options.dataDirectory??process.env.DATA_DIR??'test/special-content',memory=!db.prepare('PRAGMA database_list').all().some(row=>row.name==='main'&&row.file),directory=memory&&resolve(configured)===process.cwd()?join('test','tavern-memory-'+randomUUID()):configured,terms=new WorldbookTerms(db),connections=new TavernConnections(db,options.allowLoopbackAi===true),library=new TavernLibrary(db,catalog,options.allowLoopbackAi===true,terms,connections),games=new GameSessions(catalog,join(directory,'game-state')),files=new Map<string,GameFileTicket>();
  const transfers=new GameTransfers(db,catalog,join(directory,'game-downloads'));
  app.addHook('onReady',async()=>{await connections.ready();await transfers.recover();});
  app.addHook('preClose',()=>transfers.close());app.addHook('onClose',()=>games.closeAll());

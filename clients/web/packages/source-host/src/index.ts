@@ -903,6 +903,8 @@ export interface SourceHostOptions {
   runtimePath?: string;
   pluginDirectory?: string;
   stateDirectory?: string;
+  // 密钥由 Web 实例管理，站点脚本只能读取自己的解密结果。
+  stateCipher?: {seal(purpose:string,data:string):string; open(purpose:string,data:string):string};
   onError?: (error: unknown) => void;
   browserExecutor?: SourceBrowserExecutor;
 }
@@ -1141,7 +1143,9 @@ export class SourceHost {
       };
       if (this.options.stateDirectory) {
         try {
-          const saved = JSON.parse(await readFile(resolve(this.options.stateDirectory, source + '.json'), 'utf8'));
+          if (!this.options.stateCipher) throw new HostError('CONFIG','Missing private state key');
+          const encoded = await readFile(resolve(this.options.stateDirectory, source + '.json'), 'utf8');
+          const saved = JSON.parse(this.options.stateCipher.open('host:' + source, encoded));
           state = {
             jar: CookieJar.deserializeSync(saved.cookies),
             data: saved.data ?? {},
@@ -1180,7 +1184,9 @@ export class SourceHost {
       settingsUpdatedAt: state.settingsUpdatedAt,
     });
     const destination = resolve(this.options.stateDirectory, source + '.json');
-    const action = this.stateWriting.then(() => atomicWrite(destination, data));
+    if (!this.options.stateCipher) throw new HostError('CONFIG','Missing private state key');
+    const encoded = this.options.stateCipher.seal('host:' + source, data);
+    const action = this.stateWriting.then(() => atomicWrite(destination, encoded));
     this.stateWriting = action.catch(() => {});
     await action;
   }

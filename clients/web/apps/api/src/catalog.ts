@@ -1,3 +1,5 @@
+// 待恢复的站点账号和配置与宿主文件共享卷外密钥，按字段及站点隔离。
+import {volumeKey} from './data-key.js';
 import {AlbumResources,type MediaAttachment} from './album-resource.js';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {dirname,join} from 'node:path';
@@ -93,14 +95,14 @@ export class SourceCatalog {
   async restorePrivate(source: string): Promise<void> {
     const pending=this.restoringPrivate.get(source);if(pending)return pending;
     const action=(async()=>{if(!this.host.importPrivateState)return;const row=this.db.db.prepare('SELECT account_json FROM source_accounts WHERE source=?').get(source);
-      if(row){const snapshot=String(row.account_json),payload=JSON.parse(snapshot);
+      if(row){const snapshot=String(row.account_json),payload=JSON.parse(volumeKey(this.db.db).open('account_json:'+source,snapshot));
         await this.host.importPrivateState(source,{...payload,source},{includeAccounts:true,includeCookies:true});
         // These SQL tables hold pending imports, never mirrors of Host state.
         this.db.db.prepare('DELETE FROM source_accounts WHERE source=? AND account_json=?').run(source,snapshot);
       }
       const staged=this.db.db.prepare('SELECT settings_json,updated_at FROM source_settings WHERE source=?').get(source);
       if(staged){if(!this.host.getSettings)throw fail('SOURCE_HOST_UNAVAILABLE',503);const snapshot=String(staged.settings_json),current=await this.host.getSettings(source);
-        if(current.version===0||!current.updatedAt||String(staged.updated_at)>=current.updatedAt)await this.host.importPrivateState(source,{source,settings:{...current.settings,...JSON.parse(snapshot)}},{includeAccounts:true,includeCookies:false});
+        if(current.version===0||!current.updatedAt||String(staged.updated_at)>=current.updatedAt)await this.host.importPrivateState(source,{source,settings:{...current.settings,...JSON.parse(volumeKey(this.db.db).open('settings_json:'+source,snapshot))}},{includeAccounts:true,includeCookies:false});
         this.db.db.prepare('DELETE FROM source_settings WHERE source=? AND settings_json=? AND updated_at=?').run(source,snapshot,String(staged.updated_at));
       }
     })();this.restoringPrivate.set(source,action);try{await action;}finally{this.restoringPrivate.delete(source);}

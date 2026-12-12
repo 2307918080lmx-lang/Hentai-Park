@@ -1,0 +1,133 @@
+// Web 私密状态的读写边界。启动先核验卷外密钥，再迁移文件和数据库。
+// 主密钥只在进程内使用，密文绑定用途及站点，认证失败时不尝试按明文读取。
+import {createCipheriv,createDecipheriv,randomBytes,randomUUID,hkdfSync} from 'node:crypto';
+import {readFile,realpath,stat,writeFile,rename,unlink,readdir} from 'node:fs/promises';
+import {join,resolve,relative,isAbsolute,sep} from 'node:path';
+import type {DatabaseSync} from 'node:sqlite';
+
+const prefix='hp1:';
+const bindings=new WeakMap<DatabaseSync,VolumeKey>();
+
+function missing(error:unknown){return (error as NodeJS.ErrnoException).code==='ENOENT';}
+
+// 通过同一数据库连接取得对应卷的密钥，多个实例互不共享。
+export function volumeKey(db:DatabaseSync){
+  let key=bindings.get(db);
+  if(!key){
+    if(db.prepare('PRAGMA database_list').all().some(row=>row.name==='main'&&row.file)) throw Error('WEB_DATA_KEY_REQUIRED');
+    // 纯内存数据库没有持久化卷。
+    key=new VolumeKey(randomBytes(32));
+    key.bind(db);
+  }
+  return key;
+}
+
+export class VolumeKey {
+  constructor(private readonly master:Buffer){}
+  bind(db:DatabaseSync){bindings.set(db,this);}
+  backupKey(){return Buffer.from(hkdfSync('sha256',this.master,'','park-web-automatic-backup',32));}
+
+  seal(purpose:string,value:string){
+    const iv=randomBytes(12);
+    const cipher=createCipheriv('aes-256-gcm',this.master,iv);
+    cipher.setAAD(Buffer.from(purpose));
+    const bytes=Buffer.concat([iv,cipher.update(value,'utf8'),cipher.final(),cipher.getAuthTag()]);
+    return prefix+bytes.toString('base64');
+  }
+
+  open(purpose:string,encoded:string){
+    if(!encoded.startsWith(prefix)) throw Error('WEB_DATA_KEY_FORMAT');
+    const bytes=Buffer.from(encoded.slice(prefix.length),'base64');
+    if(bytes.length<28) throw Error('WEB_DATA_KEY_FORMAT');
+    const cipher=createDecipheriv('aes-256-gcm',this.master,bytes.subarray(0,12));
+    cipher.setAAD(Buffer.from(purpose));
+    cipher.setAuthTag(bytes.subarray(-16));
+    return Buffer.concat([cipher.update(bytes.subarray(12,-16)),cipher.final()]).toString('utf8');
+  }
+}
+
+export async function loadVolumeKey(root:string,downloads:string){
+  const path=process.env.WEB_DATA_KEY_FILE;
+  if(!path) throw Error('WEB_DATA_KEY_REQUIRED');
+  let key:VolumeKey;
+  try{
+    const file=await realpath(path);
+    const info=await stat(file);
+    if(!info.isFile()||info.size!==32||info.nlink!==1) throw Error();
+    for(const dir of [root,downloads]){
+      const canonical=await realpath(dir).catch(error=>{if(missing(error))return resolve(dir);throw error;});
+      const rel=relative(canonical,file);
+      if(!isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('..'+sep)) throw Error();
+    }
+    const bytes=await readFile(file);
+    if(bytes.length!==32) throw Error();
+    key=new VolumeKey(bytes);
+  }catch{throw Error('WEB_DATA_KEY_INVALID');}
+  const marker=join(root,'.park-key-check');
+  try{
+    const proof=await readFile(marker,'utf8');
+    if(key.open('volume',proof)!=='park-web') throw Error();
+  }catch(error){
+    if(!missing(error)) throw Error('WEB_DATA_KEY_MISMATCH');
+    // 只在首次启用加密时写入验证值，不保存密钥本身。
+    return {key,initialize:async()=>writeFile(marker,key.seal('volume','park-web'),{flag:'wx',mode:0o600,flush:true})};
+  }
+  return {key};
+}
+
+// 每个文件独立原子替换。已完成的文件在中断重启后只做认证。
+export async function migrateHostFiles(root:string,key:VolumeKey){
+  const dir=join(root,'private');
+  const entries=await readdir(dir,{withFileTypes:true}).catch(error=>{if(missing(error))return [];throw error;});
+  for(const entry of entries){
+    if(!/^[A-Za-z0-9_-]+\.json$/.test(entry.name))continue;
+    if(!entry.isFile())throw Error('invalid_private_file');
+    const file=join(dir,entry.name),purpose='host:'+entry.name.slice(0,-5);
+    const body=await readFile(file,'utf8');
+    if(body.startsWith(prefix)){key.open(purpose,body);continue;}
+    const parsed=JSON.parse(body);
+    if(!parsed?.cookies)throw Error('invalid_private_state');
+    if(!parsed.settingsUpdatedAt)parsed.settingsUpdatedAt=(await stat(file)).mtime.toISOString();
+    const temp=file+'.'+randomUUID()+'.tmp';
+    try{
+      await writeFile(temp,key.seal(purpose,JSON.stringify(parsed)),{mode:0o600,flag:'wx',flush:true});
+      await rename(temp,file);
+    }catch(error){await unlink(temp).catch(()=>{});throw error;}
+  }
+}
+
+// 旧卷内模型密钥仅用于一次性解密。事务提交后再清理旧密钥，支持断点重启。
+export async function migrateDatabase(db:DatabaseSync,root:string,key:VolumeKey){
+  key.bind(db);
+  const path=join(root,'tavern-private','key');
+  const legacy=await readFile(path).catch(error=>{if(missing(error))return;throw error;});
+  db.exec('BEGIN IMMEDIATE');
+  try{
+    for(const row of db.prepare("SELECT connection_id,key_endpoint,secret_cipher FROM tavern_connections WHERE secret_cipher<>''").all()){
+      const aad=JSON.stringify([row.connection_id,row.key_endpoint]),purpose='model:'+aad;
+      const stored=String(row.secret_cipher);
+      if(stored.startsWith(prefix)){key.open(purpose,stored);continue;}
+      if(!legacy||legacy.length!==32)throw Error('missing_legacy_model_key');
+      const record=JSON.parse(stored);
+      const iv=Buffer.from(record.iv,'base64'),tag=Buffer.from(record.tag,'base64');
+      if(iv.length!==12||tag.length!==16)throw Error('invalid_legacy_model_key');
+      const decipher=createDecipheriv('aes-256-gcm',legacy,iv);
+      decipher.setAAD(Buffer.from(aad));
+      decipher.setAuthTag(tag);
+      const value=Buffer.concat([decipher.update(Buffer.from(record.data,'base64')),decipher.final()]).toString('utf8');
+      const encrypted=key.seal(purpose,value);
+      if(key.open(purpose,encrypted)!==value)throw Error('model_key_migration_failed');
+      db.prepare('UPDATE tavern_connections SET secret_cipher=? WHERE connection_id=?').run(encrypted,row.connection_id!);
+    }
+    for(const [table,field] of [['source_accounts','account_json'],['source_settings','settings_json']] as const){
+      for(const row of db.prepare(`SELECT source,${field} FROM ${table}`).all()){
+        const body=String(row[field]),purpose=field+':'+row.source;
+        if(body.startsWith(prefix)){key.open(purpose,body);continue;}
+        JSON.parse(body);
+        db.prepare(`UPDATE ${table} SET ${field}=? WHERE source=?`).run(key.seal(purpose,body),row.source!);
+      }
+    }
+    db.exec('COMMIT');
+  }catch(error){db.exec('ROLLBACK');throw error;}
+  if(legacy)await unlink(path);
+}

@@ -4,6 +4,18 @@
 
 Web 目前处于 **Beta 阶段**，使用体验仍在持续优化。将 HentaiPark 部署到自己的电脑或服务器后，即可通过桌面或手机浏览器使用。每个实例供一人使用，不提供独立的多用户账号；部分功能和站点支持可能继续调整。
 
+## 先准备卷外密钥
+
+所有启动方式都要求 `WEB_DATA_KEY_FILE` 指向独立的 **32 字节二进制文件**。不要使用登录令牌、十六进制文本或数据卷内的文件。首次部署可在宿主机执行以下命令，已有密钥时不要重新生成。
+
+```sh
+(umask 077 && mkdir -p "$HOME/.config/park" && set -C && openssl rand 32 > "$HOME/.config/park/data.key")
+```
+
+将实际绝对路径填入 `clients/web/.env`。Compose 将其只读挂载到 `/run/secrets/park-data-key`，请确保容器内运行用户有读取权限。密钥单独离线备份，禁止提交或打包进镜像。密钥丢失后无法恢复站点凭据、模型密钥和加密自动备份。
+
+从旧版升级前，停止服务并离线保留原卷快照，再配置密钥并使用包含本次修改的源码构建。首次启动自动加密站点私有文件及待导入数据，重新加密模型密钥后移除旧卷内模型密钥。密钥缺失、格式错误或不匹配会阻止启动。遇到中断应保留原密钥和数据卷再次启动。要退回旧版需恢复升级前的完整快照，不能只回退代码。原数据库、旧备份和快照仍可能含私人信息，卷外密钥不会加密整个数据库或下载文件。
+
 ## 使用 Docker 部署
 
 准备好以下环境：
@@ -26,6 +38,7 @@ cp clients/web/.env.example clients/web/.env
 
 ```dotenv
 WEB_IMAGE=drdon1234/hentai-park:latest
+WEB_DATA_KEY_FILE=/absolute/path/outside-data/data.key
 AUTH_TOKEN=replace-with-your-own-long-random-credential
 WEB_ALLOWED_ORIGIN=https://park.example.org
 WEB_PORT=8787
@@ -92,7 +105,7 @@ docker compose -f clients/web/compose.yaml start
 
 Web 支持导出与导入兼容 Android 客户端的 `.parkbak` 压缩备份及 Web JSON 备份（不提供 Android 与 Web 之间的自动实时同步）。导出备份不包含已下载媒体文件；勾选站点账号、Cookie 或模型 API 密钥时，相关凭据以明文或压缩格式保存在备份文件中，请勿公开或分享。
 
-迁移到其他设备时，先停止服务，再完整迁移原数据卷，并保留 `.env` 配置。仅复制项目文件不能迁移个人数据。
+迁移到其他设备时，先停止服务，再完整迁移原数据卷，单独迁移原卷外密钥，并保留 `.env` 配置。仅复制项目文件不能迁移个人数据。
 
 在“我的 → 存储”中，可以分别清理当前浏览器的首页或封面缓存。清除 Cookie 时需选择并确认一个站点，其他站点的登录状态会保留。清理已读下载只移除已读且下载完成的远端漫画章节，保留阅读进度、本地导入和其他媒体。
 

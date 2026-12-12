@@ -1,3 +1,5 @@
+// 待恢复的站点账号和配置与宿主文件共享卷外密钥，按字段及站点隔离。
+import {volumeKey} from './data-key.js';
 import {validatePreferences,workCollectionResourceKey,subscriptionResourceKey} from '@hentai-park/domain-model';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
@@ -294,7 +296,8 @@ function upsert(db: DatabaseSync, descriptor: Table, row: Row) {
         const field = descriptor.table === 'source_settings' ? 'settings_json' : 'account_json';
         const prior = db.prepare(`SELECT ${field} FROM ${descriptor.table} WHERE source=?`).get(String(row.source)) as Row | undefined;
         if (prior)
-            row[field] = JSON.stringify({ ...object(JSON.parse(String(prior[field])), field), ...object(JSON.parse(String(row[field])), field) });
+            row[field] = JSON.stringify({ ...object(JSON.parse(volumeKey(db).open(field+':'+row.source,String(prior[field]))), field), ...object(JSON.parse(String(row[field])), field) });
+        row[field]=volumeKey(db).seal(field+':'+row.source,String(row[field]));
     }
     if (descriptor.table === 'download_tasks') {
         const prior = db.prepare('SELECT * FROM download_tasks WHERE source=? AND work_id=? AND chapter_id=? AND variant=?').get(String(row.source), String(row.work_id), String(row.chapter_id), String(row.variant));
@@ -321,14 +324,16 @@ export function exportBackup(db: DatabaseSync, include: string[] = defaults, pri
         }
         if (name === 'cookies') {
             const rows=privateSnapshots?Object.entries(privateSnapshots).map(([source,state])=>({source,account_json:JSON.stringify(state),updated_at:new Date().toISOString()})):db.prepare('SELECT * FROM source_accounts').all() as unknown as Row[];
-            payload.cookies = rows.flatMap(row => { const account = object(JSON.parse(String(row.account_json)), 'account'); return account.cookies === undefined ? [] : [{ source: row.source, cookies: clean(account.cookies, 'cookies', true, true), updated_at: row.updated_at }]; });
+            payload.cookies = rows.flatMap(row => { const account = object(JSON.parse(privateSnapshots?String(row.account_json):volumeKey(db).open('account_json:'+row.source,String(row.account_json))), 'account'); return account.cookies === undefined ? [] : [{ source: row.source, cookies: clean(account.cookies, 'cookies', true, true), updated_at: row.updated_at }]; });
             continue;
         }
         const descriptor = tables[name]!;
         const rows:Row[] = name==='accounts'&&privateSnapshots?Object.entries(privateSnapshots).map(([source,state])=>({source,account_json:JSON.stringify(state),updated_at:new Date().toISOString()})):name==='sourceSettings'&&sourceSettingsSnapshots?Object.entries(sourceSettingsSnapshots).map(([source,state])=>({source,settings_json:JSON.stringify(state.settings),updated_at:state.updatedAt})):db.prepare(`SELECT ${Object.keys(descriptor.fields).join(',')} FROM ${descriptor.table}`).all() as unknown as Row[];
         payload[name] = rows.filter(row => name !== 'settings' || !String(row.key).startsWith('__') && !sensitive.test(String(row.key))).filter(row => name !== 'eventReadStates' || !!db.prepare('SELECT 1 FROM subscription_events WHERE event_id=?').get(String(row.event_id))).map(row => {
             const result:Row = { ...row };
-            if(name==='sourceSettings'){const manifest=JSON.parse(String(db.prepare('SELECT manifest_json FROM source_registry WHERE source=?').get(String(row.source))?.manifest_json??'null'));if(!manifest)invalid('sourceSettings.source');result.settings_json=JSON.stringify(ordinarySourceSettings(manifest,JSON.parse(String(row.settings_json)),true));}
+            if(name==='accounts'&&!privateSnapshots) result.account_json=volumeKey(db).open('account_json:'+row.source,String(row.account_json));
+            if(name==='sourceSettings'&&!sourceSettingsSnapshots) result.settings_json=volumeKey(db).open('settings_json:'+row.source,String(row.settings_json));
+            if(name==='sourceSettings'){const manifest=JSON.parse(String(db.prepare('SELECT manifest_json FROM source_registry WHERE source=?').get(String(row.source))?.manifest_json??'null'));if(!manifest)invalid('sourceSettings.source');result.settings_json=JSON.stringify(ordinarySourceSettings(manifest,JSON.parse(String(result.settings_json)),true));}
             for (const [key, value] of Object.entries(result)) {
                 if (key.endsWith('_json') && value !== null) {
                     let parsed = JSON.parse(String(value));
@@ -488,8 +493,8 @@ function mergeBackup(db: DatabaseSync, value: unknown, observe?: (name:string,be
                 }
                 else if (name === 'cookies') {
                     const prior = db.prepare('SELECT account_json FROM source_accounts WHERE source=?').get(String(row.source)) as Row | undefined;
-                    const account = prior ? object(JSON.parse(String(prior.account_json)), 'account') : {};
-                    db.prepare('INSERT INTO source_accounts(source,account_json,updated_at) VALUES(?,?,?) ON CONFLICT(source) DO UPDATE SET account_json=excluded.account_json,updated_at=excluded.updated_at').run(String(row.source), JSON.stringify({ ...account, cookies: row.cookies }), String(row.updated_at));
+                    const account = prior ? object(JSON.parse(volumeKey(db).open('account_json:'+row.source,String(prior.account_json))), 'account') : {};
+                    db.prepare('INSERT INTO source_accounts(source,account_json,updated_at) VALUES(?,?,?) ON CONFLICT(source) DO UPDATE SET account_json=excluded.account_json,updated_at=excluded.updated_at').run(String(row.source), volumeKey(db).seal('account_json:'+row.source,JSON.stringify({ ...account, cookies: row.cookies })), String(row.updated_at));
                 }
                 else {
                     if(name!=='subscriptionEvents'||!retainedEvents.has(String(row.event_id)))upsert(db, descriptor!, row);
@@ -540,9 +545,14 @@ export interface BackupPartitionPreview {incoming:number;added:number;replaced:n
 const emptyPreview=():BackupPartitionPreview=>({incoming:0,added:0,replaced:0,retained:0,conflicts:0});
 function mergeSnapshot(db:DatabaseSync,name:string,row:Row):Row|undefined{
     if(name==='tavernConnectionSecrets')return db.prepare('SELECT connection_id,secret_cipher,key_endpoint,updated_at,version FROM tavern_connections WHERE connection_id=?').get(String(row.connection_id)) as Row|undefined;
-    if(name==='cookies'){const record=db.prepare('SELECT account_json,updated_at FROM source_accounts WHERE source=?').get(String(row.source));if(!record)return undefined;const account=object(JSON.parse(String(record.account_json)),'account');return {source:row.source,cookies:account.cookies??null,updated_at:record.updated_at};}
+    if(name==='cookies'){const record=db.prepare('SELECT account_json,updated_at FROM source_accounts WHERE source=?').get(String(row.source));if(!record)return undefined;const account=object(JSON.parse(volumeKey(db).open('account_json:'+row.source,String(record.account_json))),'account');return {source:row.source,cookies:account.cookies??null,updated_at:record.updated_at};}
     const descriptor=tables[name]!;const keys=name==='downloads'?['source','work_id','chapter_id','variant']:descriptor.key;
-    return db.prepare(`SELECT ${Object.keys(descriptor.fields).join(',')} FROM ${descriptor.table} WHERE ${keys.map(key=>key+'=?').join(' AND ')}`).get(...keys.map(key=>row[key]) as SQLInputValue[]) as Row|undefined;
+    const stored=db.prepare(`SELECT ${Object.keys(descriptor.fields).join(',')} FROM ${descriptor.table} WHERE ${keys.map(key=>key+'=?').join(' AND ')}`).get(...keys.map(key=>row[key]) as SQLInputValue[]) as Row|undefined;
+    if(stored&&(name==='accounts'||name==='sourceSettings')){
+        const field=name==='accounts'?'account_json':'settings_json';
+        stored[field]=volumeKey(db).open(field+':'+row.source,String(stored[field]));
+    }
+    return stored;
 }
 function hasConflict(name:string,before:Row,incoming:Row):boolean{
     const keys=tables[name]?.key??['source'];

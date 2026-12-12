@@ -6,7 +6,7 @@ import {clickChallengeCheckbox} from './challenge-input.js';
 export const challengeFailure=(code:string,stage:string)=>Object.assign(new Error('Site verification did not complete'),{code,retryable:false,details:{reason:code==='BLOCKED'?'FIREWALL_BLOCKED':'SITE_CHALLENGE',stage}});
 
 /** Poll observable page state; navigation/context replacement is not proof of completion. */
-export async function waitForChallenge(page:Page,response:()=>Response|undefined,signal:AbortSignal,stage:string,deadline:number):Promise<void>{
+export async function waitForChallenge(page:Page,response:()=>Response|undefined,signal:AbortSignal,stage:string,deadline:number,searchDeadlineAt?:number):Promise<void>{
   let challenged=false,navigations=0,lastUrl='',stable='',stableSince=0,attempts=0,lastInput=0,lastScan=0;
   for(;;){
     if(signal.aborted)throw toAbortError(signal);
@@ -17,6 +17,9 @@ export async function waitForChallenge(page:Page,response:()=>Response|undefined
       if(navigation&&current.url===navigation.url()){
         const code=responseChallenge({status:navigation.status(),headers:await navigation.allHeaders(),body:current.body});
         if(code==='BLOCKED')throw challengeFailure(code,stage);
+        // 只在当前页面确实需要验证时给上下文清理和跨进程回传留一秒。
+        // 普通页面、已完成验证的页面及非搜索请求沿用原时限。
+        if(code && searchDeadlineAt!==undefined && Date.now()>=searchDeadlineAt-1000)throw challengeFailure(code,stage);
         if(code){challenged=true;const key=current.url+':'+current.generation;if(key!==lastUrl){lastUrl=key;if(++navigations>4)throw challengeFailure('CLOUDFLARE',stage);}stable='';
           if(attempts<3&&Date.now()-lastInput>=8000&&Date.now()-lastScan>=500){lastScan=Date.now();if(await clickChallengeCheckbox(page,current.url,current.generation,signal)){attempts++;lastInput=Date.now();}}
         }

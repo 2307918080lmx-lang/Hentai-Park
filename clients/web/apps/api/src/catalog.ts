@@ -24,7 +24,7 @@ type CatalogPage = { items: Row[]; sections?: Array<CatalogSection & { items: Ro
 type MediaCandidate={url:string;format?:string;hls?:InlineHls;mediaContext?:string};
 export interface CatalogHost {
   registry: { list(): Array<{ source: string; manifest: PluginManifest; enabled: boolean; packagePath: string }>; get(source: string): { manifest: PluginManifest; enabled: boolean; packagePath: string } | undefined };
-  invoke(manifest: PluginManifest, path: string, method: string, params?: unknown, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<unknown>;
+  invoke(manifest: PluginManifest, path: string, method: string, params?: unknown, options?: { signal?: AbortSignal; timeoutMs?: number; searchDeadlineAt?: number }): Promise<unknown>;
   fetchResource?(source: string, url: string, options?: {signal?: AbortSignal; range?: string; method?: 'GET'|'HEAD'; mediaContext?:string;image?:boolean}): Promise<Response>;
   mediaContext?(source:string,row:unknown):string|undefined;
   importPrivateState?(source: string, payload: unknown, options?: {includeAccounts?: boolean; includeCookies?: boolean}): Promise<void>;
@@ -66,13 +66,13 @@ export class SourceCatalog {
   constructor(private readonly db: AppDatabase, readonly host: CatalogHost,private readonly browser?:BrowserWorker,private readonly sourceOrder:ReadonlyMap<string,number>=new Map()) {const baseDir=db.path===':memory:'?(process.env.DATA_DIR??'test/album-resources'):dirname(db.path);this.cacheDirectory=join(baseDir,'cache');this.albumResources=new AlbumResources(join(baseDir,'album-cache'),()=>{const row=db.db.prepare('SELECT value_json FROM app_settings WHERE key=?').get('cacheLimitMb');return (row?Number(JSON.parse(String(row.value_json))):1024)*1024*1024;});if(browser)this.webPlayers=new ControlledWebPlayers(browser,host);}
   private registered(source: string) { const record = this.host.registry.get(source); const persisted=this.db.db.prepare('SELECT enabled FROM source_registry WHERE source=?').get(source); if (!record || !record.enabled || persisted?.enabled===0) throw fail('CONFIG', 409); return record; }
   manifest(source: string) { return this.registered(source).manifest; }
-  async invoke(source: string, method: string, params?: unknown, signal?: AbortSignal) {
+  async invoke(source: string, method: string, params?: unknown, signal?: AbortSignal, searchDeadlineAt?: number) {
     const record = this.registered(source);
     let controller=this.sourceControllers.get(source);if(!controller){controller=new AbortController();this.sourceControllers.set(source,controller);}const active=signal?AbortSignal.any([signal,controller.signal]):controller.signal;
     await this.restorePrivate(source);
     active.throwIfAborted();
     const capability=operationCapability(method);if(!capability||record.manifest.capabilities?.[capability] !== true) throw fail('UNSUPPORTED', 422);
-    try { const result=await this.host.invoke(record.manifest, record.packagePath, method, params, { signal:active, timeoutMs: 30_000 });active.throwIfAborted();if(this.registered(source).packagePath!==record.packagePath)throw fail('CONFIG',409);return result; }
+    try { const result=await this.host.invoke(record.manifest, record.packagePath, method, params, { signal:active, timeoutMs: 30_000, searchDeadlineAt });active.throwIfAborted();if(this.registered(source).packagePath!==record.packagePath)throw fail('CONFIG',409);return result; }
     catch (error) {
       active.throwIfAborted();
       const value = toPluginError(error);
@@ -387,13 +387,16 @@ export class SourceCatalog {
     for(const [key,value]of this.cursors)if(value.expires<Date.now())this.cursors.delete(key);
     const prior=input.cursor?this.cursors.get(input.cursor):undefined;if(input.cursor&&(!prior||prior.fingerprint!==fingerprint))throw fail('BAD_REQUEST',400);if(prior?.result)return prior.result;
     const state:SearchState=prior?structuredClone(prior.state):{sources:sources.flatMap(record=>keywords.map(keyword=>({source:record.source,keyword,page:1,done:false}))),pending:[],seen:[],turn:0};const seen=new Set(state.seen);const statuses:Row[]=[];let firstError:unknown;
-    const deadline=AbortSignal.timeout(20000);const active=signal?AbortSignal.any([signal,deadline]):deadline;
+    // 多站、分页和浏览器验证共用一次搜索的时间预算，排队后不重新计时。
+    const searchBudgetMs=20_000;
+    const searchDeadlineAt=Date.now()+searchBudgetMs;
+    const deadline=AbortSignal.timeout(searchBudgetMs);const active=signal?AbortSignal.any([signal,deadline]):deadline;
     let rounds=0;while(state.pending.length<input.limit&&state.sources.some(value=>!value.done)&&rounds++<20){
       const batch:Array<SearchState['sources'][number]>=[];for(let scanned=0;scanned<state.sources.length&&batch.length<4;scanned++){const index=state.turn++%state.sources.length;const value=state.sources[index]!;if(!value.done)batch.push(value);}
       const results=await Promise.all(batch.map(async entry=>{try{const manifest=this.manifest(entry.source);const {filters,common}=normalizeFilters(input.filters,manifest.searchCommonFilters);
         const method = (input.scope === 'metadata' && !manifest.metadataOnly) || !manifest.capabilities?.search ? 'metadataSearch' : 'search';
         const context=method==='metadataSearch' && input.category ? {category:input.category} : {};
-        const rawResult=await this.invoke(entry.source,method,{keyword:entry.keyword,scope:input.scope,...context,page:entry.page,cursor:entry.cursor,filters,...(common===undefined?{}:{common})},active);const raw=Array.isArray(rawResult)?{items:rawResult,hasNext:false}:object(rawResult);const items=Array.isArray(raw.items)?raw.items:Array.isArray(raw.sections)?raw.sections.flatMap(section=>object(section).items??[]):undefined;if(!items||items.length>10000)throw fail('PARSE');entry.done=raw.hasNext!==true;entry.page++;entry.cursor=typeof raw.cursor==='string'?raw.cursor:undefined;return {entry,items,locator:{method,params:{keyword:entry.keyword,scope:input.scope,filters,...(common===undefined?{}:{common})}}};}catch(error){if(signal?.aborted)throw error;entry.done=true;return {entry,error};}}));
+        const rawResult=await this.invoke(entry.source,method,{keyword:entry.keyword,scope:input.scope,...context,page:entry.page,cursor:entry.cursor,filters,...(common===undefined?{}:{common})},active,searchDeadlineAt);const raw=Array.isArray(rawResult)?{items:rawResult,hasNext:false}:object(rawResult);const items=Array.isArray(raw.items)?raw.items:Array.isArray(raw.sections)?raw.sections.flatMap(section=>object(section).items??[]):undefined;if(!items||items.length>10000)throw fail('PARSE');entry.done=raw.hasNext!==true;entry.page++;entry.cursor=typeof raw.cursor==='string'?raw.cursor:undefined;return {entry,items,locator:{method,params:{keyword:entry.keyword,scope:input.scope,filters,...(common===undefined?{}:{common})}}};}catch(error){if(signal?.aborted)throw error;entry.done=true;return {entry,error};}}));
       for(const result of results){if('error'in result){firstError??=result.error;const error=toPluginError(result.error);statuses.push({source:result.entry.source,keyword:result.entry.keyword,status:'error',code:error.code,retryable:error.retryable,...(error.details?{details:error.details}:{})});continue;}statuses.push({source:result.entry.source,keyword:result.entry.keyword,status:'ready'});for(const item of result.items!){const work=this.persistWork(result.entry.source,item,result.locator);if(input.mediaKind&&work.mediaKind!==input.mediaKind)continue;const key=JSON.stringify([work.source,work.workId]);const haystack=input.scope==='title'?work.title:input.scope==='summary'?work.summary:input.scope==='id'?work.workId:input.scope==='link'?work.sourceUrl:null;if(haystack!==null&&!String(haystack??'').toLowerCase().includes(result.entry.keyword.toLowerCase()))continue;if(!seen.has(key)){seen.add(key);state.pending.push(work);if(seen.size>50000)throw fail('RATE_LIMITED',429);}}}
     }
     if(!state.pending.length&&statuses.length&&statuses.every(value=>value.status==='error'))throw firstError;const items=state.pending.splice(0,input.limit);state.seen=[...seen];let nextCursor:string|null=null;

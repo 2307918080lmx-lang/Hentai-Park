@@ -84,6 +84,8 @@ export interface NetworkRequest {
   connectAddress?: string;
   timeout?: number;
   invocation?: string;
+  // 由宿主按调用编号绑定的搜索截止时间（Unix 毫秒），不接受插件自行指定。
+  searchDeadlineAt?: number;
   signal?: AbortSignal;
 }
 
@@ -657,6 +659,7 @@ export class IsolatedStore {
 }
 
 interface Pending {
+  searchDeadlineAt?: number;
   resolve: (v: unknown) => void;
   reject: (e: unknown) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -808,7 +811,11 @@ export class SourceRunnerClient {
           const invocationId = typeof msg.request.invocation === 'string' ? msg.request.invocation : undefined;
           this.network.set(msg.id, { controller, invocationId });
           void this.broker
-            .request({ ...msg.request, signal: controller.signal })
+            .request({
+              ...msg.request,
+              signal: controller.signal,
+              searchDeadlineAt: invocationId ? this.pending.get(invocationId)?.searchDeadlineAt : undefined,
+            })
             .then(
               (result) => {
                 if (!this.closed) this.write(child, JSON.stringify({ id: msg.id, result }) + '\n');
@@ -835,7 +842,7 @@ export class SourceRunnerClient {
     this.network.clear();
   }
 
-  request(method: string, params: unknown, timeoutMs = 45000, signal?: AbortSignal): Promise<unknown> {
+  request(method: string, params: unknown, timeoutMs = 45000, signal?: AbortSignal, searchDeadlineAt?: number): Promise<unknown> {
     if (signal?.aborted) return Promise.reject(runnerError(toAbortError(signal)));
     if (this.closed) return Promise.reject(runnerError(toPluginError({ code: 'CANCELLED' })));
     this.start();
@@ -876,7 +883,7 @@ export class SourceRunnerClient {
       const budgetMs = Math.min(Math.max(Number.isFinite(timeoutMs) ? timeoutMs : 45000, 1), 300000);
       const deadlineAt = Date.now() + Math.ceil(budgetMs);
       const timer = setTimeout(() => stop('TIMEOUT'), budgetMs);
-      this.pending.set(id, { resolve: done, reject, timer, signal, cancel });
+      this.pending.set(id, { resolve: done, reject, timer, signal, cancel, searchDeadlineAt });
       signal?.addEventListener('abort', cancel, { once: true });
       this.write(child, JSON.stringify({ id, method, params, deadlineAt }) + '\n');
     });
@@ -1474,7 +1481,7 @@ export class SourceHost {
     pluginPath: string,
     method: string,
     params?: unknown,
-    options: { timeoutMs?: number; signal?: AbortSignal } = {},
+    options: { timeoutMs?: number; signal?: AbortSignal; searchDeadlineAt?: number } = {},
   ) {
     return this.withSourceExecution(manifest.key, options, async (signal) => {
       const m = this.loadManifest(manifest);
@@ -1492,6 +1499,7 @@ export class SourceHost {
           { method, params, expectedManifest: m, stateSnapshot: { data: state.data, settings: pluginSettings(state.settings) } },
           options.timeoutMs,
           signal,
+          options.searchDeadlineAt,
         );
         if (['chapter', 'videos', 'voiceResource', 'resolveImage', 'album'].includes(method)) {
           this.rememberMedia(

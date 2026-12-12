@@ -524,14 +524,13 @@ export class BrowserNetworkExecutor implements SourceBrowserExecutor {
       const bootstrap = documentRequest && !confirmation ? target : origin;
       let documentContext = !reuseDocument && documentRequest && target.href === bootstrap.href;
       fetching = documentContext;
-      // Align with Android 35s browser verification budget so Turnstile has time to settle
       const deadline = Date.now() + 30000;
       if (!reuseDocument) {
         await guarded.page.goto(bootstrap.href, {
           waitUntil: 'domcontentloaded',
           timeout: Math.max(1, deadline - Date.now()),
         });
-        await waitForChallenge(guarded.page, () => documentResponse, signal, 'bootstrap', deadline);
+        await waitForChallenge(guarded.page, () => documentResponse, signal, 'bootstrap', deadline, request.searchDeadlineAt);
       }
 
       let confirmedOrigin = false;
@@ -540,7 +539,7 @@ export class BrowserNetworkExecutor implements SourceBrowserExecutor {
           let acted = false;
           let gateSeen = false;
           for (;;) {
-            await waitForChallenge(guarded!.page, () => documentResponse, signal, 'confirmation', deadline);
+            await waitForChallenge(guarded!.page, () => documentResponse, signal, 'confirmation', deadline, request.searchDeadlineAt);
             const state = await confirmPage(
               guarded!.page,
               confirmation,
@@ -570,7 +569,7 @@ export class BrowserNetworkExecutor implements SourceBrowserExecutor {
                     timeout: Math.max(1, deadline - Date.now()),
                   });
                 }
-                await waitForChallenge(guarded!.page, () => documentResponse, signal, 'target-document', deadline);
+                await waitForChallenge(guarded!.page, () => documentResponse, signal, 'target-document', deadline, request.searchDeadlineAt);
                 continue;
               }
             }
@@ -596,7 +595,7 @@ export class BrowserNetworkExecutor implements SourceBrowserExecutor {
             timeout: Math.max(1, deadline - Date.now()),
           });
         }
-        await waitForChallenge(guarded.page, () => documentResponse, signal, 'target-document', deadline);
+        await waitForChallenge(guarded.page, () => documentResponse, signal, 'target-document', deadline, request.searchDeadlineAt);
       }
       await confirmDocument();
 
@@ -673,7 +672,7 @@ export class BrowserNetworkExecutor implements SourceBrowserExecutor {
             waitUntil: 'domcontentloaded',
             timeout: Math.max(1, deadline - Date.now()),
           });
-          await waitForChallenge(guarded.page, () => documentResponse, signal, 'target-recovery', deadline);
+          await waitForChallenge(guarded.page, () => documentResponse, signal, 'target-recovery', deadline, request.searchDeadlineAt);
           documentContext = true;
           await confirmDocument();
           if (signal.aborted) throw toAbortError(signal);

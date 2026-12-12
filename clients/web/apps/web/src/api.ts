@@ -411,8 +411,13 @@ export function getCsrfToken(): string {
 export function requestErrorMessage(code?: string) {
   switch (code) {
     case 'NETWORK':
-    case 'HTTP':
       return t('连接失败，请稍后重试。');
+    case 'HTTP':
+      return t('服务器返回了错误响应。');
+    case 'PARSE':
+      return t('无法解析服务器响应。');
+    case 'INTERNAL_ERROR':
+      return t('服务器内部错误。');
     case 'TIMEOUT':
       return t('请求超时，请重试。');
     case 'CANCELLED':
@@ -467,7 +472,12 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   }
   const csrf = getCsrfToken();
   if (init.method && init.method !== 'GET' && csrf) headers.set('x-csrf-token', csrf);
-  const response = await fetch(API_BASE + path, { ...init, headers, credentials: 'include' });
+  const search = path === '/api/v1/search';
+  const response = await fetch(API_BASE + path, { ...init, headers, credentials: 'include' }).catch((error: unknown) => {
+    // 只在 fetch 本身失败时判断为传输故障，避免把渲染或解析异常误归为网络问题。
+    if (!search || init.signal?.aborted || !(error instanceof TypeError)) throw error;
+    throw new ApiError(requestErrorMessage('NETWORK'), 0, { code: 'NETWORK' });
+  });
   const body = (await response.json().catch((error: unknown) => {
     if (error instanceof Error && error.name === 'AbortError') throw error;
     return null;
@@ -484,10 +494,17 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
         window.dispatchEvent(new Event('hp:unauthorized'));
       }
     }
-    throw new ApiError(requestErrorMessage(shape?.code), response.status, {
+    // 反向代理可能只返回 HTML。保留 HTTP 状态，站点自己提供的错误码优先。
+    const code = shape?.code ?? (search ? ([408, 504].includes(response.status) ? 'TIMEOUT' : 'HTTP') : undefined);
+    throw new ApiError(requestErrorMessage(code), response.status, {
       ...shape,
+      code,
+      ...(search && !shape?.code ? { details: { status: response.status } } : {}),
       requestId: shape?.requestId ?? responseRequestId,
     });
+  }
+  if (search && (!body || typeof body !== 'object' || !('items' in body) || !Array.isArray(body.items))) {
+    throw new ApiError(requestErrorMessage('PARSE'), response.status, { code: 'PARSE' });
   }
   if (body && typeof body === 'object' && 'csrfToken' in body) csrfToken = String(body.csrfToken ?? '');
   if (body && typeof body === 'object' && 'sessionId' in body && 'authenticated' in body && body.authenticated === true) {

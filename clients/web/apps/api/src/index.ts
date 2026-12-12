@@ -329,14 +329,20 @@ export function buildApp(db = new AppDatabase(), media = new MediaProxy(), optio
       const hostStatus:Record<string,number>={NETWORK:502,HTTP:502,AUTH:401,LOGIN_REQUIRED:401,VERIFICATION_REQUIRED:409,UNSUPPORTED:422,PARSE:502,TIMEOUT:504,CANCELLED:499,RATE_LIMITED:429,INCOMPATIBLE:422,INVALID_MANIFEST:422,CLOUDFLARE:409,BLOCKED:403,CONFIG:409,NOT_FOUND:404};
       const status=error instanceof HttpError?error.statusCode:sqliteConflict?409:host?hostStatus[error.code]??502:lowLevel?hostStatus[mapped.code]:publicInfo.statusCode??500;
       const codes:Record<number,string>={400:'BAD_REQUEST',413:'BAD_REQUEST',414:'BAD_REQUEST',415:'BAD_REQUEST',401:'AUTH',403:'BLOCKED',404:'NOT_FOUND',409:'CONFLICT',423:'APP_LOCKED',429:'RATE_LIMITED',499:'CANCELLED',502:'NETWORK',503:'SOURCE_HOST_UNAVAILABLE'};
+      const search = request.routeOptions.url === '/api/v1/search';
+      if (search) {
+        codes[502] = 'HTTP';
+        codes[408] = codes[504] = 'TIMEOUT';
+      }
       const code=lowLevel?mapped.code:known?error.code??codes[status]??'INTERNAL_ERROR':sqliteConflict?'CONFLICT':codes[status]??'INTERNAL_ERROR';
       const details=lowLevel||host&&['NETWORK','TIMEOUT','CANCELLED'].includes(mapped.code)?mapped.details:error.details;
       if(status>=500||host&&code!=='CANCELLED'){
         const p=request.params as Record<string,unknown>|undefined;
         const isUpstream=host||lowLevel||publicInfo.causeCategory==='source'||publicInfo.causeCategory==='network';
-        const candidate = p?.source ?? p?.key;
+        // 聚合分组请求通过正文指定站点。只允许已注册的单站键进入日志，不记录搜索词和筛选条件。
+        const candidate = search ? (request.body as Row | undefined)?.source : p?.source ?? p?.key;
         let source: string | undefined;
-        if (typeof candidate === 'string') {
+        if (isSourceKey(candidate)) {
           try { if (db.db.prepare('SELECT 1 FROM source_registry WHERE source=?').get(candidate)) source = candidate; }
           catch { /* 数据库错误仍由原请求处理，诊断可以省略站点。 */ }
         }

@@ -29,10 +29,12 @@ jobs:
           fetch-depth: 0
       - name: Inspect commit metadata
         id: inspect
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
           git fetch --no-tags origin "$HEAD_SHA"
-          node tools/check_attribution.mjs history "$HEAD_SHA"
+          node tools/check_attribution.mjs history "$HEAD_SHA" "$(git rev-parse HEAD)"
       - name: Report the result on the proposed commit
         if: always() && steps.inspect.outcome != 'skipped'
         env:
@@ -41,6 +43,6 @@ jobs:
         run: |
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
           gh api "repos/$GITHUB_REPOSITORY/check-runs" --method POST --silent \
-            -f name="Commit attribution policy" -f head_sha="$HEAD_SHA" \
+            -f name="Human attribution policy" -f head_sha="$HEAD_SHA" \
             -f status=completed -f conclusion="$RESULT" \
             -f details_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

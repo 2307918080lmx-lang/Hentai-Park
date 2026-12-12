@@ -2,6 +2,7 @@ import SwiftUI
 import ParkCore
 import ImageIO
 import LocalAuthentication
+import UniformTypeIdentifiers
 #if os(iOS)
 import UIKit
 #else
@@ -1739,6 +1740,12 @@ private struct HomeRefresh: ViewModifier {
     @State private var settings = true
     @State private var sources = true
     @State private var credentials = false
+    @State private var encrypt = true
+    @State private var password = ""
+    @State private var confirmation = ""
+    @State private var restoring: URL?
+    @State private var importing = false
+    @State private var message: String?
     @State private var busy = false
     @State private var failed = false
 
@@ -1752,9 +1759,11 @@ private struct HomeRefresh: ViewModifier {
         guard !busy else { return }
         busy = true
         failed = false
+        message = nil
         Task {
             defer { busy = false }
             do { try await operation(); try await refresh() }
+            catch StorageError.InvalidBackup { message = "密码或本机密钥不匹配，或备份文件无效。" }
             catch { failed = true }
         }
     }
@@ -1771,8 +1780,11 @@ private struct HomeRefresh: ViewModifier {
                     List {
                         Button(tr("创建备份")) {
                             library = true; settings = true; sources = true; credentials = false
+                            encrypt = true; password = ""; confirmation = ""
                             creating = true
                         }.accessibilityIdentifier("backup-create")
+                        Button(tr("选择备份文件")) { importing = true }
+                        Text(tr("新自动备份使用本机密钥加密，仅可在本机恢复。")).font(.footnote)
                         Section {
                             Picker(tr("自动备份"), selection: Binding(get: { hours }, set: { value in
                                 change { try await session.updateBackupInterval(value) }
@@ -1792,6 +1804,7 @@ private struct HomeRefresh: ViewModifier {
                                 VStack(alignment: .leading) {
                                     Text(url.lastPathComponent).textSelection(.enabled)
                                     HStack {
+                                        Button(tr("恢复")) { password = ""; restoring = url }
                                         FileShareButton(url: url, label: tr("分享"))
                                         Button(tr("删除"), role: .destructive) { removing = url }
                                             .accessibilityIdentifier("backup-delete-" + url.lastPathComponent)
@@ -1802,6 +1815,7 @@ private struct HomeRefresh: ViewModifier {
                     }.disabled(busy)
                     if busy { ProgressView().padding(.horizontal) }
                     if failed { Text(tr("操作失败，请重试")).padding(.horizontal) }
+                    if let message { Text(tr(message)).padding(.horizontal) }
                 }
                 #if os(macOS)
                 .frame(minWidth: 420, minHeight: 340)
@@ -1812,7 +1826,38 @@ private struct HomeRefresh: ViewModifier {
                     Button(tr("删除"), role: .destructive) { change { try await session.deleteBackup(url) } }
                     Button(tr("取消"), role: .cancel) {}
                 } message: { Text($0.lastPathComponent) }
-                .sheet(isPresented: $creating) {
+                .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
+                    do { password = ""; restoring = try result.get() }
+                    catch { failed = true }
+                }
+                .sheet(isPresented: Binding(get: { restoring != nil }, set: { if !$0 { restoring = nil } }),
+                       onDismiss: { password = "" }) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(tr("恢复备份？")).font(.headline)
+                        Text(restoring?.lastPathComponent ?? "")
+                        Text(tr("备份会与当前数据合并：收藏与进度保留合并规则，设置会被覆盖；如果包含登录与确认状态，也会替换对应站点的当前会话。"))
+                        SecureField(tr("备份密码（本机或未加密备份留空）"), text: $password)
+                        HStack {
+                            Button(tr("取消"), role: .cancel) { restoring = nil }
+                            Spacer()
+                            Button(tr("恢复")) {
+                                guard let url = restoring, let sourceLibrary = InstalledSources.library else {
+                                    restoring = nil; failed = true; return
+                                }
+                                let secret = password.isEmpty ? nil : password
+                                restoring = nil
+                                change {
+                                    let missing = try await session.restoreBackup(url, password: secret, library: sourceLibrary)
+                                    message = missing ? "未安装站点的设置已保留，安装后自动恢复" : "恢复完成"
+                                }
+                            }
+                        }
+                    }.padding()
+                    #if os(macOS)
+                    .frame(minWidth: 380, minHeight: 240)
+                    #endif
+                }
+                .sheet(isPresented: $creating, onDismiss: { password = ""; confirmation = "" }) {
                     VStack(alignment: .leading) {
                         Text(tr("备份内容")).font(.headline)
                         ScrollView {
@@ -1821,19 +1866,35 @@ private struct HomeRefresh: ViewModifier {
                                 Toggle(tr("应用设置"), isOn: $settings)
                                 Toggle(tr("站点列表与站点设置"), isOn: $sources)
                                 Toggle(tr("站点登录与确认状态"), isOn: $credentials).disabled(!sources)
-                                Text(tr("包含 Cookie、Token、插件私有数据和站点验证状态。文件未加密，请妥善保管；过期或绑定设备的会话可能需要重新验证。")).font(.footnote)
+                                if credentials { Text(tr("包括 Cookie、令牌、私有数据和敏感请求头。部分站点可能需要重新验证。")).font(.footnote) }
+                                Toggle(tr("密码加密"), isOn: $encrypt).disabled(credentials)
+                                if encrypt {
+                                    Text(tr("请妥善保管密码，遗失后无法恢复备份。")).font(.footnote)
+                                    SecureField(tr("备份密码"), text: $password)
+                                    SecureField(tr("确认备份密码"), text: $confirmation)
+                                    if !confirmation.isEmpty && !password.utf8.elementsEqual(confirmation.utf8) {
+                                        Text(tr("两次输入的密码不一致")).foregroundColor(.red)
+                                    }
+                                } else {
+                                    Text(tr("未加密的备份可被他人直接读取。")).foregroundColor(.red)
+                                }
                             }
                         }
                         HStack {
                             Button(tr("取消"), role: .cancel) { creating = false }
                             Spacer()
                             Button(tr("创建备份")) {
+                                let secret = encrypt ? password : nil
                                 creating = false
-                                change { try await session.createBackup(library: library, settings: settings, sources: sources, credentials: credentials) }
-                            }.disabled(!library && !settings && !sources).accessibilityIdentifier("backup-create-confirm")
+                                change { try await session.createBackup(library: library, settings: settings, sources: sources,
+                                                                         credentials: credentials, password: secret) }
+                            }.disabled((!library && !settings && !sources) ||
+                                      (encrypt && (password.isEmpty || !password.utf8.elementsEqual(confirmation.utf8))))
+                                .accessibilityIdentifier("backup-create-confirm")
                         }
                     }.padding()
                     .onChange(of: sources) { if !$0 { credentials = false } }
+                    .onChange(of: credentials) { if $0 { encrypt = true } }
                     #if os(macOS)
                     .frame(minWidth: 380, minHeight: 330)
                     #endif

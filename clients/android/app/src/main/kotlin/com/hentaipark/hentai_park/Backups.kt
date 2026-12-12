@@ -30,6 +30,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import java.io.File
 import java.text.SimpleDateFormat
@@ -74,6 +77,13 @@ private fun BackupOption(title: String, selected: Boolean, enabled: Boolean = tr
 }
 
 @Composable
+private fun BackupPassword(label: String, value: String, change: (String) -> Unit) {
+    OutlinedTextField(value, change, modifier = Modifier.fillMaxWidth(), label = { Text(label) },
+        singleLine = true, visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+}
+
+@Composable
 private fun BackupScopeDialog(title: String, dismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit,
                               buttons: @Composable RowScope.() -> Unit) {
     Dialog(onDismissRequest=dismiss,properties=DialogProperties(usePlatformDefaultWidth=false)) {
@@ -103,6 +113,11 @@ internal fun Backups(store: ProgressStore, prefs: ReaderPreferences, restored: (
     var settings by rememberSaveable { mutableStateOf(true) }
     var sources by rememberSaveable { mutableStateOf(true) }
     var credentials by rememberSaveable { mutableStateOf(false) }
+    // 口令仅在当前对话框和活动请求中使用，不写入恢复状态。
+    var encrypted by remember { mutableStateOf(true) }
+    var password by remember { mutableStateOf("") }
+    var confirmation by remember { mutableStateOf("") }
+    fun closeExport() { choose=false; password=""; confirmation="" }
     var active by remember { mutableStateOf<Request?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var restoreFile by rememberSaveable { mutableStateOf<String?>(null) }
@@ -137,6 +152,7 @@ internal fun Backups(store: ProgressStore, prefs: ReaderPreferences, restored: (
             Text(prefs.tr("备份与恢复"),style=MaterialTheme.typography.headlineSmall,fontFamily=FontFamily.Serif)
             TextButton(enabled=active==null,onClick = {
                 credentials=false
+                encrypted=true
                 choose=true
             }) { Text(prefs.tr("创建备份")) }
             if (active!=null) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -148,6 +164,7 @@ internal fun Backups(store: ProgressStore, prefs: ReaderPreferences, restored: (
             BackupChoice(prefs.tr("保留份数"),listOf(1,2,3,5,10).associateWith { it.toString() },prefs.backupKeep) {
                 scope.launch { if(runCatching { prefs.backupRetention(it) }.isFailure) error="保存失败，请重试" }
             }
+            Text(prefs.tr("新自动备份使用本机密钥加密，仅可在本机恢复。"), style=MaterialTheme.typography.bodySmall)
             if(prefs.backupFailed) Text(prefs.tr("导出失败，请重试"))
             StoragePathRow(prefs,"备份目录",dir.absolutePath)
             } }
@@ -160,7 +177,7 @@ internal fun Backups(store: ProgressStore, prefs: ReaderPreferences, restored: (
                             DropdownMenuItem(text={Text(prefs.tr("分享"))},onClick={
                                 menu=false
                                 val uri=ExportFileProvider.grant(context,file)
-                                val send=Intent(Intent.ACTION_SEND).setType("application/gzip").putExtra(Intent.EXTRA_STREAM,uri)
+                                val send=Intent(Intent.ACTION_SEND).setType("application/octet-stream").putExtra(Intent.EXTRA_STREAM,uri)
                                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                 context.startActivity(Intent.createChooser(send,prefs.tr("分享")))
                             })
@@ -172,24 +189,37 @@ internal fun Backups(store: ProgressStore, prefs: ReaderPreferences, restored: (
         }
         SnackbarHost(messages, Modifier.align(Alignment.BottomCenter))
     }
-    if (choose) BackupScopeDialog(prefs.tr("备份内容"),{choose=false},content={
+    if (choose) BackupScopeDialog(prefs.tr("备份内容"),::closeExport,content={
             BackupOption(prefs.tr("书库"),library,subtitle=prefs.tr("收藏、分类、阅读进度、历史")) { library=it }
             BackupOption(prefs.tr("应用设置"),settings) { settings=it }
-            BackupOption(prefs.tr("站点列表与站点设置"),sources) { sources=it }
-            BackupOption(prefs.tr("站点登录与确认状态"),sources && credentials,sources) { credentials=it }
-            if(sources && credentials) Text(prefs.tr("包含 Cookie、Token、插件私有数据和站点验证状态。文件未加密，请妥善保管；过期或绑定设备的会话可能需要重新验证。"),style=MaterialTheme.typography.bodySmall)
+            BackupOption(prefs.tr("站点列表与站点设置"),sources) { sources=it; if (!it) credentials=false }
+            BackupOption(prefs.tr("站点登录与确认状态"),sources && credentials,sources) {
+                credentials=it
+                if (it) encrypted=true
+            }
+            if (sources && credentials) Text(prefs.tr("包括 Cookie、令牌、私有数据和敏感请求头。部分站点可能需要重新验证。"))
+            BackupOption(prefs.tr("密码加密"),encrypted,!(sources && credentials)) { encrypted=it }
+            if (encrypted) {
+                Text(prefs.tr("请妥善保管密码，遗失后无法恢复备份。"))
+                BackupPassword(prefs.tr("备份密码"),password) { password=it }
+                BackupPassword(prefs.tr("确认备份密码"),confirmation) { confirmation=it }
+                if (confirmation.isNotEmpty() && password!=confirmation)
+                    Text(prefs.tr("两次输入的密码不一致"),color=MaterialTheme.colorScheme.error)
+            } else Text(prefs.tr("未加密的备份可被他人直接读取。"),color=MaterialTheme.colorScheme.error)
     },buttons={
-        TextButton(onClick={choose=false},contentPadding=PaddingValues(horizontal=11.5.dp,vertical=4.dp)) {Text(prefs.tr("取消"))}
+        TextButton(onClick=::closeExport,contentPadding=PaddingValues(horizontal=11.5.dp,vertical=4.dp)) {Text(prefs.tr("取消"))}
         val createLabel=prefs.tr("创建备份")
-        Button(modifier=Modifier.semantics { contentDescription=createLabel },contentPadding=PaddingValues(horizontal=24.dp,vertical=4.dp),enabled=library || settings || sources,onClick={
-        choose=false
+        Button(modifier=Modifier.semantics { contentDescription=createLabel },contentPadding=PaddingValues(horizontal=24.dp,vertical=4.dp),enabled=(library || settings || sources) &&
+            (!encrypted || (password.isNotEmpty() && password==confirmation)),onClick={
+        val secret = password.takeIf { encrypted }
+        closeExport()
         error=null
         val selected=if(sources && credentials) BackupScope.WITH_CREDENTIALS else BackupScope.MANUAL
         val call=Request()
         active=call
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { store.createBackup(dir.path,backupTimestamp(),selected,library,settings,sources,call) }
+                withContext(Dispatchers.IO) { store.createBackup(dir.path,backupTimestamp(),selected,library,settings,sources,secret,call) }
                 revision++
             } catch (cancel: CancellationException) { throw cancel }
             catch (_:Exception) { error="导出失败，请重试" }
@@ -220,10 +250,14 @@ internal fun Backups(store: ProgressStore, prefs: ReaderPreferences, restored: (
         )
     }
     if (restoreFile!=null || external!=null) {
-        fun dismiss() {restoreFile=null;external=null}
+        fun dismiss() {restoreFile=null;external=null;password=""}
         AlertDialog(onDismissRequest=::dismiss,title={Text(prefs.tr("恢复备份？"))},text={
-            Text(prefs.tr("备份会与当前数据合并：收藏与进度保留合并规则，设置会被覆盖；如果包含登录与确认状态，也会替换对应站点的当前会话。"))
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(prefs.tr("备份会与当前数据合并：收藏与进度保留合并规则，设置会被覆盖；如果包含登录与确认状态，也会替换对应站点的当前会话。"))
+                BackupPassword(prefs.tr("备份密码（本机或未加密备份留空）"),password) { password=it }
+            }
         },confirmButton={TextButton(onClick={
+            val secret=password.takeIf { it.isNotEmpty() }
             val name=restoreFile
             val uri=external?.let(Uri::parse)
             dismiss()
@@ -243,12 +277,13 @@ internal fun Backups(store: ProgressStore, prefs: ReaderPreferences, restored: (
                             } else File(dir,requireNotNull(name)).canonicalFile.also { require(it.parentFile==dir.canonicalFile) }
                             val script=context.assets.open("park_polyfills.js").bufferedReader().use {it.readText()}
                             scheduleRecovery(context,30_000)
-                            store.restoreBackup(input.path,script,AndroidRecoveryBrowser,call)
+                            store.restoreBackup(input.path,script,AndroidRecoveryBrowser,secret,call)
                         } finally { temporary?.delete() }
                     }
                     missing=suggestions
                     complete=true
                 } catch (cancel:CancellationException) {throw cancel}
+                catch (_:StorageException.InvalidBackup) {error="密码或本机密钥不匹配，或备份文件无效。"}
                 catch (_:Exception) {error="恢复失败，请重试"}
                 finally {call.close();active=null}
             }

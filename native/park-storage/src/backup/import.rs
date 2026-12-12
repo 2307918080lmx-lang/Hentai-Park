@@ -19,6 +19,13 @@ use url::Url;
 pub struct DecodedBackup(Value);
 
 impl DecodedBackup {
+    /// 在取得恢复锁之前完成身份认证，错误密码不会触碰书库或会话。
+    pub fn open(path: &Path, password: Option<&str>, cancelled: impl Fn() -> bool) -> Result<Self> {
+        if cancelled() { return Err(Error::Cancelled); }
+        let stream = super::envelope::open(path, password, &cancelled)?;
+        Self::read(stream, cancelled)
+    }
+
     /// Archive decoding uses no library state. Open the recovery gate only for planning and apply.
     pub fn read(stream: impl Read, cancelled: impl Fn() -> bool) -> Result<Self> {
         use super::cancel_read::CancelRead;

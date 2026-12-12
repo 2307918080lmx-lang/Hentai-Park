@@ -326,15 +326,29 @@ public actor ProgressSession {
         }
     }
 
-    public func createBackup(library: Bool, settings: Bool, sources: Bool, credentials: Bool) async throws {
+    public func createBackup(library: Bool, settings: Bool, sources: Bool, credentials: Bool, password: String?) async throws {
         guard library || settings || sources else { throw CocoaError(.coderInvalidValue) }
         let folder = backupFolder.path
         let stamp = backupTimestamp()
         _ = try await run { store, request in
             try store.createBackup(directory: folder, timestamp: stamp, scope: sources && credentials ? .withCredentials : .manual,
-                                  library: library, settings: settings, sources: sources, request: request)
+                                  library: library, settings: settings, sources: sources, password: password, request: request)
         }
     }
+
+    #if os(macOS) || os(iOS)
+    public func restoreBackup(_ file: URL, password: String?, library: SourceLibrary) async throws -> Bool {
+        try await run { store, request in
+            let scoped = file.startAccessingSecurityScopedResource()
+            defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+            let script = try String(contentsOf: library.resources.appendingPathComponent("park_polyfills.js"), encoding: .utf8)
+            let missing = try store.restoreBackup(file: file.path, polyfills: script, browser: SiteCookieRecovery(),
+                                                  password: password, request: request)
+            library.resetAfterRestore()
+            return !missing.isEmpty
+        }
+    }
+    #endif
 
     public func localBackups() async throws -> [URL] {
         let folder = backupFolder

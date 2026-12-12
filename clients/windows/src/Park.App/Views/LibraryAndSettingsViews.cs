@@ -1136,15 +1136,44 @@ public static class LibraryAndSettingsViews
         dictionaries.Collapsed += (_,_) => dictionaries.Content = null;
         body.Children.Add(dictionaries);
         var includeCredsCheck = new CheckBox { Content = L.Tr("包含站点登录与确认状态") };
+        var encrypted = new CheckBox { Content = L.Tr("密码加密"), IsChecked = true };
+        var exportKey = new PasswordBox { Header = L.Tr("备份密码") };
+        var confirmKey = new PasswordBox { Header = L.Tr("确认备份密码") };
+        var restoreKey = new PasswordBox { Header = L.Tr("备份密码（本机或未加密备份留空）") };
+        var warning = new TextBlock { Text = L.Tr("未加密的备份可被他人直接读取。"),
+            TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        var keepPassword = new TextBlock { Text = L.Tr("请妥善保管密码，遗失后无法恢复备份。"), TextWrapping = TextWrapping.Wrap };
+        var credentialNote = new TextBlock { Text = L.Tr("包括 Cookie、令牌、私有数据和敏感请求头。部分站点可能需要重新验证。"),
+            TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        includeCredsCheck.Checked += (_, _) => { credentialNote.Visibility = Visibility.Visible; encrypted.IsChecked = true; encrypted.IsEnabled = false; };
+        includeCredsCheck.Unchecked += (_, _) => { credentialNote.Visibility = Visibility.Collapsed; encrypted.IsEnabled = true; };
+        encrypted.Checked += (_, _) => {
+            keepPassword.Visibility = exportKey.Visibility = confirmKey.Visibility = Visibility.Visible;
+            warning.Visibility = Visibility.Collapsed;
+        };
+        encrypted.Unchecked += (_, _) => {
+            exportKey.Password = confirmKey.Password = "";
+            keepPassword.Visibility = exportKey.Visibility = confirmKey.Visibility = Visibility.Collapsed;
+            warning.Visibility = Visibility.Visible;
+        };
         var backupFeedback = new TextBlock { FontSize = 12.5, Foreground = c.Primary, TextWrapping = TextWrapping.Wrap };
 
         var exportBtn = ParkKit.PrimaryButton(L.Tr("导出 .parkbak 备份"), "\uEDE1", async () =>
         {
             try
             {
+                bool protect = encrypted.IsChecked == true || includeCredsCheck.IsChecked == true;
+                if (protect && (exportKey.Password.Length == 0 || exportKey.Password != confirmKey.Password))
+                {
+                    backupFeedback.Text = exportKey.Password.Length == 0 ? L.Tr("请输入密码") : L.Tr("两次输入的密码不一致");
+                    return;
+                }
                 var path = await AppHost.Instance.Backups.WriteToDirectoryAsync(
                     AppPaths.BackupsDir,
-                    new BackupOptions(IncludeCredentials: includeCredsCheck.IsChecked == true));
+                    new BackupOptions(IncludeCredentials: includeCredsCheck.IsChecked == true),
+                    protect ? exportKey.Password : null);
+                exportKey.Password = confirmKey.Password = "";
+                encrypted.IsChecked = true;
                 backupFeedback.Text = L.Tr("备份已导出至：{path}", new Dictionary<string, object?> { ["path"] = path });
             }
             catch (Exception ex)
@@ -1163,8 +1192,14 @@ public static class LibraryAndSettingsViews
                 var file = await picker.PickSingleFileAsync();
                 if (file is null) return;
 
-                await AppHost.Instance.Backups.RestoreAsync(file.Path);
+                var password = restoreKey.Password;
+                restoreKey.Password = "";
+                await AppHost.Instance.Backups.RestoreAsync(file.Path, password.Length == 0 ? null : password);
                 backupFeedback.Text = L.Tr("恢复完成");
+            }
+            catch (Park.Native.Bindings.StorageException.InvalidBackup)
+            {
+                backupFeedback.Text = L.Tr("密码或本机密钥不匹配，或备份文件无效。");
             }
             catch (Exception ex)
             {
@@ -1174,10 +1209,15 @@ public static class LibraryAndSettingsViews
 
         var backupRow = new StackPanel { Spacing = 10 };
         backupRow.Children.Add(includeCredsCheck);
-        var backupBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        backupBtns.Children.Add(exportBtn);
-        backupBtns.Children.Add(importBtn);
-        backupRow.Children.Add(backupBtns);
+        backupRow.Children.Add(credentialNote);
+        backupRow.Children.Add(encrypted);
+        backupRow.Children.Add(keepPassword);
+        backupRow.Children.Add(warning);
+        backupRow.Children.Add(exportKey);
+        backupRow.Children.Add(confirmKey);
+        backupRow.Children.Add(exportBtn);
+        backupRow.Children.Add(restoreKey);
+        backupRow.Children.Add(importBtn);
         backupRow.Children.Add(backupFeedback);
 
         body.Children.Add(ParkKit.RowGroupCard(".parkbak (Android ⇄ Windows)", [backupRow]));

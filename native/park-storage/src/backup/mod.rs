@@ -3,6 +3,7 @@ pub use desktop::{automatic_desktop_if_due, import_desktop, save_desktop};
 mod archive;
 pub use archive::{search_history, HistoryEdit, add_blocked_tag, automatic_if_due, block_library_item, ignore_dictionary_reminder, remember_game_reply, save, set_home_membership, set_preferences};
 mod encode;
+mod envelope;
 mod import;
 mod cancel_read;
 pub use import::{DecodedBackup, Import};

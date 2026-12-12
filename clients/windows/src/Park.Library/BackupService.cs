@@ -19,18 +19,18 @@ public sealed class BackupService(LibraryStore library,Func<string> registry,Fun
     public async Task SuspendAsync() { suspended=true;await writes.Settled.ConfigureAwait(false); }
     public void Resume() => suspended=false;
 
-    public Task<string> WriteToDirectoryAsync(string directory,BackupOptions options,CancellationToken ct=default) =>
+    public Task<string> WriteToDirectoryAsync(string directory,BackupOptions options,string? password,CancellationToken ct=default) =>
         RunAsync(async () => {
             await AppSettings.Instance.FlushAsync(ct).ConfigureAwait(false);
             var scope=options.Automatic?BackupScope.Automatic:options.IncludeCredentials?BackupScope.WithCredentials:BackupScope.Manual;
             var name=await library.Database.Progress.CreateBackupAsync(directory,DateTime.Now.ToString("yyyyMMdd_HHmmss",CultureInfo.InvariantCulture),
-                scope,options.IncludeLibrary,options.IncludeSettings,options.IncludeSources,registry(),ct).ConfigureAwait(false);
+                scope,options.IncludeLibrary,options.IncludeSettings,options.IncludeSources,registry(),password,ct).ConfigureAwait(false);
             return Path.Combine(directory,name);
         },ct);
 
-    public Task RestoreAsync(string file,CancellationToken ct=default) =>
+    public Task RestoreAsync(string file,string? password,CancellationToken ct=default) =>
         RunAsync(async () => {
-            await AppSettings.Instance.RestoreAsync(()=>library.Database.Progress.RestoreBackupAsync(file,registry(),ct),ct).ConfigureAwait(false);
+            await AppSettings.Instance.RestoreAsync(()=>library.Database.Progress.RestoreBackupAsync(file,registry(),password,ct),ct).ConfigureAwait(false);
             await reloadSources().ConfigureAwait(false);
             return true;
         },ct);

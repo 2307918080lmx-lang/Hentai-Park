@@ -27,6 +27,13 @@ public final class SourceLibrary: BundledScripts, @unchecked Sendable {
     return try JSONDecoder().decode(Index.self, from: data).sources.map { ($0.key, $0.name) }
   }
 
+  // 整库合并后会话、代理和已启用站点可能改变，下次访问须重读磁盘。
+  func resetAfterRestore() {
+    lock.lock()
+    defer { lock.unlock() }
+    active = nil
+  }
+
   func service(directory: URL, request: Request) throws -> SourceService {
     lock.lock()
     defer { lock.unlock() }

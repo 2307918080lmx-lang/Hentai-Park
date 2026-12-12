@@ -19,7 +19,7 @@ Park.register({
   },
   key: 'jm',
   name: '禁漫天堂',
-  version: '0.0.15', minAppVersion: '0.9.2',
+  version: '0.0.16', minAppVersion: '0.9.2',
   type: 'comic',
   category: 'doujin',
   color: '#F7841E',
@@ -546,8 +546,11 @@ Park.register({
     const chapters = series.length
       ? series.map((e) => ({ id: String(e.id), title: String(e.name || '').trim() || `第 ${e.sort} 话` }))
       : null;
+    // 站点可能用空字符串占位。跳过空项，保留真实名称和对应的搜索语法。
+    const names = (list) => (list || []).filter((name) => typeof name === 'string' && name.trim());
+    const authors = names(d.author);
     const group = (label, list, mainTag) =>
-      list && list.length
+      list.length
         ? { namespace: label, label, tags: list.map((name) => ({
           name, keyword: name, filters: { mainTag },
           searchTerm: mainTag === '3' && /^[^\s+"|-]+$/u.test(name) ? '+' + name : undefined,
@@ -559,7 +562,7 @@ Park.register({
       subtitle: `JM${aid}`,
       cover: this.cover(aid),
       url: `https://18comic.vip/album/${aid}/`,
-      authors: d.author || [],
+      authors,
       pages: Park.utils.toInt(d.total_photos, 0),
       likes: Park.utils.toInt(d.likes),
       views: Park.utils.toInt(d.total_views),
@@ -567,10 +570,10 @@ Park.register({
       description: String(d.description || '').trim(),
       comments: Park.utils.toInt(d.comment_total),
       tags: [
-        group('作者', d.author, '2'),
-        group('作品', d.works, '1'),
-        group('登场人物', d.actors, '4'),
-        group('标签', d.tags, '3'),
+        group('作者', authors, '2'),
+        group('作品', names(d.works), '1'),
+        group('登场人物', names(d.actors), '4'),
+        group('标签', names(d.tags), '3'),
       ].filter(Boolean),
       chapters,
       related: (d.related_list || []).map((e) => this.toItem(e)),
@@ -587,7 +590,8 @@ Park.register({
   },
 
   async chapter(id, chapterId) {
-    const pid = String(chapterId || id).replace(/^jm/i, '');
+    // Web 用 "_" 表示单章，原站的单章图片接口需要作品编号。
+    const pid = String(chapterId && chapterId !== '_' ? chapterId : id).replace(/^jm/i, '');
     const d = await this.api('/chapter', { id: pid });
     const images = (d && d.images) || [];
     if (!images.length) throw Park.error('NOT_FOUND', '章节没有图片');

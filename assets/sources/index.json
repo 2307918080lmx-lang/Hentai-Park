@@ -226,7 +226,7 @@
     {
       "key": "jm",
       "name": "禁漫天堂",
-      "version": "0.0.15",
+      "version": "0.0.16",
       "type": "comic",
       "category": "doujin",
       "file": "jm.js",
@@ -296,7 +296,7 @@
     {
       "key": "iwara",
       "name": "Iwara",
-      "version": "0.0.6",
+      "version": "0.0.7",
       "type": "video",
       "category": "anime",
       "file": "iwara.js",

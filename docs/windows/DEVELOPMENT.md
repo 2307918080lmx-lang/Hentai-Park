@@ -51,8 +51,8 @@ node 'clients/windows/scripts/package-release.mjs' package x64
 
 ## 运行机制与安全边界
 
-- **插件沙箱与多 Profile 隔离：** 每个插件运行于独立的离屏 InPrivate WebView2 实例与虚拟来源 `https://<source>.source.park.invalid/`，启用 `default-src 'none'` CSP 并拦截全部浏览器网络请求，仅通过受控 `postMessage` 访问归属锁定的 `Park.__native` 桥。站点验证/网页登录使用 `park_site_<key>`，网页视频使用一次性无痕 Profile，在线游戏使用加载前强校验名称的 `park_game_<sha256>` 持久 Profile。
-- **无感验证：** 共享 `AccessChallengeEngine` 在成年确认前提下处理声明式年龄门（含固定日期 `1999-12-31` 与精确问答），并通过离屏 `CoreWebView2CompositionController` 分发视图内指针点击处理可信验证框，不抢占系统鼠标焦点，不开放远程调试端口。
+- **插件沙箱与多 Profile 隔离：** 每个插件运行于独立的离屏 InPrivate WebView2 实例与虚拟来源 `https://<source>.source.park.invalid/`，启用 `default-src 'none'` CSP 并拦截全部浏览器网络请求，仅通过受控 `postMessage` 访问归属锁定的 `Park.__native` 桥。站点人工验证和网页视频分别使用一次性无痕 Profile，在线游戏使用加载前强校验名称的 `park_game_<sha256>` 持久 Profile。
+- **站点验证：** WinUI 的目录与详情请求经过插件桥和托管 HTTP 客户端。需要交互时由用户操作原站页面，见[人工验证与读取恢复](#人工验证与读取恢复)。
 - **网络、媒体代理与隐私：** 原生请求与 `127.0.0.1` 随机令牌媒体代理均强制校验公网 DNS 地址（含代理 fake-ip 段 `198.18.0.0/15`、`2001:2::/48`）与原域名 TLS 证书，跨源重定向自动剥离认证头且停止注入源 Cookie。酒馆 API 密钥经 Windows DPAPI 加密保存；防截屏使用 `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`；自动诊断严格执行字段与文案键白名单。
 - **数据与备份互通：** 默认数据位于 `%LOCALAPPDATA%\HentaiPark`（可执行文件同级存在 `portable.flag` 时使用 `./data`）。`park.db` 与 `.parkbak`（`version: 1`）保持与 Android 双向兼容合并；跨平台未知设置键原样保留，本机导出目录登记 `export_directories.json` 不进入备份。
 
@@ -60,6 +60,24 @@ node 'clients/windows/scripts/package-release.mjs' package x64
 
 - 所有单元测试、集成测试工程、冒烟脚本、截图及测试产物统一置于根目录 `test/windows/` 下，受根 `.gitignore` 的 `/test/` 规则保护，严禁跟踪或提交。
 - 静态编译与单元测试通过不代替真实站点请求验证及 [Windows 设计准则](../design/WINDOWS.md#windows-界面验收边界) 规定的双组合场景（`1440×900` 标准桌面与 `800×720` 大字号分屏）真机运行验收。
+
+## 人工验证与读取恢复
+
+发现页书架、站点列表及翻页、站内与聚合搜索、作品与资料详情读取失败时，明确的挑战文档或具有 `network.confirmation` 规则的站内访问确认可显示“去验证”。仅处理单次同源 HTTPS 443、无请求体的 GET 或 HEAD。普通 403、限流、封禁、登录或付费限制不触发此流程。原请求先结束，聚合搜索不占用其他站点的并发名额。
+
+用户已在应用入口确认成年后，可在当前窗口的独立 WebView2 中手动处理。主框架只允许验证页同源导航，子框架及资源可额外使用 `https://challenges.cloudflare.com`。验证页和挑战资源先校验域名及 DNS 结果，允许已授权域名经系统代理解析到 fake-ip 段，仍拒绝直接 IP 地址及内网目标。浏览器沿用请求的用户代理和本站 Cookie，不开放插件桥、下载或新窗口。点击“完成并重试”后检查主文档成功加载、挑战消失及站点声明的就绪元素和必要 Cookie。仅合并当前站点范围内的 Cookie 变动。取消、离开、切换标签、清除会话、停用站点、锁定或退出会终止交互。
+
+通过后仅允许同一插件、同一方法、同一地址重读一次，保留搜索条件、分页和其他站点的结果。原站仍可能拒绝读取，此时展示失败结果，用户可自行重试。登录、上传、回复和其他写操作不通过该流程重放。
+
+## 站点图片与阅读
+
+封面、正文插图、缩略图和漫画原页使用运行时插件的图片配置。直接从历史或收藏打开时，Windows 按需读取同一版本的插件清单。仅合并允许的公开请求头，页面声明可覆盖站点默认值。图片经过 20 MiB 上限检查、必要的 AES 解密与格式检查后才写入站点分区缓存。
+
+章节只有图片标识时，阅读器与下载任务按需调用原站同版插件的 `resolveImage`。若首次返回非特权高端口的 HTTPS 节点，不连接该节点，请插件换一个地址。换图与响应 403、404、410 时的地址刷新共用一次机会，最终仍只允许 HTTPS 443。
+
+声明 `imageNetwork.mode = browser` 的站点优先使用原生取图。原生返回 403 或无效图片时，只有明确授权且与图片来源同源的请求才可使用 WebView2。成功后在本次运行中按站点和主机记住取图方式。跨域图片仍使用原生传输。若目录和图片都声明浏览器模式，符合目录来源、无自定义头的公开 GET 可直接使用 WebView2。
+
+上述 WebView2 请求使用隔离的临时无痕环境。宿主只加载本地生成的空白文档，校验目标域和 DNS 结果后只允许向指定地址发送一次请求，禁止跳转，外部图片域不使用站点 Cookie。最终解析和 TLS 连接由 WebView2 或代理完成。原站要求人工验证时仍使用独立的可见验证窗口。
 
 ## 图片反搜与请求取消
 

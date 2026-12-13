@@ -66,7 +66,7 @@ export async function createRuntime(config = {}) {
   const data = resolve(config.dataDir ?? process.env.DATA_DIR ?? join(root, 'data'));
   const downloads = resolve(config.downloadDir ?? process.env.DOWNLOAD_DIR ?? join(data, 'downloads'));
   const database = resolve(config.dbPath ?? process.env.WEB_DB_PATH ?? join(data, 'web.sqlite'));
-  await prepareWebVolume(data, database, downloads);
+  const volumeKey = await prepareWebVolume(data, database, downloads);
   for (const path of [
     data,
     downloads,
@@ -102,6 +102,7 @@ export async function createRuntime(config = {}) {
     runtimePath: join(root, 'assets/runtime/park_runtime.js'),
     pluginDirectory: join(data, 'plugins'),
     stateDirectory: join(data, 'private'),
+    stateCipher: volumeKey,
     onError: () => {
       lastRuntimeError = { code: 'SOURCE_REAP_FAILED', at: new Date().toISOString() };
       diagnosticsLogger.record({ level: 'warn', event: 'sourceHost.reapFailed', code: 'SOURCE_REAP_FAILED' });
@@ -147,6 +148,7 @@ export async function createRuntime(config = {}) {
     }
 
     db = new AppDatabase(database);
+    volumeKey.bind(db.db);
     db.pruneMaintenance();
     gcTimer = setInterval(() => {
       try {
@@ -232,7 +234,7 @@ export async function createRuntime(config = {}) {
       downloadDir: downloads,
       downloadSettings,
       subscriptionSettings: () => ({
-        enabled: readSetting('subscriptionsEnabled', true) !== false,
+        enabled: readSetting('subscriptionsEnabled', true) !== false && readSetting('incognito', false) !== true,
         intervalMs: Number(readSetting('subscriptionIntervalMs', 21600000)),
       }),
       publishEvent: (event) => events.emit('domain-event', event),
@@ -254,6 +256,7 @@ export async function createRuntime(config = {}) {
       authToken: secret,
       allowedOrigin: origin,
       notifyControl: (id) => scheduler.notifyControl(id),
+      requestSubscriptionCheck: (id, version) => scheduler.requestSubscriptionCheck(id, version),
       subscriptionIntervalMs: () => scheduler.subscriptionIntervalMs,
       workerStatus: () => (scheduler.isRunning ? 'ready' : 'stopped'),
       events,

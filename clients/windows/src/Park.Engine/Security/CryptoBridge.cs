@@ -169,6 +169,33 @@ public static class SecretVault
 {
     private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("HentaiPark.Windows.SecretVault.v1");
 
+    /// <summary>只在首次运行时创建本机密钥，DPAPI 失败时保留文件并中止打开。</summary>
+    public static async Task InitializeStorageAsync()
+    {
+        var file = Path.Combine(AppPaths.SecretsDir, "site-storage-v1.bin");
+        byte[] saved;
+        try { saved = await File.ReadAllBytesAsync(file).ConfigureAwait(false); }
+        catch (FileNotFoundException)
+        {
+            var key = RandomNumberGenerator.GetBytes(32);
+            var encrypted = ProtectedData.Protect(key, Entropy, DataProtectionScope.CurrentUser);
+            CryptographicOperations.ZeroMemory(key);
+            // 另一实例可能同时首次启动。只允许一个进程发布密钥，绝不覆盖已存在的文件。
+            var temp = Path.Combine(AppPaths.SecretsDir, Path.GetRandomFileName());
+            try
+            {
+                await AppPaths.WriteFileAtomicAsync(temp, encrypted).ConfigureAwait(false);
+                try { File.Move(temp, file); }
+                catch (IOException) when (File.Exists(file)) { /* 读取另一实例已发布的密钥。 */ }
+            }
+            finally { File.Delete(temp); }
+            saved = await File.ReadAllBytesAsync(file).ConfigureAwait(false);
+        }
+        var bytes = ProtectedData.Unprotect(saved, Entropy, DataProtectionScope.CurrentUser);
+        try { Park.Native.Bindings.ParkFfiMethods.SetPrivateStorageKey(bytes); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
     public static async Task SaveSecretAsync(string id, string plaintextSecret, CancellationToken ct = default)
     {
         AppPaths.EnsureDirectories();

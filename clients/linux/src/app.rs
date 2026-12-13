@@ -76,12 +76,41 @@ fn catalog(prefs: &Value) -> Arc<CopyCatalog> {
     CopyCatalog::new(language.into(), None).expect("built-in languages")
 }
 
+// Keep the device key outside the library and backup directories. Publish it atomically.
+fn install_device_key() -> io::Result<()> {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::PermissionsExt;
+    let dir = glib::user_config_dir().join("hentai-park");
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
+    let path = dir.join("device.key");
+    if !path.try_exists()? {
+        let mut key = [0u8; 32];
+        fs::File::open("/dev/urandom")?.read_exact(&mut key)?;
+        let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
+        temp.write_all(&key)?;
+        temp.as_file().sync_all()?;
+        if let Err(error) = temp.persist_noclobber(&path) {
+            if error.error.kind() != io::ErrorKind::AlreadyExists {
+                return Err(error.error);
+            }
+        }
+        fs::File::open(&dir)?.sync_all()?;
+    }
+    let info = fs::symlink_metadata(&path)?;
+    if !info.is_file() || info.len() != 32 || info.permissions().mode() & 0o077 != 0 {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    park_ffi::set_private_storage_key(fs::read(path)?)
+        .map_err(|_| io::ErrorKind::InvalidData.into())
+}
+
 async fn initialize() -> Result<App, ()> {
     let data = glib::user_data_dir().join("hentai-park");
     let cache = glib::user_cache_dir().join("hentai-park");
     let root = data.clone();
     let tmp = cache.clone();
     gio::spawn_blocking(move || {
+        install_device_key()?;
         for dir in [root, tmp] {
             fs::DirBuilder::new()
                 .recursive(true)

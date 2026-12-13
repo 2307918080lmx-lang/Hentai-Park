@@ -3,6 +3,7 @@ FROM rust:1.97.1-bookworm AS daemon
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY native ./native
+COPY clients/linux ./clients/linux
 COPY tools/park-bindgen ./tools/park-bindgen
 COPY assets ./assets
 COPY clients/web/packages/domain-model/src/block-vocabulary.json ./clients/web/packages/domain-model/src/block-vocabulary.json
@@ -45,7 +46,7 @@ RUN --mount=type=cache,id=hpweb-apt-${TARGETARCH},target=/var/cache/apt,sharing=
     node ./apps/browser-worker/node_modules/playwright/cli.js install-deps chromium && \
     rm -rf /var/lib/apt/lists/* && \
     find packages apps -name 'src' -type d -prune -exec rm -rf '{}' + && \
-    mkdir -p /data && chown -R node:node /data /opt/browsers /app
+    mkdir -p /data /var/lib/park-keys && chown -R node:node /var/lib/park-keys /data /opt/browsers /app
 USER node
 VOLUME ["/data"]
 EXPOSE 8787

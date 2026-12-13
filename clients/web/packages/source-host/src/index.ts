@@ -1,3 +1,4 @@
+// 管理插件、会话与网络代理。用调用编号关联受阻的公开读取，只有实际访问过的地址能进入验证流程。
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import dns from 'node:dns/promises';
@@ -12,6 +13,8 @@ import { isDeepStrictEqual, TextDecoder as HostTextDecoder } from 'node:util';
 import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
 import { Cookie, CookieJar } from 'tough-cookie';
 import {
+  // 旧插件提交的私有状态进入宿主缓存前移除已停用的字段。
+  stripRetiredFields,
   operationCapability,
   toAbortError,
   toPluginError,
@@ -83,6 +86,9 @@ export interface NetworkRequest {
   connectAddress?: string;
   timeout?: number;
   invocation?: string;
+  // 由宿主按调用编号绑定的业务截止时间（Unix 毫秒），不接受插件自行指定。
+  searchDeadlineAt?: number;
+  challengeDeadlineAt?: number;
   signal?: AbortSignal;
 }
 
@@ -655,7 +661,16 @@ export class IsolatedStore {
   }
 }
 
+// 仅在进程内传递失败读取对应的地址。Symbol 不会进入 JSON、插件错误详情或持久化结果。
+export const verificationPage = Symbol('verificationPage');
+export interface VerificationPage { source: string; url: string; artifact: string }
+
 interface Pending {
+  searchDeadlineAt?: number;
+  challengeDeadlineAt?: number;
+  challengeUrl?: string;
+  lastDocument?: string;
+  unsafe?: boolean;
   resolve: (v: unknown) => void;
   reject: (e: unknown) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -759,6 +774,13 @@ export class SourceRunnerClient {
     this.pending.delete(id);
     clearTimeout(p.timer);
     p.signal?.removeEventListener('abort', p.cancel);
+    if (error instanceof HostError && !p.unsafe) {
+      // 声明式确认必须指向本次实际读取的页面，不接受插件指定的任意网址。
+      const url = error.code === 'CONFIRM_REQUIRED' && 'confirmationUrl' in error && error.confirmationUrl === p.lastDocument
+        ? p.lastDocument
+        : ['CLOUDFLARE', 'VERIFICATION_REQUIRED'].includes(error.code) ? p.challengeUrl : undefined;
+      if (url) Object.assign(error, { [verificationPage]: url });
+    }
     error ? p.reject(error) : p.resolve(result);
   }
 
@@ -805,15 +827,30 @@ export class SourceRunnerClient {
           const child = this.child;
           const controller = new AbortController();
           const invocationId = typeof msg.request.invocation === 'string' ? msg.request.invocation : undefined;
+          const pending = invocationId ? this.pending.get(invocationId) : undefined;
+          const request = msg.request;
+          const read = ['GET', 'HEAD'].includes((request.method ?? 'GET').toUpperCase()) &&
+            request.body == null && request.bodyBase64 == null && !request.connectAddress;
+          if (pending && !read) pending.unsafe = true;
           this.network.set(msg.id, { controller, invocationId });
           void this.broker
-            .request({ ...msg.request, signal: controller.signal })
+            .request({
+              ...msg.request,
+              signal: controller.signal,
+              searchDeadlineAt: pending?.searchDeadlineAt,
+              challengeDeadlineAt: pending?.challengeDeadlineAt,
+            })
             .then(
               (result) => {
+                if (pending && read) pending.lastDocument = result.url;
                 if (!this.closed) this.write(child, JSON.stringify({ id: msg.id, result }) + '\n');
               },
               (error) => {
-                if (!this.closed) this.write(child, JSON.stringify({ id: msg.id, error: toPluginError(error) }) + '\n');
+                const failure = toPluginError(error);
+                if (pending && read && ['CLOUDFLARE', 'VERIFICATION_REQUIRED'].includes(failure.code)) {
+                  pending.challengeUrl = request.url;
+                }
+                if (!this.closed) this.write(child, JSON.stringify({ id: msg.id, error: failure }) + '\n');
               },
             )
             .finally(() => this.network.delete(msg.id));
@@ -834,7 +871,7 @@ export class SourceRunnerClient {
     this.network.clear();
   }
 
-  request(method: string, params: unknown, timeoutMs = 45000, signal?: AbortSignal): Promise<unknown> {
+  request(method: string, params: unknown, timeoutMs = 45000, signal?: AbortSignal, searchDeadlineAt?: number): Promise<unknown> {
     if (signal?.aborted) return Promise.reject(runnerError(toAbortError(signal)));
     if (this.closed) return Promise.reject(runnerError(toPluginError({ code: 'CANCELLED' })));
     this.start();
@@ -875,7 +912,7 @@ export class SourceRunnerClient {
       const budgetMs = Math.min(Math.max(Number.isFinite(timeoutMs) ? timeoutMs : 45000, 1), 300000);
       const deadlineAt = Date.now() + Math.ceil(budgetMs);
       const timer = setTimeout(() => stop('TIMEOUT'), budgetMs);
-      this.pending.set(id, { resolve: done, reject, timer, signal, cancel });
+      this.pending.set(id, { resolve: done, reject, timer, signal, cancel, searchDeadlineAt, challengeDeadlineAt: searchDeadlineAt ?? deadlineAt });
       signal?.addEventListener('abort', cancel, { once: true });
       this.write(child, JSON.stringify({ id, method, params, deadlineAt }) + '\n');
     });
@@ -904,6 +941,8 @@ export interface SourceHostOptions {
   runtimePath?: string;
   pluginDirectory?: string;
   stateDirectory?: string;
+  // 密钥由 Web 实例管理，站点脚本只能读取自己的解密结果。
+  stateCipher?: {seal(purpose:string,data:string):string; open(purpose:string,data:string):string};
   onError?: (error: unknown) => void;
   browserExecutor?: SourceBrowserExecutor;
 }
@@ -928,10 +967,6 @@ interface RunnerEntry {
 }
 
 export class SourceHost {
-  private readonly challengeTargets = new Map<string, string>();
-  verificationTarget(source: string) {
-    return this.challengeTargets.get(source) ?? this.registry.get(source)?.manifest.homepage;
-  }
   private idleTimer?: ReturnType<typeof setInterval>;
   private mutation: Promise<unknown> = Promise.resolve();
   private browserExecutor?: SourceBrowserExecutor;
@@ -946,30 +981,29 @@ export class SourceHost {
     manifest: PluginManifest,
     state: PrivateSourceState,
     cookies: SourceBrowserCookie[],
-    initial: SourceBrowserCookie[] = [],
+    initial?: SourceBrowserCookie[],
     signal?: AbortSignal,
   ) {
     if (signal?.aborted) throw runnerError(toAbortError(signal));
     const jar = CookieJar.deserializeSync(state.jar.serializeSync()!);
     const key = (c: SourceBrowserCookie) => [c.domain.replace(/^\./, ''), c.path ?? '/', c.name].join('\n');
-    const final = new Map(cookies.map((c) => [key(c), c]));
-    for (const c of initial) {
-      if (!final.has(key(c))) {
+    // 验证期间本站可能已续期或退出。只合并浏览器本次修改且宿主没有另外更新的条目。
+    const before = new Map(initial?.map(c => [key(c), c]));
+    const current = initial ? new Map(this.cookiesForBrowser(manifest, state).map(c => [key(c), c])) : undefined;
+    const final = new Map(cookies.map(c => [key(c), c]));
+    for (const [id, c] of before) {
+      if (!final.has(id) && isDeepStrictEqual(current?.get(id), c)) {
         const domain = c.domain.replace(/^\./, '');
-        const current = jar
-          .serializeSync()!
-          .cookies.find((v) => v.domain === domain && v.path === (c.path ?? '/') && v.key === c.name);
-        if (current?.value === c.value) {
-          jar.setCookieSync(
-            new Cookie({ key: c.name, value: '', domain, path: c.path ?? '/', maxAge: 0 }),
-            'https://' + domain + '/',
-          );
-        }
+        jar.setCookieSync(
+          new Cookie({ key: c.name, value: '', domain, path: c.path ?? '/', maxAge: 0 }),
+          'https://' + domain + '/',
+        );
       }
     }
-    for (const c of cookies) {
+    for (const [id, c] of final) {
       const domain = c.domain.replace(/^\./, '');
       if (!hostAllowed(domain, manifest.domains)) continue;
+      if (current && (!isDeepStrictEqual(current.get(id), before.get(id)) || isDeepStrictEqual(before.get(id), c))) continue;
       jar.setCookieSync(
         new Cookie({
           key: c.name,
@@ -1028,9 +1062,6 @@ export class SourceHost {
             true,
           );
           if (code) {
-            if (code === 'CLOUDFLARE' && hostAllowed(new URL(request.url).hostname, manifest.domains)) {
-              this.challengeTargets.set(manifest.key, request.url);
-            }
             // Preserve result.status so Park.createDomainResolver can detect 403 CLOUDFLARE and switch domains!
             throw new HostError(code, 'Site verification required', {
               reason: code === 'BLOCKED' ? 'FIREWALL_BLOCKED' : 'SITE_CHALLENGE',
@@ -1044,14 +1075,7 @@ export class SourceHost {
         if (!this.browserExecutor) throw new HostError('UNSUPPORTED', 'browser request executor is unavailable');
         await validateNetworkUrl(request.url, manifest.domains);
         const initial = await this.browserCookies(manifest.key);
-        const result = await this.browserExecutor
-          .request({ source: manifest.key, manifest, request, cookies: initial })
-          .catch((error) => {
-            if (!request.signal?.aborted && ['CLOUDFLARE', 'VERIFICATION_REQUIRED'].includes(toPluginError(error).code)) {
-              this.challengeTargets.set(manifest.key, request.url);
-            }
-            throw error;
-          });
+        const result = await this.browserExecutor.request({ source: manifest.key, manifest, request, cookies: initial });
         if (request.signal?.aborted) throw runnerError(toAbortError(request.signal));
         if (result.cookies) await this.syncBrowserCookies(manifest, state, result.cookies, initial, request.signal);
         return { status: result.status, headers: result.headers, body: result.body, url: result.url };
@@ -1142,7 +1166,9 @@ export class SourceHost {
       };
       if (this.options.stateDirectory) {
         try {
-          const saved = JSON.parse(await readFile(resolve(this.options.stateDirectory, source + '.json'), 'utf8'));
+          if (!this.options.stateCipher) throw new HostError('CONFIG','Missing private state key');
+          const encoded = await readFile(resolve(this.options.stateDirectory, source + '.json'), 'utf8');
+          const saved = JSON.parse(this.options.stateCipher.open('host:' + source, encoded));
           state = {
             jar: CookieJar.deserializeSync(saved.cookies),
             data: saved.data ?? {},
@@ -1181,7 +1207,9 @@ export class SourceHost {
       settingsUpdatedAt: state.settingsUpdatedAt,
     });
     const destination = resolve(this.options.stateDirectory, source + '.json');
-    const action = this.stateWriting.then(() => atomicWrite(destination, data));
+    if (!this.options.stateCipher) throw new HostError('CONFIG','Missing private state key');
+    const encoded = this.options.stateCipher.seal('host:' + source, data);
+    const action = this.stateWriting.then(() => atomicWrite(destination, encoded));
     this.stateWriting = action.catch(() => {});
     await action;
   }
@@ -1189,6 +1217,7 @@ export class SourceHost {
   private async native(source: string, manifest: PluginManifest, operation: string, args: Record<string, unknown>) {
     const state = await this.privateState(source);
     if (operation === 'persist') {
+      stripRetiredFields(source,args.data);
       state.data = args.data;
       await this.persistState(source);
       return null;
@@ -1466,7 +1495,7 @@ export class SourceHost {
     pluginPath: string,
     method: string,
     params?: unknown,
-    options: { timeoutMs?: number; signal?: AbortSignal } = {},
+    options: { timeoutMs?: number; signal?: AbortSignal; searchDeadlineAt?: number } = {},
   ) {
     return this.withSourceExecution(manifest.key, options, async (signal) => {
       const m = this.loadManifest(manifest);
@@ -1484,6 +1513,7 @@ export class SourceHost {
           { method, params, expectedManifest: m, stateSnapshot: { data: state.data, settings: pluginSettings(state.settings) } },
           options.timeoutMs,
           signal,
+          options.searchDeadlineAt,
         );
         if (['chapter', 'videos', 'voiceResource', 'resolveImage', 'album'].includes(method)) {
           this.rememberMedia(
@@ -1497,7 +1527,18 @@ export class SourceHost {
         }
         return result;
       } catch (error) {
-        throw toPluginError(error);
+        const failure = toPluginError(error);
+        const target = error instanceof HostError && verificationPage in error ? error[verificationPage] : undefined;
+        if (registered && typeof target === 'string' && target.length <= 8192 &&
+            ['feed','search','searchLink','metadataSearch','detail','metadataDetail','voiceDirectory'].includes(method) &&
+            (failure.code !== 'CONFIRM_REQUIRED' || m.network?.confirmation)) {
+          const page = new URL(target);
+          if (page.protocol === 'https:' && !page.port && !page.username && !page.password && hostAllowed(page.hostname, m.domains)) {
+            const context: VerificationPage = { source: m.key, url: page.href, artifact: registered.sha256 ?? registered.packagePath };
+            Object.assign(failure, { [verificationPage]: context });
+          }
+        }
+        throw failure;
       } finally {
         this.releaseRunnerSlot(entry);
       }
@@ -1693,7 +1734,6 @@ export class SourceHost {
       await this.registry.flush();
       this.index.remove(source);
       this.privateStates.delete(source);
-      this.challengeTargets.delete(source);
       if (this.options.stateDirectory) {
         await rm(resolve(this.options.stateDirectory, source + '.json'), { force: true }).catch(() => {});
       }
@@ -1942,7 +1982,11 @@ export class SourceHost {
   async browserCookies(source: string) {
     const record = this.registry.get(source);
     if (!record?.enabled) throw new HostError('CONFIG', 'source disabled');
-    const state = await this.privateState(source);
+    return this.cookiesForBrowser(record.manifest, await this.privateState(source));
+  }
+
+  /** 将同一时刻的有效本站 Cookie 转成浏览器使用的域名与期限格式。 */
+  private cookiesForBrowser(manifest: PluginManifest, state: PrivateSourceState) {
     const cookies: Array<{
       name: string;
       value: string;
@@ -1955,7 +1999,7 @@ export class SourceHost {
     }> = [];
     for (const value of state.jar.serializeSync()!.cookies) {
       const cookie = Cookie.fromJSON(value);
-      if (!cookie?.domain || !hostAllowed(cookie.domain, record.manifest.domains)) continue;
+      if (!cookie?.domain || !hostAllowed(cookie.domain, manifest.domains)) continue;
       const expires = cookie.expiryTime() ?? Infinity;
       if (expires <= Date.now()) continue;
       cookies.push({
@@ -2414,6 +2458,7 @@ export class SourceHost {
     };
     if (options.includeAccounts) {
       if (value.data !== undefined) next.data = structuredClone(value.data);
+      stripRetiredFields(source,next.data);
       if (value.settings !== undefined) {
         if (!value.settings || typeof value.settings !== 'object' || Array.isArray(value.settings)) {
           throw new HostError('CONFIG', 'invalid private settings');

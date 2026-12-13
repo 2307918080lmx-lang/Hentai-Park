@@ -238,7 +238,8 @@ extension ProgressSession {
 
   public func checkSubscriptions(_ library: SourceLibrary, force: Bool) async throws -> Bool {
     let settings = try await privacySettings()
-    guard settings.adultConfirmed == true, force || settings.subscriptionHours > 0 else { return true }
+    // 后台调度共用此入口。跳过不消耗检查周期，手动检查仍可使用。
+    guard settings.adultConfirmed == true, force || (settings.incognito != true && settings.subscriptionHours > 0) else { return true }
     let root = directory
     return try await run { store, request in
       struct Result: Decodable { let failed: Int }

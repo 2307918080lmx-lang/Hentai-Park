@@ -44,16 +44,10 @@ public sealed class SourceCookieStore
         foreach (var file in Directory.EnumerateFiles(AppPaths.CookiesDir, "*.json"))
         {
             var partition = Path.GetFileNameWithoutExtension(file);
-            try
-            {
-                var raw = await File.ReadAllTextAsync(file, ct).ConfigureAwait(false);
-                var list = JsonSerializer.Deserialize<List<StoredCookie>>(raw) ?? [];
-                loaded[partition] = PruneExpired(list);
-            }
-            catch (Exception ex) when (ex is IOException or JsonException)
-            {
-                // Ignore damaged cache file
-            }
+            var raw = await File.ReadAllBytesAsync(file, ct).ConfigureAwait(false);
+            var json = Park.Native.Bindings.ParkFfiMethods.UnprotectSiteData(file, raw);
+            var list = JsonSerializer.Deserialize<List<StoredCookie>>(json) ?? [];
+            loaded[partition] = PruneExpired(list);
         }
         CancellationTokenSource[] previous;
         lock (_sync)
@@ -96,6 +90,45 @@ public sealed class SourceCookieStore
         var map = GetCookies(partition, uri);
         return map.Count == 0 ? string.Empty : string.Join("; ", map.Select(kv => $"{kv.Key}={kv.Value}"));
     }
+
+    // 验证页需要保留路径、主机范围及 HttpOnly 等属性。只允许本站能使用的 Cookie，
+    // 不把登录授权域、验证组件域或同一分区下的其他独立站点交给浏览器。
+    private static bool InScope(StoredCookie cookie, Uri page, IReadOnlyList<string> domains) =>
+        PublicAddressValidator.HostInDomains(cookie.Domain, domains) &&
+        (cookie.HostOnly ? page.IdnHost == cookie.Domain : DomainMatches(page.IdnHost, cookie.Domain));
+
+    public IReadOnlyList<StoredCookie> VerificationCookies(string partition, Uri page, IReadOnlyList<string> domains)
+    {
+        lock (_sync)
+        {
+            if (!_partitions.TryGetValue(partition, out var list)) return [];
+            return PruneExpired(list.Where(cookie => InScope(cookie, page, domains)));
+        }
+    }
+
+    // 用打开时的快照做差量合并。其他请求已更新的条目不覆盖，清除会话后不接收迟到结果。
+    public Task CompleteVerificationAsync(string partition, Uri page, IReadOnlyList<string> domains,
+        IReadOnlyList<StoredCookie> before, IReadOnlyList<StoredCookie> after, CancellationToken ct) =>
+        _edits.RunAsync(async () =>
+        {
+            ct.ThrowIfCancellationRequested();
+            List<StoredCookie> next;
+            lock (_sync) next = _partitions.TryGetValue(partition, out var current) ? PruneExpired(current) : [];
+            static (string, string, string) Key(StoredCookie cookie) => (cookie.Name, cookie.Domain, cookie.Path);
+            var original = before.Where(cookie => InScope(cookie, page, domains)).ToDictionary(Key);
+            var result = PruneExpired(after.Where(cookie => InScope(cookie, page, domains))).ToDictionary(Key);
+            foreach (var key in original.Keys.Union(result.Keys))
+            {
+                var initial = original.GetValueOrDefault(key);
+                var updated = result.GetValueOrDefault(key);
+                if (initial == updated || next.FirstOrDefault(cookie => Key(cookie) == key) != initial) continue;
+                if (initial != null) next.Remove(initial);
+                if (updated != null) next.Add(updated);
+            }
+            ct.ThrowIfCancellationRequested();
+            await PersistPartitionAsync(partition, next, ct).ConfigureAwait(false);
+            lock (_sync) _partitions[partition] = next;
+        });
 
     public Task SetCookiesAsync(string partition, Uri uri, IReadOnlyDictionary<string, string> values, bool? forceSecure = null, CancellationToken ct = default) => _edits.RunAsync(async () =>
     {
@@ -229,7 +262,9 @@ public sealed class SourceCookieStore
 
     private static Task PersistPartitionAsync(string partition, List<StoredCookie> cookies, CancellationToken ct)
     {
-        var json = JsonSerializer.Serialize(cookies);
-        return AppPaths.WriteTextAtomicAsync(GetPartitionPath(partition), json, ct);
+        var path = GetPartitionPath(partition);
+        var json = JsonSerializer.SerializeToUtf8Bytes(cookies);
+        var encrypted = Park.Native.Bindings.ParkFfiMethods.ProtectSiteData(path, json);
+        return AppPaths.WriteFileAtomicAsync(path, encrypted, ct);
     }
 }

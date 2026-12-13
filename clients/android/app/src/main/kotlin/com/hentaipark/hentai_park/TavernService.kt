@@ -2,15 +2,10 @@ package com.hentaipark.hentai_park
 
 import android.content.Context
 import android.util.AtomicFile
-import com.it_nomads.fluttersecurestorage.FlutterSecureStorage
-import com.it_nomads.fluttersecurestorage.FlutterSecureStorageConfig
-import com.it_nomads.fluttersecurestorage.SecurePreferencesCallback
 import java.io.File
 import java.io.FileNotFoundException
 import java.net.URI
 import java.util.UUID
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
@@ -27,13 +22,6 @@ internal object TavernService {
         file(context).openRead().bufferedReader().use { JSONObject(it.readText()) }
     } catch (_:FileNotFoundException) { JSONObject() }
     suspend fun config(context:Context)=withContext(Dispatchers.IO) { configLock.withLock { read(context) } }
-    private suspend fun vault(context:Context):FlutterSecureStorage = suspendCancellableCoroutine { continuation->
-        val backend=FlutterSecureStorage(context.applicationContext)
-        backend.initialize(FlutterSecureStorageConfig(mapOf("resetOnError" to false)),object: SecurePreferencesCallback<Void> {
-            override fun onSuccess(result:Void?) { continuation.resume(backend) }
-            override fun onError(error:Exception) { continuation.resumeWithException(error) }
-        })
-    }
     private fun validateBase(base:String) {
         val uri=URI(base)
         require(base.length<=2048 && !uri.host.isNullOrBlank() && uri.userInfo==null && uri.query==null && uri.fragment==null)

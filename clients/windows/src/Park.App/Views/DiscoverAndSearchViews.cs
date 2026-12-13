@@ -403,6 +403,7 @@ public static class DiscoverAndSearchViews
         StackPanel? currentContainer = null;
         GridView? currentGrid = null;
         StackPanel? footerPanel = null;
+        SourceError? nextVerification = null;
 
         bool MatchesDate(WorkItem work)
         {
@@ -427,7 +428,8 @@ public static class DiscoverAndSearchViews
             footerPanel.Visibility = Visibility.Visible;
             if (nextPageError is not null)
                 footerPanel.Children.Add(new TextBlock { Text = nextPageError, TextWrapping = TextWrapping.Wrap });
-            var moreBtn = ParkKit.TonalButton(L.Tr(nextPageError is null ? "加载更多" : "重试"), "\uE74B", onClick: () => _ = LoadPageAsync(append: true));
+            var moreBtn = VerificationView.Action(nextVerification, verified => LoadPageAsync(true, verified))
+                ?? ParkKit.TonalButton(L.Tr(nextPageError is null ? "加载更多" : "重试"), "\uE74B", onClick: () => _ = LoadPageAsync(append: true));
             moreBtn.HorizontalAlignment = HorizontalAlignment.Center;
             footerPanel.Children.Add(moreBtn);
         }
@@ -507,7 +509,7 @@ public static class DiscoverAndSearchViews
             }
         }
 
-        async Task LoadPageAsync(bool append)
+        async Task LoadPageAsync(bool append, SiteVerification? resume = null)
         {
             if (append && pageLoading) return;
             pageRequest?.Cancel();
@@ -517,6 +519,7 @@ public static class DiscoverAndSearchViews
             var generation = ++requestGeneration;
             var requestedPage = append ? currentPage + 1 : 1;
             nextPageError = null;
+            nextVerification = null;
             if (!append)
             {
                 currentPage = 0;
@@ -541,9 +544,9 @@ public static class DiscoverAndSearchViews
                     completedFirstPage = true;
                     return;
                 }
-                var page = link is not null ? await AppHost.Instance.Sources.SearchLinkAsync(sourceKey, link, requestedPage, currentCursor, request.Token, Review) : searching
-                    ? await AppHost.Instance.Sources.SearchSourceAsync(sourceKey, currentKeyword, requestedPage, currentCursor, preset["filters"] as JsonObject, request.Token, Review, category)
-                    : await AppHost.Instance.Sources.FetchFeedAsync(sourceKey, currentFeed, requestedPage, currentCursor, preset["filters"] as JsonObject, request.Token);
+                var page = link is not null ? await AppHost.Instance.Sources.SearchLinkAsync(sourceKey, link, requestedPage, currentCursor, request.Token, Review, resume) : searching
+                    ? await AppHost.Instance.Sources.SearchSourceAsync(sourceKey, currentKeyword, requestedPage, currentCursor, preset["filters"] as JsonObject, request.Token, Review, category, resume, manualVerification: true)
+                    : await AppHost.Instance.Sources.FetchFeedAsync(sourceKey, currentFeed, requestedPage, currentCursor, preset["filters"] as JsonObject, request.Token, resume);
                 if (generation != requestGeneration || request.IsCancellationRequested) return;
 
                 ShowPage(page, requestedPage, append);
@@ -552,7 +555,7 @@ public static class DiscoverAndSearchViews
             catch (SourceError se)
             {
                 var translated = L.TranslatePlugin(rec.Manifest.I18n, se.RawMessage, se.Params);
-                ShowFailure(translated, rec.Manifest.VpnHint ? "VPN / Proxy" : se.Code);
+                ShowFailure(translated, se.Verification != null ? rec.Manifest.Name : rec.Manifest.VpnHint ? "VPN / Proxy" : se.Code, se);
             }
             catch (Exception ex)
             {
@@ -564,17 +567,19 @@ public static class DiscoverAndSearchViews
                 if (generation == requestGeneration) pageLoading = false;
             }
 
-            void ShowFailure(string message, string detail)
+            void ShowFailure(string message, string detail, SourceError? failure = null)
             {
                 if (generation != requestGeneration) return;
                 if (append)
                 {
                     nextPageError = message;
+                    nextVerification = failure?.Verification != null ? failure : null;
                     if (footerPanel is not null) UpdateFooter();
                     else RenderItems();
                     return;
                 }
-                var retry = ParkKit.PrimaryButton(L.Tr("重试"), "\uE72C", () => _ = LoadPageAsync(false));
+                var retry = VerificationView.Action(failure, verified => LoadPageAsync(false, verified))
+                    ?? ParkKit.PrimaryButton(L.Tr("重试"), "\uE72C", () => _ = LoadPageAsync(false));
                 resultsScroll.Content = ParkKit.EmptyState("\uE783", message, detail, retry);
             }
         }
@@ -829,7 +834,7 @@ public static class DiscoverAndSearchViews
 
             CancellationTokenSource? pending = null;
             bool complete = false;
-            async Task LoadAsync()
+            async Task LoadAsync(SiteVerification? resume = null)
             {
                 if (pending != null || complete || !groupBox.IsLoaded) return;
                 using var request = new CancellationTokenSource();
@@ -843,7 +848,8 @@ public static class DiscoverAndSearchViews
                     try
                     {
                         page = await AppHost.Instance.Sources.SearchSourceAsync(src.Key, initialKeyword, ct: request.Token, category: category,
-                            review: (uri, replay, token) => SiteReview.ShowAsync(reviewHost, window, uri, replay, token));
+                            review: (uri, replay, token) => SiteReview.ShowAsync(reviewHost, window, uri, replay, token),
+                            resume: resume, manualVerification: true);
                     }
                     finally { slots.Release(); }
                     request.Token.ThrowIfCancellationRequested();
@@ -860,10 +866,12 @@ public static class DiscoverAndSearchViews
                     complete = true;
                 }
                 catch (Exception) when (request.IsCancellationRequested) { }
-                catch (Exception)
+                catch (Exception error)
                 {
-                    statusTitle.Text = $"{src.Manifest.Name} · {L.Tr("站点加载失败，请重试")}";
-                    rowScroll.Content = ParkKit.TonalButton(L.Tr("重试"), onClick: () => _ = LoadAsync());
+                    // 等候用户操作期间已归还并发名额，重读只替换本组结果。
+                    var verify = VerificationView.Action(error, LoadAsync);
+                    statusTitle.Text = src.Manifest.Name + " · " + (verify == null ? L.Tr("站点加载失败，请重试") : L.Tr("站点验证暂未完成"));
+                    rowScroll.Content = verify ?? ParkKit.TonalButton(L.Tr("重试"), onClick: () => _ = LoadAsync());
                 }
                 finally
                 {

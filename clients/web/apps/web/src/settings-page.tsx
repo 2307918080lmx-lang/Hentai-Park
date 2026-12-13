@@ -32,6 +32,10 @@ export const settingsSectionTitles = {
 const SEED_PRESETS = ['#2f6fae', '#6366f1', '#ec4899', '#10b981', '#f59e0b', '#8b5cf6'];
 
 export function SettingsPage({ navigate }: { navigate: (url: string) => void }) {
+  const [protectExport, setProtectExport] = useState(true);
+  const [backupPassword, setBackupPassword] = useState('');
+  const [repeatPassword, setRepeatPassword] = useState('');
+  const [restorePassword, setRestorePassword] = useState('');
   const [pendingBackup, setPendingBackup] = useState<Record<string, unknown>>();
   const [pendingParkbakFile, setPendingParkbakFile] = useState<File>();
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof api.backupPreview>>>();
@@ -137,35 +141,29 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
     }
   };
 
-  const confirmSensitiveExport = async () => {
-    const hasSensitive = include.some((k) => ['accounts', 'cookies', 'tavernConnectionSecrets'].includes(k));
-    if (!hasSensitive) return true;
-    return confirmAction({
-      title: t('备份包含未加密的账号或密钥'),
-      description: t('你勾选了站点账号、Cookie 或模型 API 密钥。导出的备份文件以明文或压缩格式存储这些凭据，请勿公开分享。确认继续导出？'),
-      confirmLabel: t('确认导出'),
-      danger: true,
-    });
-  };
+  const sensitive = include.some(k => ['accounts', 'cookies', 'tavernConnectionSecrets'].includes(k));
+  const encrypt = sensitive || protectExport;
 
   const exportBackup = async (format: 'parkbak' | 'json') => {
-    if (!(await confirmSensitiveExport())) return;
-    if (format === 'parkbak') {
-      const link = document.createElement('a');
-      link.href = api.backupExportParkbakUrl(include);
-      link.download = `hentai-park-${new Date().toISOString().slice(0, 10)}.parkbak`;
-      link.click();
-      setBackupMessage(t('已触发 .parkbak 备份下载（兼容 Android 客户端）'));
+    if (encrypt && (!backupPassword || backupPassword !== repeatPassword)) {
+      setBackupMessage(t('请输入相同的非空备份密码。'));
       return;
     }
+    if (!encrypt && !(await confirmAction({
+      title: t('导出未加密备份？'),
+      description: t('文件可能包含聊天记录和浏览历史，请妥善保管。'),
+      confirmLabel: t('确认导出'),
+      danger: true,
+    }))) return;
     setBusy(true);
     try {
-      const value = await api.backupExport(include);
-      const blob = new Blob([JSON.stringify(value)], { type: 'application/json' });
+      const blob = await api.backupExportFile(include, format, encrypt ? backupPassword : undefined);
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = 'hentai-park-backup.json';
+      link.download = 'hentai-park-' + new Date().toISOString().slice(0,10) + '.' + format + (encrypt && format === 'json' ? '.hpenc' : '');
+      setBackupPassword('');
+      setRepeatPassword('');
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       setBackupMessage(t('备份已导出'));
@@ -184,9 +182,10 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
     setBackupMessage('');
     try {
       if (file.size > 128 * 1024 * 1024 - 4096) throw new Error(t('备份超过128MiB限制，请按分区分别导入。'));
-      const isGzipOrParkbak = /\.parkbak$|\.gz$/i.test(file.name) || file.type === 'application/gzip';
+      const encrypted = (await file.slice(0,8).text()) === 'HPENC001';
+      const isGzipOrParkbak = encrypted || /\.parkbak$|\.gz$/i.test(file.name) || file.type === 'application/gzip';
       if (isGzipOrParkbak) {
-        const value = await api.backupPreviewParkbak(file);
+        const value = await api.backupPreviewParkbak(file, encrypted ? restorePassword : undefined);
         setPendingParkbakFile(file);
         setPreview(value);
       } else {
@@ -213,10 +212,11 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
     setBusy(true);
     try {
       const value = pendingParkbakFile
-        ? await api.backupImportParkbak(pendingParkbakFile)
+        ? await api.backupImportParkbak(pendingParkbakFile, restorePassword)
         : await api.backupImport(pendingBackup!);
       if (value.imported !== true) throw new Error(t('服务端未确认导入完成'));
       setBackupMessage(t('备份已合并，请加载最新设置和相关页面。'));
+      setRestorePassword('');
       setPendingBackup(undefined);
       setPendingParkbakFile(undefined);
       setPreview(undefined);
@@ -614,6 +614,8 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
       content = (
         <>
           <section className="settings-panel">
+            {field('onlineSearchSuggestions', '在线搜索联想', settings.onlineSearchSuggestions === true)}
+            <p>{t('开启后，输入中的关键词、链接或编号会发送给本实例，并可能发送给站点。无痕模式下暂停。')}</p>
             <PreferenceFields
               keys={['autoTranslateContent', 'tagDownloadReminders']}
               settings={settings}
@@ -826,9 +828,15 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
               </details>
             ))}
           </div>
-          <p className="muted">
-            {t('支持与 Android 客户端互通的 .parkbak 压缩备份及 Web JSON 备份。导出敏感分区前会确认明文凭据风险。')}
-          </p>
+          <p className="muted">{t('包含凭据时必须加密。请单独保管密码，遗失后无法恢复。')}</p>
+          <label><input type="checkbox" checked={encrypt} disabled={sensitive || busy}
+            onChange={event => setProtectExport(event.target.checked)} />{t('加密备份')}</label>
+          {encrypt && <div className="action-row">
+            <label>{t('备份密码')}<input type="password" autoComplete="new-password" disabled={busy}
+              value={backupPassword} onChange={event => setBackupPassword(event.target.value)} /></label>
+            <label>{t('再次输入备份密码')}<input type="password" autoComplete="new-password" disabled={busy}
+              value={repeatPassword} onChange={event => setRepeatPassword(event.target.value)} /></label>
+          </div>}
           <div className="action-row">
             <button className="primary-link" disabled={busy} onClick={() => void exportBackup('parkbak')}>
               {t('导出 .parkbak 备份')}
@@ -836,9 +844,15 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
             <button className="secondary-link" disabled={busy} onClick={() => void exportBackup('json')}>
               {t('导出 JSON 备份')}
             </button>
+          </div>
+          <div className="action-row">
+            <label>{t('导入密码（自动备份和旧备份留空）')}
+              <input type="password" autoComplete="off" value={restorePassword} disabled={busy || !!preview}
+                onChange={event => setRestorePassword(event.target.value)} />
+            </label>
             <FilePicker
               label={t('导入备份')}
-              accept=".parkbak,.json,application/json,application/gzip"
+              accept=".hpenc,.parkbak,.json,application/json,application/gzip"
               disabled={busy}
               onChange={(event) => {
                 const file = event.target.files?.[0];
@@ -885,6 +899,7 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
                   className="chip"
                   disabled={busy}
                   onClick={() => {
+                    setRestorePassword('');
                     setPendingBackup(undefined);
                     setPendingParkbakFile(undefined);
                     setPreview(undefined);
@@ -953,6 +968,7 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
                 <span>
                   <strong>{t('无痕模式')}</strong>
                   <small>{t('暂停记录历史、阅读进度与已读状态')}</small>
+                  <small>{t('暂停在线联想和自动联网检查。酒馆临时会话不会保存。')}</small>
                 </span>
                 <input
                   type="checkbox"

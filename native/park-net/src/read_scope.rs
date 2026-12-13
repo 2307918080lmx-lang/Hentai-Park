@@ -15,10 +15,16 @@ mod tests {
     use super::*;
     use crate::{Purpose, Sessions};
 
+    // 这些测试要写入 Cookie 分区，按宿主的顺序先安装同一个演示密钥。
+    fn test_sessions(root: &std::path::Path) -> Sessions {
+        park_storage::privacy::install(vec![7; 32]).unwrap();
+        Sessions::new(root)
+    }
+
     #[test]
     fn browser_reads_require_same_origin_and_live_session_for_replay() {
         let root = tempfile::tempdir().unwrap();
-        let sessions = Sessions::new(root.path());
+        let sessions = test_sessions(root.path());
         let session = sessions.partition("demo", Purpose::Source).unwrap();
         let page = Url::parse("https://demo.example.org/item").unwrap();
         let other = Url::parse("https://other.example.org/item").unwrap();
@@ -42,7 +48,7 @@ mod tests {
     #[test]
     fn document_headers_follow_session_generation() {
         let root = tempfile::tempdir().unwrap();
-        let sessions = Sessions::new(root.path());
+        let sessions = test_sessions(root.path());
         let mut headers = http::HeaderMap::new();
         headers.insert("x-demo", http::HeaderValue::from_static("sample"));
         headers.insert(http::header::USER_AGENT, http::HeaderValue::from_static("demo-agent"));
@@ -58,7 +64,7 @@ mod tests {
     #[test]
     fn manual_verification_commits_cookie_and_agent_to_same_partition() {
         let root = tempfile::tempdir().unwrap();
-        let sessions = Sessions::new(root.path());
+        let sessions = test_sessions(root.path());
         let session = sessions.partition("demo", Purpose::Source).unwrap();
         let other = sessions.partition("other", Purpose::Source).unwrap();
         let url = Url::parse("https://example.com/demo").unwrap();

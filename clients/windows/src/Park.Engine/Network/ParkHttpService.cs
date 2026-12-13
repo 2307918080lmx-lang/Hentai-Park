@@ -335,10 +335,22 @@ public sealed class ParkHttpService : IDisposable
         int maxBytes,
         CancellationToken ct, bool followRedirects = true)
     {
-        using var response = await OpenMediaAsync(HttpMethod.Get, uri, headers, ct, followRedirects).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
-            throw new SourceError("HTTP", "站点返回 HTTP {status}", new Dictionary<string, string> { ["status"] = ((int)response.StatusCode).ToString() }, status: (int)response.StatusCode);
-        return await ReadBoundedBytesAsync(response.Content, maxBytes, ct).ConfigureAwait(false);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(30));
+        var token = timeoutCts.Token;
+        try
+        {
+            using var response = await OpenMediaAsync(HttpMethod.Get, uri, headers, token, followRedirects).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                throw new SourceError("HTTP", "站点返回 HTTP {status}", new Dictionary<string, string> { ["status"] = ((int)response.StatusCode).ToString() }, status: (int)response.StatusCode);
+            return await ReadBoundedBytesAsync(response.Content, maxBytes, token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new SourceError("TIMEOUT", "{host}: 连接超时",
+                new Dictionary<string, string> { ["host"] = uri.Host },
+                diagnostics: new Dictionary<string, string> { ["host"] = uri.Host, ["transport"] = "native", ["reason"] = "RECEIVE_TIMEOUT" });
+        }
     }
 
     internal async Task<HttpResponseMessage> OpenMediaAsync(HttpMethod method, Uri uri,

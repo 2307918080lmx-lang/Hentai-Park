@@ -1,3 +1,4 @@
+import { uuid } from './uuid.js';
 import { useEffect, useState } from 'react';
 import { confirmAction } from '@hentai-park/design-system';
 import { request } from './api.js';
@@ -61,7 +62,7 @@ export function SourceManagement({ source, manifest, enabled }: { source: string
     try {
       const result = await request<{ settings: Row; version: number; hasRequestHeaders: boolean }>(path + '/settings', {
         method: 'PATCH',
-        body: JSON.stringify({ settings, version, requestKey: crypto.randomUUID() }),
+        body: JSON.stringify({ settings, version, requestKey: uuid() }),
       });
       setSettings(result.settings);
       setHasRequestHeaders(result.hasRequestHeaders);
@@ -80,7 +81,7 @@ export function SourceManagement({ source, manifest, enabled }: { source: string
     try {
       await request(path + '/' + action, {
         method: 'POST',
-        body: JSON.stringify({ ...(action === 'managed' ? { confirmed: enableFlag, enabled: enableFlag } : {}), requestKey: crypto.randomUUID() }),
+        body: JSON.stringify({ ...(action === 'managed' ? { confirmed: enableFlag, enabled: enableFlag } : {}), requestKey: uuid() }),
       });
       await reload();
       setNotice(t('账号状态已更新。'));

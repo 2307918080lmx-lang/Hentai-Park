@@ -1,97 +1,48 @@
 # Web 部署
 
-[返回项目 README](../../README.md)
+[返回项目 README](../../README.md) · [独立 Compose 文件](compose.yaml)
 
-Web 目前处于 **Beta 阶段**，使用体验仍在持续优化。将 HentaiPark 部署到自己的电脑或服务器后，即可通过桌面或手机浏览器使用。每个实例供一人使用，不提供独立的多用户账号；部分功能和站点支持可能继续调整。
+Web 仍处于 Beta 阶段。一个实例供一人使用，知道实例凭据的人可访问同一份书库、站点会话和下载。请使用支持 Linux 容器的 NAS 或主机，CPU 架构以所选镜像标签的清单为准。**局域网 HTTP 需要包含此功能的新版镜像**，旧版仍要求 HTTPS。
 
-## 先准备卷外密钥
+## 用一份 Compose 文件启动
 
-所有启动方式都要求 `WEB_DATA_KEY_FILE` 指向独立的 **32 字节二进制文件**。请将文件放在项目、数据目录和下载目录之外，不要使用硬链接、登录令牌或十六进制文本。首次部署可在宿主机的 Linux、macOS 或 WSL 终端中执行以下命令。已有密钥时不要重新生成。
+1. 在设备上新建一个固定目录，将 [compose.yaml](compose.yaml) 的原始内容保存为 `compose.yaml`，或粘贴到 NAS 的 Compose 项目编辑器。只需这一个文件，无需 Git、源码、构建或 `.env`。
+2. 用密码管理器或 `openssl rand -hex 32` 生成随机凭据。把 `AUTH_TOKEN:` 右边整段 `${…}` 替换成用单引号包住的生成结果。至少 16 个字符，建议使用 64 位十六进制串。妥善保管文件和容器管理权限，勿提交或分享含凭据的配置。
+3. 默认只允许从 Docker 主机本机访问。**要从可信局域网访问，把 `ports` 下的整行改成 `- '0.0.0.0:8787:8787'`**。这会发布到所有 IPv4 接口，请先用防火墙限制来源。只想在一张网卡上发布时，用该网卡的私网 IP 替换 `0.0.0.0`。
 
-```sh
-(umask 077 && mkdir -p "$HOME/.config/park" && set -C && openssl rand 32 > "$HOME/.config/park/data.key")
-```
+直连只需填写 `AUTH_TOKEN`，保留 `WEB_ALLOWED_ORIGIN` 的默认空值即可。以下示例中的 `192.168.1.50` 是 NAS 的当前私网地址，浏览器中请换成自己的设备地址。
 
-Windows 本机运行时，可在安装 Node.js 后用 PowerShell 在个人目录生成同样的密钥。文件已存在时命令会报错并保留原文件。
+| 访问方式 | `ports` 最终值（宿主 IP:宿主端口:容器端口） | 浏览器地址示例 |
+| --- | --- | --- |
+| Docker 主机本机 | `'127.0.0.1:8787:8787'` | `http://127.0.0.1:8787` |
+| 可信局域网，所有 IPv4 接口 | `'0.0.0.0:8787:8787'` | `http://192.168.1.50:8787` |
+| 只发布到指定私网 IP，自定义端口 | `'192.168.1.50:9090:8787'` | `http://192.168.1.50:9090` |
+| 同机 HTTPS 反向代理（另设下文的来源） | `'127.0.0.1:8787:8787'` | `https://park.example.org` |
 
-```powershell
-node -e "require('node:fs').writeFileSync(process.argv[1], require('node:crypto').randomBytes(32), {flag:'wx'})" "$HOME\park-data.key"
-```
-
-将文件的实际绝对路径填入 `clients/web/.env`，或在启动命令中设置 `WEB_DATA_KEY_FILE`。密钥单独离线备份，禁止提交或打包进镜像。密钥丢失后无法恢复站点凭据、模型密钥和加密自动备份。登录凭据 `AUTH_TOKEN` 和手动备份密码均不能替代卷外密钥。
-
-## 首次迁移旧数据
-
-1. 更新源码前，先用原配置停止服务，关闭其他访问同一数据库的进程。完整备份原卷及配置，包含隐藏文件、数据库及其日志、`tavern-private/key`（如有），以及另行配置的数据库和下载目录。离线存放快照并确认可以恢复。
-2. 除快照占用的空间外，为数据库重建和临时文件预留磁盘空间。首次迁移会执行 SQLite `VACUUM` 并截断 WAL 日志。检查数据库所在分区和临时目录的可用空间，Docker 部署还要检查容器存储空间。
-3. 配置卷外密钥，使用含加密迁移代码的源码构建并启动一个实例。首次启动会加密站点私有文件、待恢复账号及设置，重新加密模型密钥后移除旧卷内模型密钥。数据库较大时请等待迁移完成，再检查站点登录状态、书库和进度。
-
-启动时保留已安装的插件版本。升级旧实例后，在“站点”中分别打开哔咔漫画和禁漫天堂，点击“更新”，核对随包候选版本与权限后确认。本版哔咔为 `0.0.16`，禁漫为 `0.0.16`。已有更高版本或自定义插件时，请先核对差异。宿主会清除旧手动账号凭据，令牌过期提示和自动线路切换则由插件实现。
-
-密钥缺失、格式错误或不匹配会阻止启动。迁移中断后先排除磁盘空间或数据库占用问题，再用原密钥和原卷重启。要退回旧版需恢复升级前的完整快照，不能只回退代码。卷外密钥不会加密整个数据库、下载文件或旧备份，仍需保护原卷和快照。
-
-## 使用 Docker 部署
-
-准备好以下环境：
-
-- 支持运行 Linux 容器的设备，以及带有 `docker compose` 命令的 Docker 环境。仓库的镜像构建流程面向 amd64 和 arm64。
-- 一个指向部署设备的域名，以及提供有效 HTTPS 证书的反向代理。
-
-以下命令使用 Linux / macOS / WSL 终端，在包含本版源码的仓库根目录执行。沿用旧卷时请先完成[停服、备份和空间检查](#首次迁移旧数据)，继续使用原 Compose 项目名。若要在同一台服务器上试用本地未推送的分支，或保留原实例并改用全新数据卷，请直接按[独立部署本地分支](#独立部署本地分支)操作。
-
-### 1. 获取配置
-
-首次部署可从上游获取源码。已有本地分支或已解压源码时，直接进入对应仓库根目录，确认该版本包含卷外密钥支持。
+在管理界面部署项目，或在文件所在目录用 Docker Compose v2 运行：
 
 ```sh
-git clone https://github.com/twobirdsfly/Hentai-Park.git
-cd Hentai-Park
+docker compose config --quiet
+docker compose up -d
+docker compose ps
 ```
 
-首次部署且还没有 `clients/web/.env` 时，执行 `cp clients/web/.env.example clients/web/.env`。升级时保留现有文件。
+首次启动会安装内置插件。等容器显示 `healthy` 后，在浏览器打开表中对应的完整地址，输入 `AUTH_TOKEN` 并按提示确认成年。没有用户名。应用锁 PIN 用于解锁已有会话，不能代替 Server 登录。
 
-编辑 `clients/web/.env` 中对应的配置项，取消示例行开头的 `#`。请检查当前终端是否导出了同名变量，避免覆盖文件中的配置。需保持原文件不变时，也可以像[全新切换](#全新切换)示例那样用 `env` 单次指定镜像和密钥路径。原地升级请始终沿用原项目名及已绑定的密钥。
+**只使用镜像的 NAS 管理界面**也能部署。选择 `drdon1234/hentai-park:latest` 或指定已发布标签，设置环境变量 `AUTH_TOKEN`（HTTPS 另设 `WEB_ALLOWED_ORIGIN`），按表发布 TCP 端口，将持久卷挂到 `/data`，另挂独立持久卷到 `/var/lib/park-keys` 并设置 `WEB_DATA_KEY_DIR=/var/lib/park-keys`，设置停止后自动重启（除非手动停止）。镜像已默认使用 Server 模式、容器端口 `8787`、非 root 用户和健康检查。如果界面不能限定监听 IP，请先用网络规则限制端口可达范围，或使用 Compose。
 
-```dotenv
-WEB_IMAGE=hentai-park-web:local
-WEB_DATA_KEY_FILE=/absolute/path/outside-data/data.key
-AUTH_TOKEN=replace-with-your-own-long-random-credential
-WEB_ALLOWED_ORIGIN=https://park.example.org
-WEB_PORT=8787
-```
+## 选择网络边界
 
-| 配置 | 如何填写 |
-| --- | --- |
-| `WEB_IMAGE` | 本地构建使用的镜像名。升级时将原先的远端 `latest` 改为 `hentai-park-web:local`，避免启动缺少加密迁移代码的旧镜像。 |
-| `WEB_DATA_KEY_FILE` | 宿主机上密钥文件的绝对路径。Compose 将其只读挂载到容器内的 `/run/secrets/park-data-key`。 |
-| `AUTH_TOKEN` | 自己生成的随机访问凭据，至少 16 字符，建议 32 字符以上。打开 Web 时用它解锁，请勿分享。 |
-| `WEB_ALLOWED_ORIGIN` | 实际访问地址，包含 `https://`、域名及非默认端口（如有），不带路径或末尾斜杠。 |
-| `WEB_PORT` | 供反向代理连接的本机端口，默认 `8787`；被占用时可修改。 |
+**HTTP 会明文传输实例凭据、会话和内容，沿途设备也能篡改页面。** 只在所有参与设备和链路都可信时使用。不要映射到公网，不要在路由器上转发端口。用防火墙限制来源设备，避免同一 IP 的其他端口运行不可信服务，浏览器 Cookie 不按端口隔离。
 
-必须替换示例凭据和域名，并妥善保管 `.env`。可用 `openssl rand -hex 32` 生成随机凭据。
+- `0.0.0.0` 只用于监听，不能作为访问地址。使用所有 IPv4 接口时，局域网、VPN、本机可各用自己的地址，DHCP 换 IP 后无需修改 Compose。不同地址需分别登录。
+- HTTP 直连时，浏览器使用 `localhost` 或 IP。服务会检查请求目标和直接连接方的地址，允许回环、私网 IPv4（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`）、共享地址 `100.64.0.0/10` 及 IPv6 ULA（`fc00::/7`，需另行发布 IPv6 端口）。NAT 或代理可能隐藏真实来源，地址检查不能取代网络隔离。普通主机名（如 `nas.local`）请使用 HTTPS。
+- 要限制为一个直连地址，可将 `WEB_ALLOWED_ORIGIN` 设为例如 `http://192.168.1.50:8787`。指定来源时必须包含协议、地址和非默认端口，不含路径、查询、片段或用户信息。无论是否固定来源，写请求都要与当前访问地址同源。
+- 普通局域网 HTTP 下浏览器可能限制自动读写剪贴板、Service Worker、离线缓存和 PWA 安装。可直接在输入框内粘贴，需要完整浏览器能力时使用 HTTPS。
 
-### 2. 构建镜像并检查密钥权限
+### HTTPS 反向代理
 
-Compose 读取指定的配置文件，使用 `clients/web/Dockerfile` 构建本地镜像，并在容器里启用服务端模式。以下第二条命令以镜像默认用户 `node` 检查密钥是否可读且长度为 32 字节，不会打印密钥或启动应用。
-
-```sh
-docker compose --env-file clients/web/.env -f clients/web/compose.yaml build web
-docker compose --env-file clients/web/.env -f clients/web/compose.yaml run --rm --no-deps --pull never web sh -c 'test -r "$WEB_DATA_KEY_FILE" && test "$(wc -c < "$WEB_DATA_KEY_FILE")" -eq 32'
-```
-
-检查成功时退出码为 0。上面的生成命令默认仅允许文件所有者访问。如果检查失败，请确认路径、文件大小和挂载权限。Linux 上宿主机用户和容器用户的 UID 可能不同，可通过文件访问控制列表（ACL）仅向容器进程对应的宿主机用户授予读取权限。不要将密钥改为所有用户可读。
-
-### 3. 启动服务
-
-检查通过后使用刚构建的本地镜像启动。
-
-```sh
-docker compose --env-file clients/web/.env -f clients/web/compose.yaml up -d --no-build --pull never web
-```
-
-### 4. 配置 HTTPS 并访问
-
-将域名指向部署设备，在同一宿主机的反向代理中转发到 `http://127.0.0.1:8787`。修改过 `WEB_PORT` 时，使用对应端口。例如 Caddy 配置：
+跨不可信网络、有域名或需要加密时使用 HTTPS。将 `WEB_ALLOWED_ORIGIN:` 右侧整体改为实际 HTTPS 地址，保留回环端口映射。域名指向代理，配置浏览器信任的证书，将站点根路径转发到容器，并保留浏览器的 Origin。以同机 Caddy 为例：
 
 ```caddyfile
 park.example.org {
@@ -99,138 +50,56 @@ park.example.org {
 }
 ```
 
-将示例域名替换为自己的域名，并确保与 `WEB_ALLOWED_ORIGIN` 一致。若代理也运行在 Docker 中，需将代理接入 Web 服务的 Docker 网络，并将上游设为 `web:8787`。
+如果代理也是容器，将它接入同一个 Docker 网络，删除 Web 服务的 `ports` 段，使用 `web:8787` 作为上游。只通过 HTTPS 地址访问。服务按配置的外部地址设置 Secure Cookie，即使代理到应用之间使用 HTTP。
 
-浏览器打开配置的 HTTPS 地址，输入 `AUTH_TOKEN` 解锁，按提示确认成年后即可使用，无需用户名。远程访问必须使用 HTTPS；默认的 `127.0.0.1:8787` 仅供反向代理连接，不是手机或其他电脑的访问地址。
+## 配置、更新和停止
 
-## 独立部署本地分支
-
-以下示例用当前分支构建一份镜像，试运行和全新切换各用一个独立项目。先在服务器上用 `docker compose ls --all`、`docker volume ls` 和 `docker image ls` 确认示例项目名、数据卷和镜像标签未被原部署占用。已有同名卷时 Compose 会复用其中的数据，需要空卷时请另取项目名。新源码请放在原项目目录之外。
-
-### 传输源码并构建
-
-在本地仓库根目录确认需要的改动已提交到目标分支，再打包整个仓库。无需推送分支。归档只包含该分支已提交的文件，不含未提交的修改、本机 `.env` 和数据卷。
+可以直接在文件里改值。保留模板表达式时，原有环境变量或可选的同目录 `.env` 仍有效，包括 `WEB_IMAGE`、`WEB_BIND_IP`（宿主监听地址）、`WEB_PORT`（宿主端口）、`AUTH_TOKEN` 和 `WEB_ALLOWED_ORIGIN`。生产环境可固定镜像版本或 digest。更换凭据、地址或版本后执行 `docker compose up -d` 重建，单纯重启不会应用配置变化。
 
 ```sh
-git status --short --branch
-git archive --format=tar.gz --output=../park-candidate.tar.gz HEAD
+# 在同一项目目录更新，先备份数据
+docker compose pull
+docker compose up -d
+docker compose ps
+
+# 日常操作，按需执行其中一条
+docker compose restart
+docker compose stop
+docker compose start
 ```
 
-用 SFTP 将 `park-candidate.tar.gz` 上传到服务器的独立工作目录。进入该目录，解压到新建的空目录。构建上下文必须是仓库根目录，镜像还需要 `native/`、`assets/` 和根目录的依赖清单。
+重启会清除内存中的浏览器登录会话，需要重新输入实例凭据。更换协议、主机或端口会切换浏览器存储空间，先处理旧地址下尚未保存的草稿。
 
-```sh
-mkdir park-candidate && tar -xzf park-candidate.tar.gz -C park-candidate && cd park-candidate
-docker build -f clients/web/Dockerfile -t hentai-park-web:candidate .
-```
+## 先准备卷外密钥
 
-后续命令均在服务器上解压出的仓库根目录执行。单独构建镜像无需生产凭据或密钥。以下配置路径为示例，使用前替换为服务器上的实际绝对路径。
+**升级前先停服，完整备份原数据卷、配置和已有密钥。** 新版会逐步加密站点私有数据、Cookie 和模型密钥。旧版无法读取迁移后的密文，回退时应恢复升级前的副本。
 
-### 同机试运行
-
-在源码目录外准备独立的测试配置和[测试密钥](#先准备卷外密钥)。按[配置表](#1-获取配置)填写测试配置，设置 `WEB_IMAGE=hentai-park-web:candidate`、`WEB_PORT=8788` 及测试专用的 `WEB_DATA_KEY_FILE`、`AUTH_TOKEN` 和 `WEB_ALLOWED_ORIGIN`。使用未导出同名变量的终端。测试项目 `park-candidate-test` 使用自己的卷 `park-candidate-test_park-data`，请勿挂载原卷或使用真实账号。
-
-```sh
-TEST_ENV=/absolute/path/to/park-candidate-test.env
-docker compose --env-file "$TEST_ENV" -p park-candidate-test -f clients/web/compose.yaml up -d --wait --no-build --pull never web
-docker compose --env-file "$TEST_ENV" -p park-candidate-test -f clients/web/compose.yaml ps
-curl -fsS http://127.0.0.1:8788/health
-```
-
-确认健康检查返回 `"ok":true`。如需用浏览器验收，请用独立的测试域名通过 [HTTPS 反向代理](#4-配置-https-并访问)访问宿主机端口 `8788`。试运行结束后只停止测试项目。
-
-```sh
-docker compose --env-file "$TEST_ENV" -p park-candidate-test -f clients/web/compose.yaml stop web
-```
-
-### 全新切换
-
-此流程只沿用原 `.env` 中的访问凭据、域名、端口等配置。新项目 `park-candidate` 首次启动会创建 `park-candidate_park-data`，原实例的账号、进度、下载和试运行数据均不会自动迁入。需要保留原数据时，改用[旧数据迁移流程](#首次迁移旧数据)。
-
-为新卷单独[生成并备份密钥](#先准备卷外密钥)，使用不同的文件名。先在原项目目录按原启动配置停止旧服务并确认端口已释放，保留原项目以便回退。回到新源码根目录，用 `--env-file` 指向原文件，命令行覆盖仅对本次调用生效。
-
-```sh
-ORIGINAL_ENV=/absolute/path/to/original/.env
-NEW_KEY=/absolute/path/to/keys/park-candidate.key
-env WEB_IMAGE=hentai-park-web:candidate WEB_DATA_KEY_FILE="$NEW_KEY" \
-  docker compose --env-file "$ORIGINAL_ENV" -p park-candidate -f clients/web/compose.yaml up -d --no-build --pull never web
-```
-
-默认沿用容器的 DNS 解析设置。仅在已确认需要抑制 AAAA 查询时，改用下列命令为该服务设置 `WEB_RES_OPTIONS=no-aaaa`。
-
-```sh
-env WEB_IMAGE=hentai-park-web:candidate WEB_DATA_KEY_FILE="$NEW_KEY" WEB_RES_OPTIONS=no-aaaa \
-  docker compose --env-file "$ORIGINAL_ENV" -p park-candidate -f clients/web/compose.yaml up -d --no-build --pull never web
-```
-
-用原端口检查 `/health`，再从原 HTTPS 地址解锁并确认应用可用。若反向代理也在 Docker 中，请确认它已连接到新项目的网络。后续查看状态、日志、重建或停止时保持相同的 `env`、`--env-file`、`-p` 和 `-f` 参数，只替换末尾的 Compose 子命令。需要回退时先停止新服务，再用原配置启动原项目并恢复代理指向。两个项目的数据互不合并。
-
-## 更新与停止
-
-以下命令适用于使用默认项目名和 `clients/web/.env` 的部署。独立项目请沿用上节的配置和项目名。先在原仓库目录停止服务。
-
-```sh
-docker compose --env-file clients/web/.env -f clients/web/compose.yaml stop web
-```
-
-更新前备份数据及配置。更新源码后，重新[构建镜像并检查密钥权限](#2-构建镜像并检查密钥权限)，再按[启动服务](#3-启动服务)的命令重建容器。只修改了 `.env` 时，也需执行启动命令让新配置生效。
-
-如果仅临时停服，镜像和配置都未变，可直接启动已有容器。
-
-```sh
-docker compose --env-file clients/web/.env -f clients/web/compose.yaml start web
-```
+- Compose 首次启动会在独立的 `park-keys` 卷创建 32 字节的 `instance.key`。请单独备份并限制访问。迁移实例时同时保留 `park-data` 和原 `park-keys`，切勿把密钥卷当成缓存清理。登录用的 `AUTH_TOKEN` 不能替代加密密钥。
+- 直接运行 Server 时，设置 `WEB_DATA_KEY_FILE` 指向数据目录和下载目录外的 32 字节文件。新实例可在受保护的目录执行 `openssl rand -out park-data.key 32`。本机模式默认在用户目录的 `.hentai-park/web-keys/` 下按数据路径区分密钥。
+- 已有外置密钥的实例必须沿用原文件。使用 Compose 时将文件只读挂载到容器路径，例如 `/run/secrets/park-data-key`，并在服务的 `environment` 中显式设置 `WEB_DATA_KEY_FILE` 为该容器路径。它优先于自动生成的密钥。遇到 `WEB_DATA_KEY_REQUIRED` 或 `WEB_DATA_KEY_MISMATCH` 时，检查原卷及文件挂载，勿重建密钥或删除校验文件。
 
 ## 保留数据与备份
 
-默认配置将收藏、进度、设置、站点登录状态和下载文件保存在 Docker 数据卷 `park-data` 中。更新或重建容器会保留这些数据。请继续使用原仓库目录和同一个 Compose 项目；更换项目名会使用另一份数据卷，看起来像全新安装。
+收藏、进度、设置、站点登录状态和下载默认保存在 `/data` 的命名卷 `park-data` 中。**不要用 `docker compose down -v` 或在管理界面删除卷。** 宿主目录挂载需允许容器用户 `1000:1000` 读写专用目录。
 
-**不要删除数据卷，也不要用 `docker compose down -v` 停止或更新服务，这会删除保存的数据及下载文件。**
+从旧版迁移时，可在原目录使用新模板并保留原 `.env`。Compose 默认按项目名区分卷。移动文件前用 `docker compose ls` 和 `docker volume ls` 核对项目和卷名。原项目若叫 `web`，在新目录的 Compose 文件顶层加 `name: web`，继续使用原来的 `web_park-data`。避免两个实例同时写入同一卷。换设备前先停服，再完整复制数据卷并单独保管配置和凭据。
 
-手动导出默认加密，生成 `.parkbak` 或 `.json.hpenc` 文件。导入时先填密码再选文件。选择账号、Cookie 或模型密钥时必须加密。普通备份可明确选择明文，仍可能含历史和会话。仅凭 `.parkbak` 扩展名无法判断文件是否加密。
-
-Web 导出的 `.parkbak` 可与原生客户端交换书库和进度。Web 的站点 Cookie 保存在 Web 专用分区，原生客户端不会从该分区恢复登录。将原生备份导入 Web 时，只有已安装的站点才能按其声明的域名恢复 Cookie。
-
-自动备份为 `.hpenc` 文件，使用本实例的卷外密钥加密，恢复时密码留空。旧 JSON 和 `.parkbak` 仍可导入，旧明文自动备份保留，请自行保护。备份不包含已下载的媒体文件。
-
-迁移到其他设备时，先停止服务，再完整迁移原数据卷，包括隐藏文件 `.park-key-check`。单独迁移原卷外密钥，并保留 `.env` 配置。仅复制项目文件不能迁移个人数据。
+应用支持导入和导出 Android 兼容的 `.parkbak` 和 Web JSON 备份，没有自动跨端同步。导出不包含已下载媒体。手动备份默认使用密码加密，勾选站点账号、Cookie 或模型 API 密钥时必须加密。自动备份依赖原实例密钥。旧明文备份仍可导入，不会自动加密。Web 专用 Cookie 分区无法在原生端恢复登录。
 
 在“我的 → 存储”中，可以分别清理当前浏览器的首页或封面缓存。清除 Cookie 时需选择并确认一个站点，其他站点的登录状态会保留。清理已读下载只移除已读且下载完成的远端漫画章节，保留阅读进度、本地导入和其他媒体。
 
-## 仅在本机使用
-
-不需要远程访问时，也可直接在电脑上运行，无需配置域名。先[准备卷外密钥](#先准备卷外密钥)。首次使用请将 `clients/web/.env.example` 复制为 `clients/web/.env`，保留 `WEB_SESSION_MODE=local` 和 `HOST=127.0.0.1`，填写当前用户可读的 `WEB_DATA_KEY_FILE` 绝对路径。已有配置请就地修改。
-
-进入 `clients/web`，按[本机运行说明](README.md#启动)安装依赖并构建。`pnpm start`、`pnpm dev` 和 Windows 启动脚本都会读取该目录下的 `.env`。直接执行 `node scripts/start-web.mjs` 时需自行提供环境变量。Windows 用户也可在准备完成后双击 `clients/web/start-web.bat`。
-
-浏览器访问 `http://127.0.0.1:8787`，保持服务终端打开，关闭终端会停止服务。本机模式默认无需解锁；在“我的 → 隐私与安全”中配置独立的应用锁 PIN 后可使用该 PIN 解锁（或使用 `clients/web/data/instance.key` / `AUTH_TOKEN` 凭据）。默认数据保存在 `clients/web/data`，请勿删除。
-
-Safari 使用本机 HTTP 时可能无法保持登录，建议改用有受信证书的 HTTPS 地址。
-
-## 常见问题
-
-**提示找不到本地镜像？**
-
-确认已成功[构建镜像](#2-构建镜像并检查密钥权限)，且构建和启动使用同一份 `.env` 和相同的 `WEB_IMAGE`。构建过程仍需下载基础镜像及依赖。
-
-**无法启动、访问或解锁？**
-
-查看服务状态与近期日志：
+## 排障
 
 ```sh
-docker compose --env-file clients/web/.env -f clients/web/compose.yaml ps
-docker compose --env-file clients/web/.env -f clients/web/compose.yaml logs --tail 100 web
+docker compose ps
+docker compose logs --tail 100 web
 ```
 
-- `WEB_DATA_KEY_REQUIRED` 或 `WEB_DATA_KEY_INVALID` 表示未提供密钥或文件检查失败。核对配置、路径、权限、长度和文件所在目录。
-- `WEB_DATA_KEY_MISMATCH` 或 `WEB_DATA_KEY_MARKER_MISSING` 时请检查原密钥和同一数据卷的 `.park-key-check`，从完整快照中恢复缺失的文件。请勿删除校验文件或重新生成密钥。
-- `WEB_DATA_KEY_MIGRATION_BUSY` 表示迁移未能完成日志截断。停止访问同一数据库的其他进程，再使用原密钥重启。
+- **无法拉取镜像**。检查标签、CPU 架构和 Docker Hub 网络连接。开发者可按[源码构建说明](../../docs/web/DEVELOPMENT.md)构建本地镜像。
+- **启动失败**。`INVALID_AUTH_TOKEN` 表示凭据缺失、过短、超过 4096 字符或仍在使用旧示例值。`INVALID_ALLOWED_ORIGIN` 表示来源格式或网络范围不允许。`INVALID_SESSION_MODE`、`INVALID_HOST` 提示检查模式和监听地址，容器请保留镜像默认值。其他初始化错误先检查数据卷完整性、权限和空间。
+- **健康但无法访问或登录**。`/health` 只检查内部服务。检查防火墙、端口映射、浏览器地址和端口是否正确（指定来源时需完全匹配）、代理和证书是否有效。Safari 本机 HTTP 若无法保持登录，请使用受信的 HTTPS。分享排障信息前请隐藏凭据、Cookie 和私人内容，避免贴出完整的 `docker compose config` 输出。
+- **网络代理或本地 AI**。在 `environment` 中设置 `WEB_HTTP_PROXY`（HTTP 或 SOCKS5）。内网代理还需 `WEB_HTTP_PROXY_ALLOW_LOCAL: 'true'`。TUN Fake-IP 可按需启用 `WEB_ALLOW_FAKE_IP: 'true'`。回环 HTTP AI 需要 `WEB_ALLOW_LOCAL_AI: 'true'`。容器里的 `127.0.0.1` 指向容器自身。
 
-访问或解锁失败时，确认 `AUTH_TOKEN` 已填写且不少于 16 字符，浏览器地址与 `WEB_ALLOWED_ORIGIN` 一致，HTTPS 证书有效，反向代理端口正确。分享排障信息时，请隐藏凭据、Cookie 和私人内容。
+## 不用 Docker 的本机模式
 
-**需要使用网络代理或本地 AI 服务？**
-
-可在 `.env` 中设置 `WEB_HTTP_PROXY`（支持 HTTP 与 SOCKS5 代理）。代理位于内网时还需设置 `WEB_HTTP_PROXY_ALLOW_LOCAL=true`；宿主机启用 TUN Fake-IP（`198.18.0.0/15`）的 Server 模式可设置 `WEB_ALLOW_FAKE_IP=true`；连接本地 AI 服务需设置 `WEB_ALLOW_LOCAL_AI=true`。地址必须能从容器内访问，容器中的 `127.0.0.1` 不指向宿主机。
-
-**自定义数据目录后提示没有写入权限？**
-
-默认数据卷无需额外设置。改用宿主目录挂载时，需允许容器用户 `1000:1000` 读写该专用目录。
+按[本机运行说明](README.md)安装依赖并启动。浏览器访问 `http://127.0.0.1:8787`，保持终端打开。本机模式仅监听回环，默认无需登录。启用应用锁后可用独立 PIN 或实例凭据（`clients/web/data/instance.key` 或配置的 `AUTH_TOKEN`）解锁。数据默认保存在 `clients/web/data`。

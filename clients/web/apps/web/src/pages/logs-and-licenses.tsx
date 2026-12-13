@@ -12,8 +12,12 @@ export function LogsPage({ navigate }: { navigate: (to: string) => void }) {
   const items = state.data?.items ?? [];
 
   const copyLogs = async () => {
-    await navigator.clipboard.writeText(JSON.stringify(items, null, 2));
-    showToast(t('已复制脱敏诊断日志'), 'success');
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(items, null, 2));
+      showToast(t('已复制脱敏诊断日志'), 'success');
+    } catch {
+      showToast(t('复制失败，请重试'), 'danger');
+    }
   };
 
   const clearLogs = async () => {

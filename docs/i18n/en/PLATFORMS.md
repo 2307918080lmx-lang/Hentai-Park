@@ -38,4 +38,4 @@ The GTK preview supports browsing, reading and downloads. It uses GStreamer for 
 
 ## Web
 
-You can [host it yourself](../../../clients/web/DEPLOYMENT.md) for one user. Remote access requires HTTPS and an instance credential. Clients do not sync automatically. Web supports JSON and `.parkbak`. The shared .parkbak sections carry collections, history, progress, notes, subscription targets, Tavern resources and conversations, shared settings and optional site sessions. Check the restore report for platform-specific items. Check collections and progress after import; save downloaded media separately.
+You can [host it yourself](../../../clients/web/DEPLOYMENT.md) for one user. Remote access requires an instance credential. Use HTTPS or connect over HTTP on a trusted private network. Clients do not sync automatically. Web supports JSON and `.parkbak`. The shared .parkbak sections carry collections, history, progress, notes, subscription targets, Tavern resources and conversations, shared settings and optional site sessions. Check the restore report for platform-specific items. Check collections and progress after import; save downloaded media separately.

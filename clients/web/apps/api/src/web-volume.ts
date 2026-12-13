@@ -48,8 +48,8 @@ async function readBackup(path: string) {
     }
 }
 
-export async function prepareWebVolume(root: string, file: string, downloads: string, backup?: string) {
-    const {key,initialize,finish}=await loadVolumeKey(root,downloads,file);
+export async function prepareWebVolume(root: string, file: string, downloads: string, backup?: string, local = (process.env.WEB_SESSION_MODE ?? 'local') === 'local') {
+    const {key,initialize,finish}=await loadVolumeKey(root,downloads,file,local);
     const input = backup === undefined ? undefined : await readBackup(backup);
     if (!input && !await containsData(file)) {
         const assets = [downloads, ...['game-state', 'tavern-private', 'plugins', 'private', 'automatic-backups', 'plugin-management',

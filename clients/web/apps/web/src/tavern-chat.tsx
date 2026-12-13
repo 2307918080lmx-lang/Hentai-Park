@@ -1,3 +1,4 @@
+import { uuid } from './uuid.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { confirmAction, showToast } from '@hentai-park/design-system';
 import { api, request } from './api.js';
@@ -110,7 +111,7 @@ async function generate(path: string, body: unknown, signal: AbortSignal, onDelt
   const headers: Record<string, string> = {
     'content-type': 'application/json',
     accept: 'text/event-stream',
-    'x-request-id': crypto.randomUUID(),
+    'x-request-id': uuid(),
   };
   if (csrf) headers['x-csrf-token'] = csrf;
   const response = await fetch(API_BASE + path, {

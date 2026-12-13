@@ -1,7 +1,9 @@
 // Web 私密状态的读写边界。启动先核验卷外密钥，再迁移文件和数据库。
 // 主密钥只在进程内使用，密文绑定用途及站点，认证失败时不尝试按明文读取。
 import {createCipheriv,createDecipheriv,randomBytes,randomUUID,hkdfSync} from 'node:crypto';
-import {open,readFile,realpath,stat,writeFile,rename,unlink,readdir} from 'node:fs/promises';
+import {homedir} from 'node:os';
+import {createHash} from 'node:crypto';
+import {mkdir,open,readFile,realpath,stat,writeFile,rename,unlink,readdir} from 'node:fs/promises';
 import {join,resolve,relative,isAbsolute,sep} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 
@@ -90,9 +92,30 @@ async function alreadyEncrypted(root:string,database:string){
   }finally{db.close();}
 }
 
-export async function loadVolumeKey(root:string,downloads:string,database:string){
-  const path=process.env.WEB_DATA_KEY_FILE;
-  if(!path) throw Error('WEB_DATA_KEY_REQUIRED');
+// Compose mounts a separate persistent directory. Never replace a missing key on a bound volume.
+async function volumeKeyFile(root:string,downloads:string,database:string,local:boolean){
+  if(process.env.WEB_DATA_KEY_FILE) return process.env.WEB_DATA_KEY_FILE;
+  const id=createHash('sha256').update(resolve(root)).digest('hex');
+  const dir=process.env.WEB_DATA_KEY_DIR || (local ? join(homedir(),'.hentai-park','web-keys',id) : '');
+  if(!dir) throw Error('WEB_DATA_KEY_REQUIRED');
+  const path=join(dir,'instance.key');
+  if(await stat(path).catch(e=>{if(!missing(e))throw e;})) return path;
+  if(await stat(join(root,'.park-key-check')).catch(e=>{if(!missing(e))throw e;}) ||
+     await alreadyEncrypted(root,database)) throw Error('WEB_DATA_KEY_REQUIRED');
+  await mkdir(dir,{recursive:true,mode:0o700});
+  const target=await realpath(dir);
+  for(const base of [root,downloads]){
+    const canonical=await realpath(base).catch(e=>{if(missing(e))return resolve(base);throw e;});
+    const rel=relative(canonical,target);
+    if(!isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('..'+sep)) throw Error('WEB_DATA_KEY_INVALID');
+  }
+  try {await writeFile(path,randomBytes(32),{mode:0o600,flag:'wx',flush:true});}
+  catch(e){if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e;}
+  return path;
+}
+
+export async function loadVolumeKey(root:string,downloads:string,database:string,local:boolean){
+  const path=await volumeKeyFile(root,downloads,database,local);
   let key:VolumeKey;
   try{
     const file=await realpath(path);

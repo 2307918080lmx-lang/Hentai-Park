@@ -1,3 +1,4 @@
+import { uuid } from './uuid.js';
 import {t} from './i18n.js';
 import { useContext, useEffect, useRef, useState, useId, type ReactNode } from 'react';
 import { StatusMessage, confirmAction } from '@hentai-park/design-system';
@@ -30,7 +31,7 @@ export function CategoryEditor({ source, workId, title, label = t('编辑收藏�
     setBusy(true);setCreateError('');
     try{
       const ids=categoryIds(value);
-      const row=await request<{id:string;name:string}>('/api/v1/categories',{method:'POST',body:JSON.stringify({name:creatingName.trim(),requestKey:crypto.randomUUID()})});
+      const row=await request<{id:string;name:string}>('/api/v1/categories',{method:'POST',body:JSON.stringify({name:creatingName.trim(),requestKey:uuid()})});
       setNewRows(prior=>[...prior,row]);setDraft({text:[...new Set([...ids,row.id])].join('\n'),version:baseVersion,dirty:true});
       setCreatingName(null);retry();
     }catch(reason){setCreateError(message(reason));}finally{setBusy(false);}
@@ -104,7 +105,7 @@ export function ChapterDownloads({ source, workId, chapters, renderChapter, isVi
     try {
       for (let offset = 0; offset < items.length; offset += 200) {
         const batch = items.slice(offset, offset + 200);
-        const result = await request<{items: ReadUpdate[]}>('/api/v1/works/' + encodeURIComponent(source) + '/' + encodeURIComponent(workId) + '/chapters/read-state', {method:'POST', body:JSON.stringify({chapters:batch.map(chapter=>({chapterId:chapter.chapterId,version:chapter.version})),readState,requestKey:crypto.randomUUID()})});
+        const result = await request<{items: ReadUpdate[]}>('/api/v1/works/' + encodeURIComponent(source) + '/' + encodeURIComponent(workId) + '/chapters/read-state', {method:'POST', body:JSON.stringify({chapters:batch.map(chapter=>({chapterId:chapter.chapterId,version:chapter.version})),readState,requestKey:uuid()})});
         if (alive.current) { setReadUpdates(values => ({...values,...Object.fromEntries(result.items.map(item=>[item.chapterId,item]))})); setSelected(values=>new Set([...values].filter(id=>!result.items.some(item=>item.chapterId===id)))); setReadMessage(t('已更新已读状态') + ' · ' + Math.min(offset + 200, items.length) + ' / ' + items.length); }
       }
       if (alive.current) finishSelection();

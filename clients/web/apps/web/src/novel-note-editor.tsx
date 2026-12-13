@@ -1,3 +1,4 @@
+import { uuid } from './uuid.js';
 import { useEffect, useRef, useState } from 'react';
 import { request } from './api.js';
 import { t } from './i18n.js';
@@ -18,7 +19,7 @@ export function NovelNoteEditor({path, note, disabled, onSaved, reload}: {
     setError(''); setSaving(true);
     try {
       const value=await request<SavedNote>(path+'/'+encodeURIComponent(note.id),{
-        method:'PATCH', body:JSON.stringify({...draft,requestKey:crypto.randomUUID()}),
+        method:'PATCH', body:JSON.stringify({...draft,requestKey:uuid()}),
       });
       if(!signal.aborted){onSaved(value); setDraft(undefined);}
     } catch(reason) {

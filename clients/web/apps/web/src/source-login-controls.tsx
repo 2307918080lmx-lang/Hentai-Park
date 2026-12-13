@@ -1,5 +1,6 @@
 // 站点管理与读取失败共用服务端浏览器。读取页只传服务端签发的验证标识，完成后通知原调用方重读。
 // 打开、轮询及提交均绑定当前会话，取消、锁定或离页后不再接收旧会话的结果。
+import { uuid } from './uuid.js';
 import { useEffect, useRef, useState } from 'react';
 import { AdaptiveSheet } from '@hentai-park/design-system';
 import {
@@ -76,7 +77,7 @@ export function SourceLoginControls({
       objectUrl.current = '';
     }
     if (current) {
-      await request(path(current.loginId), { method: 'DELETE', keepalive: true, body: JSON.stringify({ requestKey: crypto.randomUUID() }) });
+      await request(path(current.loginId), { method: 'DELETE', keepalive: true, body: JSON.stringify({ requestKey: uuid() }) });
     }
   };
 
@@ -102,7 +103,7 @@ export function SourceLoginControls({
       if (current) {
         void request(path(current.loginId), {
           method: 'DELETE', keepalive: true,
-          body: JSON.stringify({ requestKey: crypto.randomUUID() }),
+          body: JSON.stringify({ requestKey: uuid() }),
         }).catch(() => {});
       }
     },
@@ -174,7 +175,7 @@ export function SourceLoginControls({
       opening.current = controller;
       const result = await request<Login>(
         '/api/v1/sources/' + encodeURIComponent(source) + (verification ? '/verify-browser' : '/login-browser'),
-        { method: 'POST', signal: controller.signal, body: JSON.stringify({ requestKey: crypto.randomUUID(), verificationId }) },
+        { method: 'POST', signal: controller.signal, body: JSON.stringify({ requestKey: uuid(), verificationId }) },
       );
       if (!/^[A-Za-z0-9_-]{32}$/.test(result.loginId) || result.frameUrl !== path(result.loginId) + '/frame') {
         throw Error(t('登录页面地址无效。'));
@@ -199,7 +200,7 @@ export function SourceLoginControls({
       if (!current) return;
       const result = await request<{ verification?: string; account: { loggedIn: boolean; configured?: boolean; verified?: boolean } }>(
         path(current.loginId) + '/complete',
-        { method: 'POST', body: JSON.stringify({ requestKey: crypto.randomUUID() }) },
+        { method: 'POST', body: JSON.stringify({ requestKey: uuid() }) },
       );
       if (current !== active.current) return;
       if (verification && result?.verification !== 'completed') throw Error(t('站点验证暂未完成'));

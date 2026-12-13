@@ -27,7 +27,7 @@ HentaiPark 最初只为 Android 手机开发。**目前唯一推荐日常使用�
 - **Windows**：按设备选择 x64 或 ARM64 安装程序或便携 ZIP。
 - **macOS**：原生客户端仍在开发，当前发布页暂无 macOS 安装包。
 - **Linux** 可在 Ubuntu 26.04 x86_64 上[本地构建和安装](docs/linux/DEVELOPMENT.md)原生预览版，发布页暂未提供安装包。
-- **Web**：可[自行部署](clients/web/DEPLOYMENT.md)供一人使用，远程访问需要 HTTPS 和实例凭据。各端之间没有自动同步。启动或升级前，必须将 `WEB_DATA_KEY_FILE` 指向数据卷外的 32 字节密钥文件，另行备份密钥。
+- **Web**：可[自行部署](clients/web/DEPLOYMENT.md)供一人使用，远程访问需要实例凭据，建议使用 HTTPS，可信私网也可用 HTTP 直连。各端之间没有自动同步。
 
 [平台说明与安装方法](docs/PLATFORMS.md)
 

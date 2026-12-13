@@ -27,7 +27,7 @@ HentaiPark started as an app just for Android phones. **The Android phone app is
 - **Windows** has x64 and ARM64 installers and portable ZIPs.
 - **macOS** has a native client in development. The current release has no macOS download.
 - **Linux** [Build and install the native preview](../../linux/DEVELOPMENT.md) on Ubuntu 26.04 x86_64. There is no Linux release download yet.
-- **Web** can be [self-hosted](../../../clients/web/DEPLOYMENT.md) for one user. Remote access requires HTTPS and instance credentials. Data doesn’t sync automatically across clients. Before starting or upgrading, set `WEB_DATA_KEY_FILE` to a 32-byte key file outside the data volume. Back up the key separately.
+- **Web** can be [self-hosted](../../../clients/web/DEPLOYMENT.md) for one user. Remote access requires an instance credential. Use HTTPS or connect over HTTP on a trusted private network. Data doesn’t sync automatically across clients.
 
 [Platforms and installation](PLATFORMS.md)
 

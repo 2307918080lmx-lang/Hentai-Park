@@ -19,9 +19,9 @@
 | POST | `/api/v1/session/app-lock-pin` | 用 `{pin, currentPin?}` 设置独立应用锁 PIN，更新或清除已有 PIN 时验证当前凭据，返回 `{configured, requestId}` |
 | POST | `/api/v1/session/activity` | 记录当前标签页的实际用户活动，用于应用锁闲置计时 |
 
-单用户实例不携带用户、租户或角色字段。认证使用 HttpOnly、Secure、SameSite Cookie；URL 不包含 Token、Cookie 或私有验证参数。
+单用户实例不携带用户、租户或角色字段。认证使用 HttpOnly、SameSite=Strict 会话 Cookie，HTTPS 来源同时设置 Secure；URL 不包含 Token、Cookie 或私有验证参数。
 
-`GET /session` 返回 `{sessionId, mode, authenticated, locked, hasPin, hasInstanceCredential, csrfToken?, requestId}`，其中 `sessionId` 是不可用于认证的公开会话标识，实际会话凭据只在 HttpOnly Cookie 中。Server 登录提交 `{token}` 并使用实例的 `AUTH_TOKEN` 验证，成功后轮换会话和 CSRF；业务写请求携带 `Origin`、会话 Cookie 和 `x-csrf-token`。Local 模式限回环 Host，可自动建立会话；启用应用锁后可用已配置的独立 PIN 或实例凭据解锁。退出、会话过期或应用锁闲置超时会撤销该会话的媒体授权并关闭其事件流。Local 默认 HTTP 仅用于可信回环环境；Server 必须使用配置的 HTTPS 来源。
+`GET /session` 返回 `{sessionId, mode, authenticated, locked, hasPin, hasInstanceCredential, csrfToken?, requestId}`，其中 `sessionId` 是不可用于认证的公开会话标识，实际会话凭据只在 HttpOnly Cookie 中。Server 登录提交 `{token}` 并使用实例的 `AUTH_TOKEN` 验证，成功后轮换会话和 CSRF；业务写请求携带 `Origin`、会话 Cookie 和 `x-csrf-token`。Local 模式限回环 Host，可自动建立会话；启用应用锁后可用已配置的独立 PIN 或实例凭据解锁。退出、会话过期或应用锁闲置超时会撤销该会话的媒体授权并关闭其事件流。Local 默认 HTTP 仅用于可信回环环境；Server 按[部署说明](../../clients/web/DEPLOYMENT.md)支持私网 HTTP 直连或显式指定一个浏览器来源。HTTP 直连检查 Host 和连接方地址（内部健康检查除外），按请求实际 Host 和端口匹配写请求 Origin，不信任转发头。
 
 ## 2. 发现、搜索和作品
 
@@ -33,7 +33,8 @@
 | POST | `/api/v1/sources/:key/enable` | 启用或停用站点，body `{enabled}` |
 | POST | `/api/v1/sources/:key/update` | 安装、更新或回滚站点；操作由服务端任务化 |
 | POST | `/api/v1/sources/:key/login` | 启动站点登录流程，不返回 Cookie |
-| POST | `/api/v1/sources/:key/verify` | 启动或完成站点验证流程 |
+| POST | `/api/v1/sources/:key/verify` | 执行站点声明的访问确认 |
+| POST | `/api/v1/sources/:key/verify-browser` | 以可选的 `verificationId` 打开受控人工验证窗口，返回 `loginId`、`frameUrl` 和到期时间 |
 | POST | `/api/v1/sources/:key/filter-options` | 查询 manifest 声明的动态目录/搜索筛选候选，不修改业务状态 |
 | GET | `/api/v1/sources/:key/rankings/:board/options` | 获取榜单的实际静态/动态选项 |
 | GET | `/api/v1/rankings` | 真实榜单分页，区分作品、人物和卖家；genre 为作品筛选 |
@@ -147,7 +148,8 @@ SSE 帧的 `id` 是全局 `sequence`，`event` 是事件类型，`data` 包含�
 | --- | --- | --- |
 | GET | `/api/v1/settings` | 外观、语言、网络、过滤、下载、通知和隐私设置 |
 | PATCH | `/api/v1/settings` | 版本校验的设置写入；冲突返回 `CONFLICT` |
-| POST | `/api/v1/backup/export` | 按用户选择导出数据库、站点设置和下载元数据 |
+| POST | `/api/v1/backup/export` | 兼容旧版 JSON 导出，拒绝敏感分区 |
+| POST | `/api/v1/backup/export-file` | 请求体提供 include、format（json 或 parkbak）、password。仅不含凭据时可省略密码并显式设置 plaintext 为 true。返回二进制文件 |
 | POST | `/api/v1/backup/import/preview` | 只读预览真实合并结果及分区冲突计数 |
 | POST | `/api/v1/backup/import` | 校验 manifest 后事务合并，失败保留当前数据 |
 | GET | `/api/v1/diagnostics` | API、数据库、worker、插件宿主和站点诊断 |
@@ -219,6 +221,10 @@ legacy参数仅在source-runtime单一适配器转换：metadataDetail接收(id,
 ## 搜索、站点设置与书库操作
 
 - 搜索增加 keywords（最多8项）、sources、mediaKind、category；多关键词共享去重并分别保存每来源游标。GET /sources/:source/suggestions、POST /search/resolve、POST /sources/:source/random 分别用于建议、明确解析和随机作品。
+- 公开搜索、列表和详情遇到可处理的验证时，错误或搜索结果的单站状态携带 `details.verificationId`。混合搜索或单站多关键词全部失败时仍按首个错误返回 HTTP 状态，验证入口位于 `error.details.sources` 对应项中。验证标识仅在内存中保留，绑定当前实例会话、站点、插件版本和失败地址，最长有效 15 分钟。客户端不能提交目标 URL。标识失效返回 `409 VERIFICATION_EXPIRED`，需重新读取。站点管理可不带标识打开首页。
+- 搜索验证成功后，以失败项的站点为 `source`、`details.retryCursor` 为 `cursor`，保留原关键词列表、站点选择、筛选和页大小，向 `POST /search` 请求一次。服务端只读取本次验证对应的关键词和上游页。再次遇到验证时沿用该位置。成功响应只含此次恢复的结果，`page.nextCursor` 供原查询继续分页，包含其他站点与关键词尚未展示的结果。没有可用重读游标时不签发搜索验证标识。
+- 验证窗口打开后最长可操作 15 分钟。搜索专用重读游标、触发验证的站点列表和音声目录游标从出现验证起保留 30 分钟，以覆盖等待和操作时间。普通分页游标的有效期不变。
+- 人工验证复用 `/source-logins/:id` 的 `frame`、`status`、`control`、`complete` 和 DELETE。拖动使用 `fromX/fromY`、`toX/toY`。完成时检查主文档、站点声明的就绪条件和 Cookie，成功返回 `verification: "completed"`，发送 `account.updated` 事件并标明 `operation: "sources.verify-browser"`。原读取由发起页面恢复一次。取消不导入会话。
 - GET/PATCH /sources/:key/settings 为实际Host设置，PATCH带settings、version、requestKey。GET /sources/:key/account、POST logout/managed；managed必须confirmed。网页登录使用login-browser及source-logins下的frame/control/complete/DELETE，只导入声明的Cookie和localStorage键。
 - GET /works/:source/:workId/content、comments、related、thumbnails、magnets、interaction、media-choices/:chapterId、navigation/:chapterId 消费公开详情。原站互动POST必须confirmed，应用收藏保持独立。
 - channels下的normalize、targets、saved、posts与独立albums分别提供；posts/:source/:workId不假定普通detail存在。游戏、酒馆与live-chat使用各自受控服务，不把秘密描述符交给浏览器。
@@ -229,7 +235,7 @@ legacy参数仅在source-runtime单一适配器转换：metadataDetail接收(id,
 - subscription-events提供带稳定内容身份、关联目标及跳转信息的更新；events/read只接eventIds。目标先normalize，再query/check；基线扫描游标可恢复，账号/设置/插件语义变化重建基线。
 - translate与search/translate仅在启用内容翻译且本次confirmed时向固定翻译服务发送选定文字。tag-packs导入/导出/删除按来源和语言分区，原文与搜索身份不变。
 
-备份导出响应是纯备份文件，请求跟踪号仅在响应头。源设置从Host读取只读快照；source_settings/source_accounts只保存待导入队列，成功持久恢复后消费。普通源设置不包含密码声明或内部账号标志；账户/Cookie须显式选择。预览与提交均做私有结构校验，提交按当时数据库状态重新计算合并。
+旧版 GET 导出同样拒绝账号、Cookie 和模型密钥分区。备份导出响应是纯备份文件，请求跟踪号仅在响应头。源设置从Host读取只读快照；source_settings/source_accounts只保存待导入队列，成功持久恢复后消费。普通源设置不包含密码声明或内部账号标志；账户/Cookie须显式选择。预览与提交均做私有结构校验，提交按当时数据库状态重新计算合并。
 
 
 ## 模型连接与词包管理
@@ -238,7 +244,7 @@ legacy参数仅在source-runtime单一适配器转换：metadataDetail接收(id,
 
 `GET /api/v1/tag-packs/available`读取固定官方索引；`POST /api/v1/tag-packs/download`只接受来源、语言、确认版本/SHA256及confirmed，不接受下载URL。资源限固定提交官方路径，拒重定向、坏SHA、超限和版本降级，失败保留旧包。
 
-备份预览校验输入，不修改数据库；确认导入后再提交事务。预览和导入的请求上限为 128 MiB，普通 API 为 16 MiB。JSON 与 `.parkbak` 导出须遵循同一份[备份分区约定](../DEVELOPMENT.md#数据语义)。选择站点凭据分区仅授权导出站点登录数据。
+备份预览校验输入，不修改数据库；确认导入后再提交事务。预览和导入通过 parkbakBase64 传递加密文件和可选的 password 参数，解码后文件上限为 128 MiB，传输时另外预留 Base64 封装空间，普通 API 为 16 MiB。JSON 与 `.parkbak` 导出须遵循同一份[备份分区约定](../DEVELOPMENT.md#数据语义)。选择站点凭据分区仅授权导出站点登录数据。
 
 ## 发现分区、历史筛选与界面状态
 

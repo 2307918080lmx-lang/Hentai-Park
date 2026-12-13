@@ -1,5 +1,14 @@
+// 校验卷外密钥必须先于数据库初始化、私密数据迁移和备份导入。
+import {
+  // 仅读取并验证配置和现有卷标记。
+  loadVolumeKey,
+  // 在同一事务中迁移模型密钥和待恢复的账号。
+  migrateDatabase,
+  // 原子迁移每个站点的 Cookie 和私有设置。
+  migrateHostFiles,
+} from './data-key.js';
 import {createHash} from 'node:crypto';
-import {open, opendir, stat} from 'node:fs/promises';
+import {mkdir, open, opendir, stat} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {validatePrivateState} from '@hentai-park/source-host';
@@ -39,7 +48,8 @@ async function readBackup(path: string) {
     }
 }
 
-export async function prepareWebVolume(root: string, file: string, downloads: string, backup?: string) {
+export async function prepareWebVolume(root: string, file: string, downloads: string, backup?: string, local = (process.env.WEB_SESSION_MODE ?? 'local') === 'local') {
+    const {key,initialize,finish}=await loadVolumeKey(root,downloads,file,local);
     const input = backup === undefined ? undefined : await readBackup(backup);
     if (!input && !await containsData(file)) {
         const assets = [downloads, ...['game-state', 'tavern-private', 'plugins', 'private', 'automatic-backups', 'plugin-management',
@@ -49,9 +59,19 @@ export async function prepareWebVolume(root: string, file: string, downloads: st
             if (await containsData(path)) throw new Error('missing_web_database');
         }
     }
+    await mkdir(root,{recursive:true});
+    await initialize?.();
     const database = new AppDatabase(file);
     try {
-        if (!input) return;
+        await migrateDatabase(database.db,root,key);
+        await migrateHostFiles(root,key);
+        if(finish){
+            // 旧版队列曾经写入明文，普通 UPDATE 无法回收已删除记录占用的页面。
+            database.db.exec('VACUUM');
+            if(database.db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get()?.busy!==0)throw Error('WEB_DATA_KEY_MIGRATION_BUSY');
+            await finish();
+        }
+        if (!input) return key;
         const {source, digest} = input;
         const db = database.db;
         db.exec('BEGIN IMMEDIATE');
@@ -60,7 +80,7 @@ export async function prepareWebVolume(root: string, file: string, downloads: st
             if (!db.prepare('SELECT 1 FROM web_backup_imports WHERE digest=?').get(digest)) {
                 await preparePrivateBackup(db, source, validatePrivateState);
                 const secrets = source.tavernConnectionSecrets === undefined ? undefined :
-                    await new TavernConnections(db, join(root, 'tavern-private')).prepareEncryptedSecrets(source.tavernConnectionSecrets);
+                    await new TavernConnections(db).prepareEncryptedSecrets(source.tavernConnectionSecrets);
                 importBackup(db, source, secrets);
                 db.prepare('INSERT INTO web_backup_imports VALUES(?)').run(digest);
                 if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='park_progress_events'").get()) {
@@ -75,6 +95,7 @@ export async function prepareWebVolume(root: string, file: string, downloads: st
     } finally {
         database.close();
     }
+    return key;
 }
 
 async function main() {
@@ -87,7 +108,7 @@ async function main() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
     main().catch(error => {
-        const code = error instanceof Error && error.message === 'missing_web_database' ? 'missing_web_database' : 'import_failed';
+        const code = error instanceof Error && /^WEB_DATA_KEY_[A-Z_]+$/.test(error.message) ? error.message : error instanceof Error && error.message === 'missing_web_database' ? 'missing_web_database' : 'import_failed';
         process.stderr.write('event=web_volume code=' + code + '\n');
         process.exitCode = 1;
     });

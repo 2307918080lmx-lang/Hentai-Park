@@ -1,3 +1,4 @@
+import { uuid } from './uuid.js';
 import { useEffect, useState } from 'react';
 import { api, directImageUrl, mediaUrl, type MediaTokenRequest } from './api.js';
 import { useSharedState } from './native.js';
@@ -24,7 +25,7 @@ export async function clearBrowserCoverCache() {
   if (typeof caches !== 'undefined') {
     await Promise.all([caches.delete('hentai-park-cover-cache-cards-v1'), caches.delete('hentai-park-cover-cache-v2')]);
   }
-  coverRevision = crypto.randomUUID();
+  coverRevision = uuid();
   try { localStorage.setItem(refreshKey, coverRevision); } catch { /* 当前页面仍可重新请求封面。 */ }
   clearCoverImages();
 }

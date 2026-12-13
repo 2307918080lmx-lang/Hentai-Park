@@ -37,6 +37,7 @@
   "homeMedia": {"choices": ["all", "image", "video", "voice", "other"]},
   "imageConcurrency": {"range": [2, 12], "integer": true},
   "incognito": "bool",
+  "onlineSearchSuggestions": "bool",
   "keepScreenOn": "bool",
   "language": {"choices": ["", "zh-Hans", "zh-Hant", "en", "ja", "ko", "es", "ru", "ar"]},
   "lastAutoBackup": {"range": [0, 8640000000000000], "integer": true},

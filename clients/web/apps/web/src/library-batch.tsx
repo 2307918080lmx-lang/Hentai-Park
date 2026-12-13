@@ -1,3 +1,4 @@
+import { uuid } from './uuid.js';
 import {useRef,useState} from 'react';
 import {api,allPages,request,type LibraryEntry} from './api.js';
 import {t} from './i18n.js';
@@ -32,7 +33,7 @@ export function LibraryBatch({items,categories,onComplete}:{items:LibraryEntry[]
      const eligible=chapters.filter(chapter=>chapter.nodeType!=='other'&&chapter.readState!=='read');
      for(let offset=0;offset<eligible.length;offset+=200){
       const batch=eligible.slice(offset,offset+200);
-      await request('/api/v1/works/'+encodeURIComponent(item.source)+'/'+encodeURIComponent(item.workId)+'/chapters/read-state',{method:'POST',body:JSON.stringify({chapters:batch.map(chapter=>({chapterId:chapter.chapterId,version:chapter.version})),readState:'read',requestKey:crypto.randomUUID()})});
+      await request('/api/v1/works/'+encodeURIComponent(item.source)+'/'+encodeURIComponent(item.workId)+'/chapters/read-state',{method:'POST',body:JSON.stringify({chapters:batch.map(chapter=>({chapterId:chapter.chapterId,version:chapter.version})),readState:'read',requestKey:uuid()})});
      }
     }
    }catch{failed.push(item);}

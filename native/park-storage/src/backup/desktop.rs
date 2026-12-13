@@ -197,6 +197,7 @@ pub fn save_desktop(
     settings: bool,
     sources: bool,
     installed: &Object,
+    password: Option<&str>,
     cancelled: impl Fn() -> bool,
 ) -> Result<String> {
     archive::ready(root)?;
@@ -208,7 +209,7 @@ pub fn save_desktop(
     archive::persist(
         dir,
         timestamp,
-        |out| {
+        |file| super::envelope::write(file, scope, password, |out| {
             encode::write_sections(
                 db,
                 root,
@@ -221,7 +222,7 @@ pub fn save_desktop(
                 &cancelled,
                 Some(&snapshot),
             )
-        },
+        }),
         &cancelled,
     )
 }

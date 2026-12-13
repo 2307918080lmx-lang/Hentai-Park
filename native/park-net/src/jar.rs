@@ -39,7 +39,7 @@ fn read(dir: &Path) -> Result<Files, Error> {
             .map_err(|_| Error::Storage)?;
         files.insert(
             format!("ie0_ps1/{name}"),
-            fs::read_to_string(entry.path()).map_err(|_| Error::Storage)?,
+            park_storage::privacy::read_text(&entry.path()).map_err(|_| Error::Storage)?,
         );
     }
     Ok(files)
@@ -47,7 +47,8 @@ fn read(dir: &Path) -> Result<Files, Error> {
 
 fn atomic_file(path: &Path, staging: &Path, data: &[u8]) -> Result<(), Error> {
     let mut temp = tempfile::NamedTempFile::new_in(staging).map_err(|_| Error::Storage)?;
-    temp.write_all(data)
+    let bytes = park_storage::privacy::encode(path, data).map_err(|_| Error::Storage)?;
+    temp.write_all(&bytes)
         .and_then(|_| temp.as_file().sync_all())
         .map_err(|_| Error::Storage)?;
     temp.persist(path).map_err(|_| Error::Storage)?;
@@ -91,7 +92,7 @@ pub(crate) fn load(root: &Path) -> Result<CookieStore, Error> {
     let journal = root.join(JOURNAL);
     if regular(&journal, false)? {
         let saved: Files =
-            serde_json::from_reader(fs::File::open(journal).map_err(|_| Error::Storage)?)
+            serde_json::from_slice(&park_storage::privacy::read(&journal).map_err(|_| Error::Storage)?)
                 .map_err(|_| Error::Storage)?;
         apply(root, &saved)?;
     }

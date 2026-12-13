@@ -354,6 +354,8 @@ mod tests {
 
     #[test]
     fn reuses_warm_runtime_for_in_memory_session_and_invalidates_on_option_change() {
+        // 切换选项会持久化站点状态，演示目录也需要配置设备密钥。
+        park_storage::privacy::install(vec![7; 32]).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let park_root = dir.path().join("park");
         fs::create_dir_all(park_root.join("sources")).unwrap();

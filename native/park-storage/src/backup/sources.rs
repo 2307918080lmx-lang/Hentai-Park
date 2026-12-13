@@ -33,7 +33,7 @@ pub(crate) fn cookies_on_disk(root: &Path, key: &str) -> Result<Files> {
             .file_name()
             .into_string()
             .map_err(|_| Error::Invalid)?;
-        files.insert(format!("ie0_ps1/{name}"), fs::read_to_string(entry.path())?);
+        files.insert(format!("ie0_ps1/{name}"), crate::privacy::read_text(&entry.path())?);
     }
     cookies::repair_index(&mut files).map_err(|_| Error::Invalid)?;
     Ok(files)
@@ -47,11 +47,12 @@ pub(super) fn portable_metadata(row: &Value) -> Value {
         .into()
 }
 
-/// Cookie 输入框是一次性导入；正式数据归 Cookie 分区。请求头只有显式携带凭据时才能迁移。
+/// Cookie 输入框仅用于一次性导入。请求头和托管账号开关只在显式携带凭据时迁移。
 pub(super) fn scoped_options(mut values: Object, credentials: bool) -> Object {
     values.remove("siteCookieImport");
     if !credentials {
         values.remove("siteRequestHeaders");
+        values.remove("managedAccount");
     }
     values
 }

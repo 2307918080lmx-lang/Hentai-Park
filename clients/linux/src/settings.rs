@@ -231,7 +231,23 @@ pub fn open(parent: &gtk::ApplicationWindow, app: Rc<App>) {
     });
     body.append(&automatic);
     body.append(&credentials);
+    let encrypt = gtk::CheckButton::with_label(&app.tr("密码加密"));
+    encrypt.set_active(true);
+    body.append(&encrypt);
+    let password = gtk::PasswordEntry::new();
+    let confirmation = gtk::PasswordEntry::new();
+    row(&body, &app.tr("备份密码（本机或未加密备份留空）"), &password);
+    row(&body, &app.tr("确认备份密码"), &confirmation);
+    let required = encrypt.clone();
+    credentials.connect_toggled(move |check| {
+        if check.is_active() {
+            required.set_active(true);
+        }
+        required.set_sensitive(!check.is_active());
+    });
     for restore in [false, true] {
+        let (encrypt, password, confirmation) =
+            (encrypt.clone(), password.clone(), confirmation.clone());
         let key = if restore {
             "从此备份恢复"
         } else {
@@ -247,6 +263,23 @@ pub fn open(parent: &gtk::ApplicationWindow, app: Rc<App>) {
         );
         button.connect_clicked(move |_| {
             let Some(win) = win.upgrade() else {return};
+            let protected = restore || credentials.is_active() || encrypt.is_active();
+            let secret = password.text().to_string();
+            if !restore && protected {
+                if secret.is_empty() {
+                    status.set_label(&app.tr("备份密码"));
+                    password.grab_focus();
+                    return;
+                }
+                if secret != confirmation.text().as_str() {
+                    status.set_label(&app.tr("两次输入的密码不一致"));
+                    confirmation.grab_focus();
+                    return;
+                }
+            }
+            let secret = (protected && !secret.is_empty()).then_some(secret);
+            password.set_text("");
+            confirmation.set_text("");
             let chooser = gtk::FileDialog::builder().modal(true).title(app.tr(key)).build();
             let (state, status, include) = (app.clone(), status.clone(), credentials.is_active());
             glib::spawn_future_local(async move {
@@ -266,11 +299,11 @@ pub fn open(parent: &gtk::ApplicationWindow, app: Rc<App>) {
                 let result = gio::spawn_blocking(move || {
                     let request = Request::new();
                     if restore {
-                        store.restore_backup(path, polyfills, Box::new(browser), request).map_err(|_| ())?;
+                        store.restore_backup(path, polyfills, Box::new(browser), secret, request).map_err(|_| ())?;
                     } else {
                         let stamp = glib::DateTime::now_local().and_then(|dt| dt.format("%Y%m%d_%H%M%S")).map_err(|_| ())?;
                         let scope = if include {BackupScope::WithCredentials} else {BackupScope::Manual};
-                        store.create_backup(path, stamp.into(), scope, true, true, true, request).map_err(|_| ())?;
+                        store.create_backup(path, stamp.into(), scope, true, true, true, secret, request).map_err(|_| ())?;
                     }
                     Result::<(), ()>::Ok(())
                 }).await;

@@ -8,12 +8,38 @@ function fatal() {
 process.once('uncaughtException', fatal);
 process.once('unhandledRejection', fatal);
 
+function startFailed(code) {
+  writeSync(2, `event=runtime.startFailed code=${code}\n`);
+  process.exitCode = 1;
+}
+
 async function start() {
   assertSupportedNode();
-  const {createRuntime}=await import('./runtime.mjs');
-  const runtime=await createRuntime();
-  let address;try{address=await runtime.listen();}catch(error){await runtime.close();throw error;}
-  console.log(`HentaiPark Web is ready\nOpen in your browser: ${address}\nKeep this console open while using the service.\nLocal unlock credential: instance.key in the configured data directory.`);
+  const { createRuntime, SessionConfigError } = await import('./runtime.mjs');
+  let runtime;
+  try {
+    runtime = await createRuntime();
+  } catch (error) {
+    if (error instanceof SessionConfigError) return startFailed(error.code);
+    throw error;
+  }
+  let address;
+  try {
+    const bound = await runtime.listen();
+    address = runtime.external?.origin ?? bound;
+  } catch (error) {
+    await runtime.close();
+    throw error;
+  }
+  if (runtime.mode === 'server') {
+    const target = runtime.external ? 'WEB_ALLOWED_ORIGIN' : 'the private IP and published port';
+    console.log(`HentaiPark Web is ready. Open ${target} and sign in with AUTH_TOKEN.`);
+    if (runtime.external?.protocol !== 'https:') {
+      console.warn('HTTP sends credentials and sessions in cleartext. Use only on a trusted private network.');
+    }
+  } else {
+    console.log(`HentaiPark Web is ready\nOpen in your browser: ${address}\nKeep this console open while using the service.\nLocal unlock credential: instance.key in the configured data directory.`);
+  }
   let closing=false;const close=async()=>{if(closing)return;closing=true;try{await runtime.close();process.exitCode=0;}catch{process.exitCode=1;}};
   process.on('SIGINT',close);process.on('SIGTERM',close);
   if(process.platform==='win32'&&process.argv.includes('--open-browser')){
@@ -31,7 +57,7 @@ async function start() {
   }
 }
 try { await start(); }
-catch {
-  writeSync(2, 'event=runtime.startFailed code=INITIALIZATION_FAILURE\n');
-  process.exitCode=1;
+catch (error) {
+  const code = /^WEB_DATA_KEY_[A-Z_]+$/.test(error?.message) ? error.message : 'INITIALIZATION_FAILURE';
+  startFailed(code);
 }

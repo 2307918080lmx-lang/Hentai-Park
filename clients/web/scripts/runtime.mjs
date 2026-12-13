@@ -6,6 +6,7 @@ import { resolve, join, relative, isAbsolute, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { serverOrigin, SessionConfigError, validateCredential } from '../apps/api/dist/session.js';
 import { prepareWebVolume } from '../apps/api/dist/web-volume.js';
 import { AppDatabase } from '../apps/api/dist/database.js';
 import { buildApp, DiagnosticsLogger, diagnosticCode } from '../apps/api/dist/index.js';
@@ -30,11 +31,12 @@ import {
   SourceHostSubscriptionAdapter,
 } from '../apps/task-worker/dist/index.js';
 
+export { SessionConfigError };
 export const root = fileURLToPath(new URL('../', import.meta.url));
 
 export async function createRuntime(config = {}) {
   const mode = config.mode ?? process.env.WEB_SESSION_MODE ?? 'local';
-  if (!['local', 'server'].includes(mode)) throw Error('WEB_SESSION_MODE must be local or server');
+  if (!['local', 'server'].includes(mode)) throw new SessionConfigError('INVALID_SESSION_MODE');
 
   configureFakeIpAllowed(mode === 'local' || process.env.WEB_ALLOW_FAKE_IP === 'true');
 
@@ -47,26 +49,19 @@ export async function createRuntime(config = {}) {
     allowLocal: mode === 'local' || process.env.WEB_HTTP_PROXY_ALLOW_LOCAL === 'true',
   });
 
-  const hostAddress = config.host ?? process.env.HOST ?? '127.0.0.1';
+  const hostAddress = config.host ?? process.env.HOST ?? (mode === 'local' ? '127.0.0.1' : '');
+  if (!hostAddress || (mode === 'local' && !['127.0.0.1', 'localhost', '::1'].includes(hostAddress))) {
+    throw new SessionConfigError('INVALID_HOST');
+  }
   const origin = config.origin ?? process.env.WEB_ALLOWED_ORIGIN;
-  if (mode === 'local' && !['127.0.0.1', 'localhost', '::1'].includes(hostAddress)) {
-    throw Error('Local mode requires a loopback HOST; use server mode for remote access');
-  }
-  if (
-    mode === 'server' &&
-    (!(config.host ?? process.env.HOST) ||
-      !(config.authToken ?? process.env.AUTH_TOKEN) ||
-      !origin?.startsWith('https://'))
-  ) {
-    throw Error(
-      'Server mode requires explicit HOST, AUTH_TOKEN and HTTPS WEB_ALLOWED_ORIGIN through a trusted reverse proxy',
-    );
-  }
+  const credential = config.authToken ?? process.env.AUTH_TOKEN;
+  if (mode === 'server') validateCredential(credential);
+  const external = mode === 'server' && origin ? serverOrigin(origin) : undefined;
 
   const data = resolve(config.dataDir ?? process.env.DATA_DIR ?? join(root, 'data'));
   const downloads = resolve(config.downloadDir ?? process.env.DOWNLOAD_DIR ?? join(data, 'downloads'));
   const database = resolve(config.dbPath ?? process.env.WEB_DB_PATH ?? join(data, 'web.sqlite'));
-  await prepareWebVolume(data, database, downloads);
+  const volumeKey = await prepareWebVolume(data, database, downloads, undefined, mode === 'local');
   for (const path of [
     data,
     downloads,
@@ -85,8 +80,8 @@ export async function createRuntime(config = {}) {
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
   }
-  const secret = config.authToken ?? process.env.AUTH_TOKEN ?? (await readFile(keyFile, 'utf8')).trim();
-  if (secret.length < 16) throw Error('Instance credential must contain at least 16 characters');
+  const secret = credential ?? (await readFile(keyFile, 'utf8')).trim();
+  if (secret.length < 16) throw new SessionConfigError('INVALID_AUTH_TOKEN');
 
   const diagnosticsLogger = new DiagnosticsLogger(join(data, 'logs/app.log'));
   const registry = new SourceRegistry(join(data, 'source-registry.json'), join(data, 'plugins'));
@@ -102,6 +97,7 @@ export async function createRuntime(config = {}) {
     runtimePath: join(root, 'assets/runtime/park_runtime.js'),
     pluginDirectory: join(data, 'plugins'),
     stateDirectory: join(data, 'private'),
+    stateCipher: volumeKey,
     onError: () => {
       lastRuntimeError = { code: 'SOURCE_REAP_FAILED', at: new Date().toISOString() };
       diagnosticsLogger.record({ level: 'warn', event: 'sourceHost.reapFailed', code: 'SOURCE_REAP_FAILED' });
@@ -147,6 +143,7 @@ export async function createRuntime(config = {}) {
     }
 
     db = new AppDatabase(database);
+    volumeKey.bind(db.db);
     db.pruneMaintenance();
     gcTimer = setInterval(() => {
       try {
@@ -232,7 +229,7 @@ export async function createRuntime(config = {}) {
       downloadDir: downloads,
       downloadSettings,
       subscriptionSettings: () => ({
-        enabled: readSetting('subscriptionsEnabled', true) !== false,
+        enabled: readSetting('subscriptionsEnabled', true) !== false && readSetting('incognito', false) !== true,
         intervalMs: Number(readSetting('subscriptionIntervalMs', 21600000)),
       }),
       publishEvent: (event) => events.emit('domain-event', event),
@@ -252,8 +249,9 @@ export async function createRuntime(config = {}) {
       downloadDir: downloads,
       sessionMode: mode,
       authToken: secret,
-      allowedOrigin: origin,
+      allowedOrigin: external?.origin ?? origin,
       notifyControl: (id) => scheduler.notifyControl(id),
+      requestSubscriptionCheck: (id, version) => scheduler.requestSubscriptionCheck(id, version),
       subscriptionIntervalMs: () => scheduler.subscriptionIntervalMs,
       workerStatus: () => (scheduler.isRunning ? 'ready' : 'stopped'),
       events,
@@ -337,6 +335,8 @@ export async function createRuntime(config = {}) {
       data,
       downloads,
       hostAddress,
+      mode,
+      external,
       async listen(port = config.port ?? Number(process.env.PORT ?? 8787)) {
         return app.listen({ host: hostAddress, port });
       },

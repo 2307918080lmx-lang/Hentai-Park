@@ -1,3 +1,5 @@
+// 封装实例请求、会话与错误文案。受控浏览器的操作保持局部更新，避免重置当前结果。
+import { uuid } from './uuid.js';
 import { t } from './i18n.js';
 import { sharedStateStore, type DownloadIdentity } from './native.js';
 import { workIdentityKey } from '@hentai-park/domain-model';
@@ -367,10 +369,6 @@ export type DiagnosticLogEntry = {
   count?: number;
 };
 
-function uuid() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-  return String(Date.now()) + '-' + Math.random().toString(36).slice(2);
-}
 function requestKey() {
   return uuid();
 }
@@ -413,8 +411,13 @@ export function getCsrfToken(): string {
 export function requestErrorMessage(code?: string) {
   switch (code) {
     case 'NETWORK':
-    case 'HTTP':
       return t('连接失败，请稍后重试。');
+    case 'HTTP':
+      return t('服务器返回了错误响应。');
+    case 'PARSE':
+      return t('无法解析服务器响应。');
+    case 'INTERNAL_ERROR':
+      return t('服务器内部错误。');
     case 'TIMEOUT':
       return t('请求超时，请重试。');
     case 'CANCELLED':
@@ -430,6 +433,8 @@ export function requestErrorMessage(code?: string) {
     case 'VERIFICATION_REQUIRED':
     case 'CLOUDFLARE':
       return t('请完成站点验证后重试。');
+    case 'VERIFICATION_EXPIRED':
+      return t('验证请求已过期，请重新加载内容。');
     case 'BLOCKED':
     case 'FORBIDDEN':
     case 'PERMISSION_DENIED':
@@ -450,6 +455,8 @@ export function requestErrorMessage(code?: string) {
       return t('图片或媒体来源地址未通过安全校验，请检查站点或网络设置。');
     case 'VALIDATION':
     case 'VALIDATION_ERROR':
+    case 'BACKUP_DECRYPT_FAILED':
+      return t('无法解密备份，请检查密码、实例密钥或文件是否完整。');
     case 'BAD_REQUEST':
       return t('提交的内容无效，请检查后重试。');
     case 'CONFIRM_REQUIRED':
@@ -469,7 +476,14 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   }
   const csrf = getCsrfToken();
   if (init.method && init.method !== 'GET' && csrf) headers.set('x-csrf-token', csrf);
-  const response = await fetch(API_BASE + path, { ...init, headers, credentials: 'include' });
+  const search = path === '/api/v1/search';
+  const response = await fetch(API_BASE + path, { ...init, headers, credentials: 'include' }).catch((error: unknown) => {
+    // 只在 fetch 本身失败时判断为传输故障，避免把渲染或解析异常误归为网络问题。
+    if (!search || init.signal?.aborted || !(error instanceof TypeError)) throw error;
+    throw new ApiError(requestErrorMessage('NETWORK'), 0, { code: 'NETWORK' });
+  });
+  // 备份文件保持二进制，非成功响应继续使用统一的错误与会话处理。
+  if (response.ok && path === '/api/v1/backup/export-file') return (await response.blob()) as T;
   const body = (await response.json().catch((error: unknown) => {
     if (error instanceof Error && error.name === 'AbortError') throw error;
     return null;
@@ -486,10 +500,17 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
         window.dispatchEvent(new Event('hp:unauthorized'));
       }
     }
-    throw new ApiError(requestErrorMessage(shape?.code), response.status, {
+    // 反向代理可能只返回 HTML。保留 HTTP 状态，站点自己提供的错误码优先。
+    const code = shape?.code ?? (search ? ([408, 504].includes(response.status) ? 'TIMEOUT' : 'HTTP') : undefined);
+    throw new ApiError(requestErrorMessage(code), response.status, {
       ...shape,
+      code,
+      ...(search && !shape?.code ? { details: { status: response.status } } : {}),
       requestId: shape?.requestId ?? responseRequestId,
     });
+  }
+  if (search && (!body || typeof body !== 'object' || !('items' in body) || !Array.isArray(body.items))) {
+    throw new ApiError(requestErrorMessage('PARSE'), response.status, { code: 'PARSE' });
   }
   if (body && typeof body === 'object' && 'csrfToken' in body) csrfToken = String(body.csrfToken ?? '');
   if (body && typeof body === 'object' && 'sessionId' in body && 'authenticated' in body && body.authenticated === true) {
@@ -500,12 +521,17 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   if (path.endsWith('/session/logout')) {
     if (sessionChannel) sessionChannel.postMessage('logout');
     else {
-      try {localStorage.setItem(logoutKey,crypto.randomUUID());} catch { /* 已禁用跨标签存储。 */ }
+      try {localStorage.setItem(logoutKey,uuid());} catch { /* 已禁用跨标签存储。 */ }
     }
     clearSession();
   }
+  // 验证弹窗的启动、操作、关闭和完成均由发起页局部处理。网页登录成功仍需通知账号界面。
+  const verificationAction = path.endsWith('/verify-browser') ||
+    (path.startsWith('/api/v1/source-logins/') && (!path.endsWith('/complete') ||
+      (body && typeof body === 'object' && 'verification' in body && body.verification === 'completed')));
   if (
     response.ok &&
+    !verificationAction &&
     !path.startsWith('/api/v1/web-player/') &&
     init.method &&
     init.method !== 'GET' &&
@@ -916,15 +942,11 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ settings, version, requestKey: requestKey() }),
     }),
-  backupExport: async (include?: string[]) => {
-    const { requestId: _requestId, ...backup } = await request<Record<string, unknown>>('/api/v1/backup/export', {
+  backupExportFile: (include: string[], format: 'json' | 'parkbak', password?: string) =>
+    request<Blob>('/api/v1/backup/export-file', {
       method: 'POST',
-      body: JSON.stringify({ include, requestKey: requestKey() }),
-    });
-    return backup;
-  },
-  backupExportParkbakUrl: (include?: string[]) =>
-    API_BASE + '/api/v1/backup/export-file' + (include?.length ? '?include=' + enc(include.join(',')) : ''),
+      body: JSON.stringify({ include, format, password, plaintext: password === undefined }),
+    }),
   backupPreview: (backup: Record<string, unknown>) =>
     request<{
       partitions: Record<string, { incoming: number; added: number; replaced: number; retained: number; conflicts: number }>;
@@ -933,7 +955,7 @@ export const api = {
       preview: true;
       canImport: true;
     }>('/api/v1/backup/import/preview', { method: 'POST', body: JSON.stringify({ backup }) }),
-  backupPreviewParkbak: async (file: File) => {
+  backupPreviewParkbak: async (file: File, password?: string) => {
     const parkbakBase64 = bytesToBase64(await file.arrayBuffer());
     return request<{
       partitions: Record<string, { incoming: number; added: number; replaced: number; retained: number; conflicts: number }>;
@@ -941,18 +963,18 @@ export const api = {
       restoredSourcesDisabled: boolean;
       preview: true;
       canImport: true;
-    }>('/api/v1/backup/import/preview', { method: 'POST', body: JSON.stringify({ parkbakBase64 }) });
+    }>('/api/v1/backup/import/preview', { method: 'POST', body: JSON.stringify({ parkbakBase64, password }) });
   },
   backupImport: (backup: Record<string, unknown>) =>
     request<Record<string, unknown>>('/api/v1/backup/import', {
       method: 'POST',
       body: JSON.stringify({ backup, requestKey: requestKey() }),
     }),
-  backupImportParkbak: async (file: File) => {
+  backupImportParkbak: async (file: File, password?: string) => {
     const parkbakBase64 = bytesToBase64(await file.arrayBuffer());
     return request<Record<string, unknown>>('/api/v1/backup/import', {
       method: 'POST',
-      body: JSON.stringify({ parkbakBase64, requestKey: requestKey() }),
+      body: JSON.stringify({ parkbakBase64, password, requestKey: requestKey() }),
     });
   },
   diagnostics: () => request<Record<string, unknown>>('/api/v1/diagnostics'),

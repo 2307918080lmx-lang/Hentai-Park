@@ -54,6 +54,11 @@ public sealed class MainWindow : Window
     private static bool _unlockPromptOpen;
     private bool _active;
     internal bool IsActiveWindow => _active;
+    // 原生 WebView2 是独立 HWND，应用锁和窗口关闭必须同步隐藏它。
+    internal event Action? StopVerification;
+    internal bool HasVerification => StopVerification != null;
+    internal static MainWindow? OwnerOf(FrameworkElement element) =>
+        OpenWindows.FirstOrDefault(window => window.Content.XamlRoot == element.XamlRoot);
     private bool _closing;
     private bool _allowClose;
     private DataTransferManager? _shareManager;
@@ -416,6 +421,7 @@ public sealed class MainWindow : Window
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Background = c.Workspace,
         };
+        _workspaceTabs.SelectionChanged += (_, _) => StopVerification?.Invoke();
         _workspaceTabs.TabCloseRequested += (_, e) =>
         {
             if (_workspaceTabs.TabItems.IndexOf(e.Tab) > 0)
@@ -803,6 +809,7 @@ public sealed class MainWindow : Window
     private void RefreshOverlaysVisibility()
     {
         if (_onboardingOverlay is null) return;
+        if (IsGated) StopVerification?.Invoke();
         var needsOnboarding = !AppSettings.Instance.AdultConfirmed || !AppSettings.Instance.Onboarded;
         _onboardingOverlay.Visibility = needsOnboarding ? Visibility.Visible : Visibility.Collapsed;
         _lockOverlay.Visibility = (!needsOnboarding && _locked) ? Visibility.Visible : Visibility.Collapsed;
@@ -1031,6 +1038,7 @@ public sealed class MainWindow : Window
 
     private async void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
+        StopVerification?.Invoke();
         if (_allowClose) return;
         if (OpenWindows.Count > 1)
         {

@@ -134,6 +134,25 @@ const CHROMIUM_STEALTH_ARGS = [
   '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
 ];
 
+// 在共享锁内复核实例和租约，避免已排队的空闲回收误关后来复用或替换的浏览器。
+async function closeIdleBrowser(key: string, entry: SharedBrowserEntry) {
+  if (sharedBrowsers.get(key) !== entry || entry.refs !== 0) return;
+  clearTimeout(entry.idleTimer);
+  sharedBrowsers.delete(key);
+  try {
+    await entry.browser.close();
+  } finally {
+    await entry.tunnel.close();
+  }
+}
+
+// 服务关闭时直接等待空闲浏览器和代理退出，其他执行器仍在使用的租约不受影响。
+export function closeIdleSharedBrowsers() {
+  return withSharedLock(async () => {
+    await Promise.all(Array.from(sharedBrowsers, ([key, entry]) => closeIdleBrowser(key, entry)));
+  });
+}
+
 async function acquireSharedBrowser(executablePath?: string): Promise<{
   browser: Browser;
   tunnel: Awaited<ReturnType<typeof createBrowserTunnel>>;
@@ -187,14 +206,7 @@ async function acquireSharedBrowser(executablePath?: string): Promise<{
           current.refs = Math.max(0, current.refs - 1);
           if (current.refs === 0) {
             current.idleTimer = setTimeout(() => {
-              void withSharedLock(async () => {
-                const target = sharedBrowsers.get(key);
-                if (target === current && target.refs === 0) {
-                  sharedBrowsers.delete(key);
-                  await target.browser.close().catch(() => {});
-                  await target.tunnel.close().catch(() => {});
-                }
-              });
+              void withSharedLock(() => closeIdleBrowser(key, current)).catch(() => {});
             }, 5 * 60 * 1000);
             current.idleTimer.unref();
           }

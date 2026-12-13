@@ -70,7 +70,8 @@ public static class WorkCardBuilder
 
         if (!string.IsNullOrEmpty(item.Cover))
         {
-            BindCover(srcManifest,item.Cover,img,placeholderIcon,item.CoverBlurred);
+            var decodeWidth = double.IsNaN(width) ? 320 : Math.Clamp((int)Math.Ceiling(width * 2), 180, 480);
+            BindCover(srcManifest, item.Cover, img, placeholderIcon, item.CoverBlurred, decodeWidth);
         }
 
         // Single badge layer on cover per ANDROID.md / WINDOWS.md (omitted on live cards)
@@ -182,7 +183,7 @@ public static class WorkCardBuilder
             thumbBox.Children.Add(icon);
             thumbBox.Children.Add(img);
             if (!string.IsNullOrEmpty(item.Cover))
-                BindCover(srcManifest,item.Cover,img,icon,item.CoverBlurred);
+                BindCover(srcManifest, item.Cover, img, icon, item.CoverBlurred, decodePixelWidth: 160);
 
             Grid.SetColumn(thumbBox, 0);
             grid.Children.Add(thumbBox);
@@ -275,6 +276,7 @@ public static class WorkCardBuilder
 
     public static async Task LoadCoverIntoImageAsync(SourceManifest? source, string url, Image targetImage, UIElement? placeholderToHide = null)
     {
+        await PrivatePreview.LoadGate.WaitAsync();
         try
         {
             var bytes = await AppHost.Instance.Images.FetchImageBytesAsync(source, url);
@@ -292,10 +294,14 @@ public static class WorkCardBuilder
         {
             // Keep clean semantic icon placeholder on failure
         }
+        finally
+        {
+            PrivatePreview.LoadGate.Release();
+        }
     }
 
-    internal static void BindCover(SourceManifest? source,string url,Image target,UIElement? placeholder=null,bool forced=false) =>
-        PrivatePreview.Bind(target,(_,ct)=>AppHost.Instance.Images.FetchImageBytesAsync(source,url,ct:ct),forced,placeholder);
+    internal static void BindCover(SourceManifest? source,string url,Image target,UIElement? placeholder=null,bool forced=false,int decodePixelWidth=0) =>
+        PrivatePreview.Bind(target,(_,ct)=>AppHost.Instance.Images.FetchImageBytesAsync(source,url,ct:ct),forced,placeholder,decodePixelWidth:decodePixelWidth);
 
     private static MenuFlyout BuildContextMenu(Button anchor, WorkItem item, WorkNavigationCallbacks callbacks)
     {

@@ -14,13 +14,25 @@ namespace Park.App.Controls;
 /// <summary>仅用于封面和缩略预览，不改变正文、导出或缓存的文件。</summary>
 internal static class PrivatePreview
 {
+    internal static readonly SemaphoreSlim LoadGate = new(6, 6);
+
     public static Action<bool> Bind(Image target,Func<bool,CancellationToken,Task<byte[]>> fetch,bool forced=false,
-        UIElement? placeholder=null,BitmapBounds? crop=null,Action<bool>? failed=null)
+        UIElement? placeholder=null,BitmapBounds? crop=null,Action<bool>? failed=null,int decodePixelWidth=0)
     {
         var settings=AppSettings.Instance;bool subscribed=false;
         void Clear(){target.Source=null;if(placeholder!=null)placeholder.Visibility=Visibility.Visible;}
         var loader=new CoverPrivacyLoader<ImageSource>(forced,()=>settings.BlurCovers,()=>subscribed&&target.IsLoaded,
-            async (refresh,blurred,ct)=>{var bytes=await fetch(refresh,ct);ct.ThrowIfCancellationRequested();return await Decode(bytes,blurred,crop,ct);},
+            async (refresh,blurred,ct)=>{
+                await LoadGate.WaitAsync(ct);
+                try
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var bytes=await fetch(refresh,ct);
+                    ct.ThrowIfCancellationRequested();
+                    return await Decode(bytes,blurred,crop,ct,decodePixelWidth);
+                }
+                finally { LoadGate.Release(); }
+            },
             Clear,bitmap=>{target.Source=bitmap;if(placeholder!=null)placeholder.Visibility=Visibility.Collapsed;},value=>failed?.Invoke(value));
         void Privacy(){
             // 来自主 UI 的开关立即撤下旧图；从后台恢复设置则排进最高优先级 UI 工作。
@@ -35,10 +47,15 @@ internal static class PrivatePreview
         return refresh=>{if(target.IsLoaded)_=loader.LoadAsync(refresh);};
     }
 
-    internal static async Task<ImageSource> Decode(byte[] bytes,bool blur,BitmapBounds? crop,CancellationToken ct){
+    internal static async Task<ImageSource> Decode(byte[] bytes,bool blur,BitmapBounds? crop,CancellationToken ct,int decodePixelWidth=0){
         using var stream=new InMemoryRandomAccessStream();await stream.WriteAsync(bytes.AsBuffer());stream.Seek(0);
         ct.ThrowIfCancellationRequested();
-        if(!blur&&crop==null){var original=new BitmapImage();await original.SetSourceAsync(stream);return original;}
+        if(!blur&&crop==null){
+            var original=new BitmapImage();
+            if(decodePixelWidth>0){original.DecodePixelType=DecodePixelType.Logical;original.DecodePixelWidth=decodePixelWidth;}
+            await original.SetSourceAsync(stream);
+            return original;
+        }
         using var output=await DecodePixelsAsync(stream,blur,crop,ct);
         var source=new SoftwareBitmapSource();await source.SetBitmapAsync(output);return source;
     }

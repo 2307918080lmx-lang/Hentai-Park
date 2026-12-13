@@ -400,19 +400,57 @@ public static class DiscoverAndSearchViews
         var hasNextPage = false;
 
         string? nextPageError = null;
+        StackPanel? currentContainer = null;
+        GridView? currentGrid = null;
+        StackPanel? footerPanel = null;
+        SourceError? nextVerification = null;
 
-        void RenderItems()
+        bool MatchesDate(WorkItem work)
         {
             var from = preset["start"]?.ToString();
             var to = preset["end"]?.ToString();
-            bool MatchesDate(WorkItem work)
+            if (from is null && to is null) return true;
+            if (!DateTimeOffset.TryParse(work.Uploaded, out var date)) return false;
+            var day = date.LocalDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            return (from is null || string.CompareOrdinal(day, from) >= 0) &&
+                   (to is null || string.CompareOrdinal(day, to) <= 0);
+        }
+
+        void UpdateFooter()
+        {
+            if (footerPanel is null) return;
+            footerPanel.Children.Clear();
+            if (!hasNextPage)
             {
-                if (from is null && to is null) return true;
-                if (!DateTimeOffset.TryParse(work.Uploaded, out var date)) return false;
-                var day = date.LocalDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-                return (from is null || string.CompareOrdinal(day, from) >= 0) &&
-                       (to is null || string.CompareOrdinal(day, to) <= 0);
+                footerPanel.Visibility = Visibility.Collapsed;
+                return;
             }
+            footerPanel.Visibility = Visibility.Visible;
+            if (nextPageError is not null)
+                footerPanel.Children.Add(new TextBlock { Text = nextPageError, TextWrapping = TextWrapping.Wrap });
+            var moreBtn = VerificationView.Action(nextVerification, verified => LoadPageAsync(true, verified))
+                ?? ParkKit.TonalButton(L.Tr(nextPageError is null ? "加载更多" : "重试"), "\uE74B", onClick: () => _ = LoadPageAsync(append: true));
+            moreBtn.HorizontalAlignment = HorizontalAlignment.Center;
+            footerPanel.Children.Add(moreBtn);
+        }
+
+        void AddItemToCurrentView(WorkItem item)
+        {
+            if (reference)
+                currentContainer!.Children.Insert(currentContainer.Children.Count - 1,
+                    ParkKit.TonalButton(item.Title, onClick: () => callbacks.OpenWork(item, false)));
+            else if (isListLayout)
+                currentContainer!.Children.Insert(currentContainer.Children.Count - 1,
+                    WorkCardBuilder.CreateListRow(item, callbacks));
+            else
+                currentGrid!.Items.Add(WorkCardBuilder.CreateCard(item, callbacks));
+        }
+
+        void RenderItems()
+        {
+            currentContainer = null;
+            currentGrid = null;
+            footerPanel = null;
             var visible = cachedItems.Where(w => MatchesDate(w) && !AppHost.Instance.CurrentBlockEngine.IsBlocked(w)).ToList();
             if (visible.Count == 0 && !hasNextPage)
             {
@@ -420,48 +458,58 @@ public static class DiscoverAndSearchViews
                 return;
             }
 
-            var container = new StackPanel { Spacing = 14, Padding = new Thickness(0, 4, 0, 28) };
+            currentContainer = new StackPanel { Spacing = 14, Padding = new Thickness(0, 4, 0, 28) };
             if (reference)
             {
                 foreach (var item in visible)
-                    container.Children.Add(ParkKit.TonalButton(item.Title, onClick: () => callbacks.OpenWork(item, false)));
+                    currentContainer.Children.Add(ParkKit.TonalButton(item.Title, onClick: () => callbacks.OpenWork(item, false)));
             }
             else if (isListLayout)
             {
                 foreach (var w in visible)
-                    container.Children.Add(WorkCardBuilder.CreateListRow(w, callbacks));
+                    currentContainer.Children.Add(WorkCardBuilder.CreateListRow(w, callbacks));
             }
             else
             {
-                var gv = new GridView { SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = false };
+                currentGrid = new GridView { SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = false };
                 foreach (var w in visible)
-                    gv.Items.Add(WorkCardBuilder.CreateCard(w, callbacks));
-                container.Children.Add(gv);
+                    currentGrid.Items.Add(WorkCardBuilder.CreateCard(w, callbacks));
+                currentContainer.Children.Add(currentGrid);
             }
 
-            if (hasNextPage)
-            {
-                if (nextPageError is not null) container.Children.Add(new TextBlock { Text = nextPageError, TextWrapping = TextWrapping.Wrap });
-                var moreBtn = ParkKit.TonalButton(L.Tr(nextPageError is null ? "加载更多" : "重试"), "\uE74B", onClick: () => _ = LoadPageAsync(append: true));
-                moreBtn.HorizontalAlignment = HorizontalAlignment.Center;
-                container.Children.Add(moreBtn);
-            }
+            footerPanel = new StackPanel { Spacing = 10 };
+            currentContainer.Children.Add(footerPanel);
+            UpdateFooter();
 
-            resultsScroll.Content = container;
+            resultsScroll.Content = currentContainer;
         }
 
-        void ShowPage(WorkPage page, int number)
+        void ShowPage(WorkPage page, int number, bool append = false)
         {
             currentPage = number;
             completedFirstPage = true;
             currentCursor = page.Cursor;
             hasNextPage = page.HasNext;
-            cachedItems.AddRange(page.Items);
-            foreach (var section in page.Sections) cachedItems.AddRange(section.Items);
-            RenderItems();
+            var added = new List<WorkItem>(page.Items.Count);
+            added.AddRange(page.Items);
+            foreach (var section in page.Sections) added.AddRange(section.Items);
+            cachedItems.AddRange(added);
+            if (append && currentContainer is not null && (reference || isListLayout || currentGrid is not null))
+            {
+                foreach (var item in added)
+                {
+                    if (MatchesDate(item) && !AppHost.Instance.CurrentBlockEngine.IsBlocked(item))
+                        AddItemToCurrentView(item);
+                }
+                UpdateFooter();
+            }
+            else
+            {
+                RenderItems();
+            }
         }
 
-        async Task LoadPageAsync(bool append)
+        async Task LoadPageAsync(bool append, SiteVerification? resume = null)
         {
             if (append && pageLoading) return;
             pageRequest?.Cancel();
@@ -471,6 +519,7 @@ public static class DiscoverAndSearchViews
             var generation = ++requestGeneration;
             var requestedPage = append ? currentPage + 1 : 1;
             nextPageError = null;
+            nextVerification = null;
             if (!append)
             {
                 currentPage = 0;
@@ -495,18 +544,18 @@ public static class DiscoverAndSearchViews
                     completedFirstPage = true;
                     return;
                 }
-                var page = link is not null ? await AppHost.Instance.Sources.SearchLinkAsync(sourceKey, link, requestedPage, currentCursor, request.Token, Review) : searching
-                    ? await AppHost.Instance.Sources.SearchSourceAsync(sourceKey, currentKeyword, requestedPage, currentCursor, preset["filters"] as JsonObject, request.Token, Review, category)
-                    : await AppHost.Instance.Sources.FetchFeedAsync(sourceKey, currentFeed, requestedPage, currentCursor, preset["filters"] as JsonObject, request.Token);
+                var page = link is not null ? await AppHost.Instance.Sources.SearchLinkAsync(sourceKey, link, requestedPage, currentCursor, request.Token, Review, resume) : searching
+                    ? await AppHost.Instance.Sources.SearchSourceAsync(sourceKey, currentKeyword, requestedPage, currentCursor, preset["filters"] as JsonObject, request.Token, Review, category, resume, manualVerification: true)
+                    : await AppHost.Instance.Sources.FetchFeedAsync(sourceKey, currentFeed, requestedPage, currentCursor, preset["filters"] as JsonObject, request.Token, resume);
                 if (generation != requestGeneration || request.IsCancellationRequested) return;
 
-                ShowPage(page, requestedPage);
+                ShowPage(page, requestedPage, append);
             }
             catch (Exception) when (request.IsCancellationRequested) { }
             catch (SourceError se)
             {
                 var translated = L.TranslatePlugin(rec.Manifest.I18n, se.RawMessage, se.Params);
-                ShowFailure(translated, rec.Manifest.VpnHint ? "VPN / Proxy" : se.Code);
+                ShowFailure(translated, se.Verification != null ? rec.Manifest.Name : rec.Manifest.VpnHint ? "VPN / Proxy" : se.Code, se);
             }
             catch (Exception ex)
             {
@@ -518,16 +567,19 @@ public static class DiscoverAndSearchViews
                 if (generation == requestGeneration) pageLoading = false;
             }
 
-            void ShowFailure(string message, string detail)
+            void ShowFailure(string message, string detail, SourceError? failure = null)
             {
                 if (generation != requestGeneration) return;
                 if (append)
                 {
                     nextPageError = message;
-                    RenderItems();
+                    nextVerification = failure?.Verification != null ? failure : null;
+                    if (footerPanel is not null) UpdateFooter();
+                    else RenderItems();
                     return;
                 }
-                var retry = ParkKit.PrimaryButton(L.Tr("重试"), "\uE72C", () => _ = LoadPageAsync(false));
+                var retry = VerificationView.Action(failure, verified => LoadPageAsync(false, verified))
+                    ?? ParkKit.PrimaryButton(L.Tr("重试"), "\uE72C", () => _ = LoadPageAsync(false));
                 resultsScroll.Content = ParkKit.EmptyState("\uE783", message, detail, retry);
             }
         }
@@ -782,7 +834,7 @@ public static class DiscoverAndSearchViews
 
             CancellationTokenSource? pending = null;
             bool complete = false;
-            async Task LoadAsync()
+            async Task LoadAsync(SiteVerification? resume = null)
             {
                 if (pending != null || complete || !groupBox.IsLoaded) return;
                 using var request = new CancellationTokenSource();
@@ -796,7 +848,8 @@ public static class DiscoverAndSearchViews
                     try
                     {
                         page = await AppHost.Instance.Sources.SearchSourceAsync(src.Key, initialKeyword, ct: request.Token, category: category,
-                            review: (uri, replay, token) => SiteReview.ShowAsync(reviewHost, window, uri, replay, token));
+                            review: (uri, replay, token) => SiteReview.ShowAsync(reviewHost, window, uri, replay, token),
+                            resume: resume, manualVerification: true);
                     }
                     finally { slots.Release(); }
                     request.Token.ThrowIfCancellationRequested();
@@ -813,10 +866,12 @@ public static class DiscoverAndSearchViews
                     complete = true;
                 }
                 catch (Exception) when (request.IsCancellationRequested) { }
-                catch (Exception)
+                catch (Exception error)
                 {
-                    statusTitle.Text = $"{src.Manifest.Name} · {L.Tr("站点加载失败，请重试")}";
-                    rowScroll.Content = ParkKit.TonalButton(L.Tr("重试"), onClick: () => _ = LoadAsync());
+                    // 等候用户操作期间已归还并发名额，重读只替换本组结果。
+                    var verify = VerificationView.Action(error, LoadAsync);
+                    statusTitle.Text = src.Manifest.Name + " · " + (verify == null ? L.Tr("站点加载失败，请重试") : L.Tr("站点验证暂未完成"));
+                    rowScroll.Content = verify ?? ParkKit.TonalButton(L.Tr("重试"), onClick: () => _ = LoadAsync());
                 }
                 finally
                 {

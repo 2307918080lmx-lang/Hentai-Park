@@ -70,6 +70,12 @@ internal class ReaderPreferences(activity: Activity, internal val store: Progres
     }
     var incognito by mutableStateOf(data.optBoolean("incognito"))
         private set
+    var onlineSearchSuggestions by mutableStateOf(data.optBoolean("onlineSearchSuggestions", false))
+        private set
+    suspend fun updateSearchSuggestions(enabled: Boolean) {
+        save("onlineSearchSuggestions", enabled)
+        onlineSearchSuggestions = enabled
+    }
     var privacyGeneration = 0
         private set
     suspend fun setPrivateMode(enabled: Boolean) {
@@ -751,11 +757,11 @@ class MainActivity : ComponentActivity() {
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             }
             val navigation = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-            LaunchedEffect(store,prefs.confirmed,prefs.libraryHours,prefs.subscriptionHours,prefs.subscriptionNotifications,activityStarted,locked) {
+            LaunchedEffect(store,prefs.confirmed,prefs.libraryHours,prefs.subscriptionHours,prefs.subscriptionNotifications,activityStarted,locked,prefs.incognito) {
                 if (!prefs.confirmed) return@LaunchedEffect
                 val enabled=prefs.libraryHours>0 || prefs.subscriptionHours>0
                 scheduleUpdateWork(this@MainActivity,prefs.libraryHours,prefs.subscriptionHours)
-                if(!activityStarted || locked || !enabled && !prefs.subscriptionNotifications)return@LaunchedEffect
+                if(prefs.incognito || !activityStarted || locked || !enabled && !prefs.subscriptionNotifications)return@LaunchedEffect
                 while(true) {
                     try { checkAutomaticUpdates(this@MainActivity,store) }
                     catch(cancel:CancellationException){throw cancel}

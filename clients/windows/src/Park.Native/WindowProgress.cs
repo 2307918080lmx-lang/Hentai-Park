@@ -162,10 +162,10 @@ public sealed class WindowProgress : IAsyncDisposable
     public Task<ChapterProgress> SavePositionAsync(MediaPosition position, CancellationToken cancellation = default) =>
         Run(request => store.SavePosition(position,request), cancellation);
 
-    public Task<string> CreateBackupAsync(string directory,string timestamp,BackupScope scope,bool library,bool settings,bool sources,string registry,CancellationToken ct) =>
-        Run(request=>store.CreateDesktopBackup(directory,timestamp,scope,library,settings,sources,registry,request),ct);
-    public Task RestoreBackupAsync(string file,string registry,CancellationToken ct) =>
-        Run(request=>{store.RestoreDesktopBackup(file,registry,request);return true;},ct);
+    public Task<string> CreateBackupAsync(string directory,string timestamp,BackupScope scope,bool library,bool settings,bool sources,string registry,string? password,CancellationToken ct) =>
+        Run(request=>store.CreateDesktopBackup(directory,timestamp,scope,library,settings,sources,registry,password,request),ct);
+    public Task RestoreBackupAsync(string file,string registry,string? password,CancellationToken ct) =>
+        Run(request=>{store.RestoreDesktopBackup(file,registry,password,request);return true;},ct);
     public Task<string?> AutomaticBackupAsync(string dir,string stamp,string registry,CancellationToken ct) =>
         Run(request=>store.AutomaticDesktopBackupIfDue(dir,stamp,registry,request),ct);
 

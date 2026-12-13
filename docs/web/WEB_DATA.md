@@ -18,7 +18,7 @@ Web API 使用 Node.js `node:sqlite` 的 `DatabaseSync`。生产入口 `scripts/
 | 8 | chapters.node_type 保存音声资源节点类型 |
 | 9 | chapters.node_metadata_json 保存目录身份、字幕关联及语言等稳定节点信息 |
 
-媒体 token 和 `authorizationId` 由 API 进程内存管理，绑定来源、资源身份、当前会话和短期过期时间。客户端只提交服务器签发的授权身份，不能用自填上游 URL 或域名扩大访问范围。临时媒体 URL、HLS 密钥、反搜上传和验证 HTML 不进入作品、事件或普通缓存。站点 Cookie 与插件私有状态属于单独的按源持久化资产，保存在 `DATA_DIR/private/`；只有用户显式选择账号或 Cookie 分区时才允许进入备份。
+媒体 token 和 `authorizationId` 由 API 进程内存管理，绑定来源、资源身份、当前会话和短期过期时间。客户端只提交服务器签发的授权身份，不能用自填上游 URL 或域名扩大访问范围。临时媒体 URL、HLS 密钥、反搜上传和验证 HTML 不进入作品、事件或普通缓存。站点 Cookie 与插件私有状态属于单独的按源持久化资产，通过卷外密钥按站点认证加密后保存在 `DATA_DIR/private/`；只有用户显式选择账号或 Cookie 分区时才允许进入备份。
 
 DATA-002 的 worker 以 `domain_events` 为不可变事件源，通过 `event_outbox` 可靠发布；发布状态和尝试次数可恢复。SSE 使用全局 sequence 与 `Last-Event-ID` 重放，Web 消费端按 eventId 去重；`event_deliveries` 为需要持久投递账本的消费者提供唯一约束，不等同于每次 SSE 读取已经登记到该表。订阅检查在事务内写入 `subscription_seen`、`subscription_checks` 并更新成功时间；任务 worker 重启时重新扫描未完成任务和未发布 outbox。
 
@@ -109,7 +109,7 @@ queued/running/paused/failed --cancel--> cancelling --cancelled--> cancelled
 
 订阅检查依据明确的 baseline 标记决定首次检查，不能用 seen 条目是否非空推断。后续新内容才写入 `subscription_events`，检查本身另发已有类型的状态事件。事件已读使用实例共享的 `event_read_states(eventId)` 唯一键，多标签通过 SSE 同步；重复标记不产生第二条状态或重复事件。软删除订阅保留历史事件，禁用状态不参与调度；重新创建相同目标时重新建立基线。
 
-Server 会话使用 `HttpOnly; Secure; SameSite=Strict` 会话 Cookie 与独立 CSRF Cookie；写请求检查 Origin、CSRF 和进程级速率窗口。设置保存使用单调版本号，年龄确认、应用锁和锁定超时在 API 边界校验。备份导入在事务 savepoint 中合并，任意记录失败会回滚整个导入。诊断不包含 Cookie、Token、签名 URL 和私有内容；默认备份同样排除凭据，显式 accounts/cookies 分区才包含用户选择的持久敏感数据。
+Server 使用 `HttpOnly; SameSite=Strict` 会话 Cookie 与独立的 `SameSite=Strict` CSRF Cookie，HTTPS 来源下两者均设置 `Secure`；写请求检查 Origin、CSRF 和进程级速率窗口。设置保存使用单调版本号，年龄确认、应用锁和锁定超时在 API 边界校验。备份导入在事务 savepoint 中合并，任意记录失败会回滚整个导入。诊断不包含 Cookie、Token、签名 URL 和私有内容；默认备份同样排除凭据，显式 accounts/cookies 分区才包含用户选择的持久敏感数据。
 
 ## DATA-006/007 适配与恢复
 
@@ -118,6 +118,8 @@ SourceHost 适配器只发送稳定的 `source + workId + chapterId + variant + 
 worker 停止时先停止新扫描并取消活动调用，等待有超时与信号约束的处理回调、释放本进程租约，再结束调度；租约重新获取递增 generation，旧 generation 写入被 fencing 拒绝。没有发布器时不会把 outbox 伪标已发布，进程重启后继续发布未提交项。
 
 ## JSON 备份与物理迁移
+
+Compose 使用独立密钥卷，本机模式按数据目录生成密钥，直接运行 Server 时提供 `WEB_DATA_KEY_FILE`，见[密钥及迁移步骤](../../clients/web/DEPLOYMENT.md#先准备卷外密钥)。模型密钥绑定连接与地址，待恢复的站点数据按站点、字段隔离。手动备份默认使用口令加密，账号、Cookie、模型密钥分区要求加密。自动备份从卷外密钥派生独立密钥，原有明文文件不会被重新加密。加密文件内层沿用以下结构。
 
 格式固定为 `hentai-park-web-backup`、manifest version 1，分区枚举见 `WEB_API.md`。默认完整稳定分区不包含账号、Cookie 或下载元数据，用户可分别显式加入。恢复 works 的公开元数据、章节类型与字幕关联、作品级 null 历史、分类收藏、订阅基线、内容事件与已读状态；SQL 布尔 0 必须保持禁用，不以 `=== false` 误判。
 
@@ -140,7 +142,7 @@ worker 停止时先停止新扫描并取消活动调用，等待有超时与信�
 
 下载metadata保留kind/format/transform，本地hash校验、完整资源计划指纹、插件内容身份和账号上下文共同决定续取。实际计划变化或本地损坏时重取未完成资产；不能据同URL推断远站内容永远不变。已完成任务不因远站重解析而删除。离线访问不依赖远站或临时授权，仍受本机实例会话与真实路径/大小校验约束。
 
-私有Host文件是当前账号、Cookie和源设置事实；SQL中的source_accounts/source_settings是一次性待导入队列。导出不写镜像，持久失败保留队列，恢复普通源设置保留未导出的密码、账号和Cookie。普通备份不含下载文件，恢复下载元数据明确不可恢复，不假装文件存在。标签词包独立导入导出，临时媒体/附件缓存不混入业务备份；世界书术语包按原schema2完整放入默认备份。模型连接的非秘密设置默认导出，API密钥只有显式选择敏感分区才导出；目标实例以自己的AES-GCM密钥重新加密，绑定endpoint，普通恢复不覆盖未导出的私密列。备份专用导入/预览接口上限128MiB，导出使用紧凑JSON并预留封装空间；超过上限明确要求按分区分别导出，不产生无法重新导入的成功假象。
+私有Host文件是当前账号、Cookie和源设置事实；SQL中的source_accounts/source_settings是一次性待导入队列。导出不写镜像，持久失败保留队列，恢复普通源设置保留未导出的密码、账号和Cookie。普通备份不含下载文件，恢复下载元数据明确不可恢复，不假装文件存在。标签词包独立导入导出，临时媒体/附件缓存不混入业务备份；世界书术语包按原schema2完整放入默认备份。模型连接的非秘密设置默认导出，API密钥只有显式选择敏感分区才导出；目标实例以自己的AES-GCM密钥重新加密，绑定endpoint，普通恢复不覆盖未导出的私密列。备份专用导入/预览文件上限128MiB，导出使用紧凑JSON并预留封装空间；超过上限明确要求按分区分别导出，不产生无法重新导入的成功假象。
 
 下载的列表和网格共用作品、章节与筛选。列表标题和网格封面打开筛选范围内最近读过的可用章节；没有阅读记录时按章节顺序打开。列表封面和网格标题打开原作详情。具体章节仍可从展开的章节列表进入。
 

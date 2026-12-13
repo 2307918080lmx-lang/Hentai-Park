@@ -1,3 +1,4 @@
+// 按可见性和站点配置加载发现页分区，分页与验证后的重试复用当前站点会话。
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { type ApiWork, type Source, type DiscoveryShelf } from './api.js';
 import { Arrow, ContentShelf } from './browse-ui.js';
@@ -7,6 +8,8 @@ import { t, pluginText } from './i18n.js';
 import {usePreferences} from './preferences.js';
 import { browseSession } from './browse-session-cache.js';
 import { navigateClick } from './app/app-context.js';
+// 在受阻站点的原列表位置验证并重读失败的分页。
+import { ReadVerification } from './source-login-controls.js';
 
 /** Each displayed source owns its request and cursor, just as an Android feed session does. */
 export function HomeSource({ source, visible, directory, hiddenWorks = false, saving = false, onToggleHidden, navigate, renderItem }: {
@@ -92,7 +95,11 @@ export function HomeSource({ source, visible, directory, hiddenWorks = false, sa
     {canLoad ? <>
       {pages.length ? <ContentShelf shelf={shelf} heading={false} local navigate={navigate} renderItem={renderItem} onReachEnd={visible && nextCursor && !loading && !error ? loadNext : undefined} /> : null}
       {!pages.length && (!activated || loading) ? <HomeShelfSkeleton mediaKind={manifest.isPlayable === true ? 'video' : manifest.type === 'article' ? 'article' : 'comic'} /> : null}
-      {error ? <div className="source-feed-status" role="status"><p>{errorMessage(error)}</p><button className="chip" onClick={() => void session.retry()}>{t('重试')}</button></div> : null}
+      {error ? <div className="source-feed-status" role="status">
+        <p>{errorMessage(error)}</p>
+        {visible && <ReadVerification source={source.source} error={error} onRetry={() => void session.retry()} />}
+        <button className="chip" onClick={() => void session.retry()}>{t('重试')}</button>
+      </div> : null}
     </> : !directory && !hiddenWorks && (manifest.capabilities as Record<string,unknown> | undefined)?.subscription ? <div className="source-feed-actions"><a className="chip" href={'/channel/' + encodeURIComponent(source.source)} onClick={event => {if(event.button===0&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){event.preventDefault();navigate(event.currentTarget.getAttribute('href')!);}}}>{t('打开频道')}</a><p className="muted">{t('此站点不提供公开推荐，使用上方的可用入口浏览。')}</p></div> : !directory && !hiddenWorks ? <p className="muted">{t((manifest.capabilities as Record<string,unknown> | undefined)?.reverseSearch || (manifest.capabilities as Record<string,unknown> | undefined)?.metadataSearch || manifest.rankingOnly ? '此站点不提供公开推荐，使用上方的可用入口浏览。' : '此来源不提供公开目录，可从已收藏作品或作品直达链接进入。')}</p> : null}
   </section>;
 }

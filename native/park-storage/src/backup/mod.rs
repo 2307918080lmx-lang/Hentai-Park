@@ -3,6 +3,7 @@ pub use desktop::{automatic_desktop_if_due, import_desktop, save_desktop};
 mod archive;
 pub use archive::{search_history, HistoryEdit, add_blocked_tag, automatic_if_due, block_library_item, ignore_dictionary_reminder, remember_game_reply, save, set_home_membership, set_preferences};
 mod encode;
+mod envelope;
 mod import;
 mod cancel_read;
 pub use import::{DecodedBackup, Import};
@@ -52,9 +53,7 @@ type Object = Map<String, Value>;
 
 fn read_json(path: &Path) -> Result<Option<Value>> {
     match fs::symlink_metadata(path) {
-        Ok(m) if m.is_file() => Ok(Some(serde_json::from_reader(io::BufReader::new(
-            fs::File::open(path)?,
-        ))?)),
+        Ok(m) if m.is_file() => Ok(Some(serde_json::from_slice(&crate::privacy::read(path)?)?)),
         Ok(_) => Err(Error::Invalid),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.into()),

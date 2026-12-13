@@ -81,21 +81,23 @@ extension ProgressSession {
     #if os(iOS) || os(macOS)
     /// The caller obtains confirmation before invoking this method. Missing
     /// plugin suggestions are returned as data; no plugin URL is installed.
-    public func restoreBackup(from url: URL, library: SourceLibrary) async throws -> [RestoredSource] {
-        try await restoreBackup(from: url, library: library, browser: SiteCookieRecovery())
+    public func restoreBackup(from url: URL, library: SourceLibrary, password: String? = nil) async throws -> [RestoredSource] {
+        try await restoreBackup(from: url, library: library, browser: SiteCookieRecovery(), password: password)
     }
     #endif
 
-    func restoreBackup(from url: URL, library: SourceLibrary, browser: RecoveryBrowser) async throws -> [RestoredSource] {
+    func restoreBackup(from url: URL, library: SourceLibrary, browser: RecoveryBrowser, password: String? = nil) async throws -> [RestoredSource] {
         let reviewGeneration=RestoredReviewScope.shared.begin(directory)
         let missing = try await run { store, request in
             try BackupImportFile.withSnapshot(from: url) { local in
                 let polyfills = try String(contentsOf: library.resources.appendingPathComponent("park_polyfills.js"),
                                            encoding: .utf8)
                 return try store.restoreBackup(file: local.path, polyfills: polyfills,
-                                               browser: browser, request: request)
+                                               browser: browser, password: password, request: request)
             }
         }
+        // 导入成功后，按目录清除缓存，让下次读取使用恢复后的会话与设置。
+        library.refreshAfterRestoreInstall(directory: directory)
         RestoredReviewScope.shared.publish(directory,reviewGeneration,missing.map(\.key))
         await MainActor.run {
             let center = NotificationCenter.default

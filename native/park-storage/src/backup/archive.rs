@@ -209,13 +209,17 @@ pub fn save(
     library: bool,
     settings: bool,
     sources: bool,
+    password: Option<&str>,
     cancelled: impl Fn() -> bool,
 ) -> Result<String> {
     ready(root)?;
     persist(
         dir,
         timestamp,
-        |out| encode::write(db, root, out, scope, library, settings, sources, &cancelled),
+        |out| super::envelope::write(out, scope, password, |writer| {
+            if cancelled() { return Err(Error::Cancelled); }
+            encode::write_at(db, root, writer, scope, library, settings, sources, now_ms()? as u128, &cancelled)
+        }),
         &cancelled,
     )
 }
@@ -243,7 +247,12 @@ fn automatic_files(dir: &Path, cancelled: &impl Fn() -> bool) -> Result<Vec<(i64
             continue;
         }
         // 读到 gzip 尾部并验证 CRC，未知版本和损坏文件全部保留。
-        let stream = BufReader::new(MultiGzDecoder::new(BufReader::new(fs::File::open(&p)?)));
+        let input = match super::envelope::open(&p, None, cancelled) {
+            Ok(reader) => reader,
+            Err(Error::Invalid) => continue,
+            Err(error) => return Err(error),
+        };
+        let stream = BufReader::new(MultiGzDecoder::new(input));
         if let Ok(h) = serde_json::from_reader::<_, Header>(stream) {
             if h.format == "parkbak" && h.version == 1 && h.origin == "automatic" {
                 files.push((h.created_at, p));
@@ -302,7 +311,7 @@ pub(super) fn automatic_with_snapshot(
         let name = persist(
             dir,
             timestamp,
-            |out| {
+            |file| super::envelope::write(file, Scope::Automatic, None, |out| {
                 let desktop_sources = sources()?;
                 encode::write_sections(
                     db,
@@ -316,7 +325,7 @@ pub(super) fn automatic_with_snapshot(
                     &cancelled,
                     desktop_sources.as_ref(),
                 )
-            },
+            }),
             &cancelled,
         )?;
         (now, dir.join(name))

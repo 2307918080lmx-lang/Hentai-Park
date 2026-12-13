@@ -1,3 +1,4 @@
+import { uuid } from './uuid.js';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { request } from './api.js';
@@ -71,13 +72,13 @@ export function LiveChat({ source, workId }: { source: string; workId: string })
         chatId = undefined;
         void request('/api/v1/live-chat/' + encodeURIComponent(id), {
           method: 'DELETE',
-          body: JSON.stringify({ requestKey: crypto.randomUUID() }),
+          body: JSON.stringify({ requestKey: uuid() }),
         }).catch(() => {});
       }
     };
     void request<{ chatId: string; eventsUrl: string }>(
       '/api/v1/live/' + encodeURIComponent(source) + '/' + encodeURIComponent(workId) + '/chat',
-      { method: 'POST', body: JSON.stringify({ requestKey: crypto.randomUUID() }), signal: abort.signal },
+      { method: 'POST', body: JSON.stringify({ requestKey: uuid() }), signal: abort.signal },
     )
       .then((result) => {
         chatId = result.chatId;

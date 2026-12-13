@@ -43,8 +43,9 @@ internal sealed class LocalBackupCatalog:StackPanel
         try{
             if(kind=="share"){await owner.ShareFileAsync(LocalBackups.PathFor(AppPaths.BackupsDir,entry));return;}
             if(kind=="restore"){
-                if(!await ConfirmRestore(XamlRoot,entry.Name))return;
-                await AppHost.Instance.Backups.RestoreAsync(LocalBackups.PathFor(AppPaths.BackupsDir,entry));
+                var restore = await ConfirmRestore(XamlRoot,entry.Name);
+                if (!restore.Accepted) return;
+                await AppHost.Instance.Backups.RestoreAsync(LocalBackups.PathFor(AppPaths.BackupsDir,entry), restore.Password);
                 message.Text=L.Tr("恢复完成");
             }else{
                 var dialog=new ContentDialog{XamlRoot=XamlRoot,Title=L.Tr("删除备份？"),Content=entry.Name,PrimaryButtonText=L.Tr("删除"),CloseButtonText=L.Tr("取消"),DefaultButton=ContentDialogButton.Close};
@@ -52,12 +53,21 @@ internal sealed class LocalBackupCatalog:StackPanel
                 await Task.Run(()=>LocalBackups.Delete(AppPaths.BackupsDir,entry));message.Text="";
             }
             await Refresh();
-        }catch(Park.Native.Bindings.StorageException.InvalidBackup){message.Text=L.Tr("备份数据无效");}
+        }catch(Park.Native.Bindings.StorageException.InvalidBackup){message.Text=L.Tr("密码或本机密钥不匹配，或备份文件无效。");}
         catch(Exception){message.Text=L.Tr("操作失败，请重试");}
         finally{busy=false;rows.IsHitTestVisible=true;}
     }
-    internal static async Task<bool> ConfirmRestore(XamlRoot root,string name){
-        var prompt=new ContentDialog{XamlRoot=root,Title=L.Tr("恢复备份？"),Content=name+"\n"+L.Tr("备份会与当前数据合并：收藏与进度保留合并规则，设置会被覆盖；如果包含登录与确认状态，也会替换对应站点的当前会话。"),PrimaryButtonText=L.Tr("从此备份恢复"),CloseButtonText=L.Tr("取消"),DefaultButton=ContentDialogButton.Close};
-        return await prompt.ShowAsync()==ContentDialogResult.Primary;
+    // 本机列表和外部文件共用恢复确认，取消时不提交密码，自动备份和旧明文格式不传密码。
+    internal static async Task<(bool Accepted, string? Password)> ConfirmRestore(XamlRoot root,string name){
+        var password = new PasswordBox { Header = L.Tr("备份密码（本机或未加密备份留空）") };
+        var content = new StackPanel { Spacing = 10 };
+        content.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Text = name + "\n" + L.Tr("备份会与当前数据合并：收藏与进度保留合并规则，设置会被覆盖；如果包含登录与确认状态，也会替换对应站点的当前会话。") });
+        content.Children.Add(password);
+        var prompt=new ContentDialog{XamlRoot=root,Title=L.Tr("恢复备份？"),Content=content,PrimaryButtonText=L.Tr("从此备份恢复"),CloseButtonText=L.Tr("取消"),DefaultButton=ContentDialogButton.Close};
+        try {
+            var accepted = await prompt.ShowAsync() == ContentDialogResult.Primary;
+            return (accepted, accepted && password.Password.Length > 0 ? password.Password : null);
+        }
+        finally { password.Password = ""; }
     }
 }

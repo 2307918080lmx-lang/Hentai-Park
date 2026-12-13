@@ -39,6 +39,8 @@ public sealed class AppHost
         if (_initialized) return;
         AppPaths.EnsureDirectories();
 
+        // 必须在核心重放备份事务与读取站点文件前交付当前用户的密钥。
+        await Park.Engine.Security.SecretVault.InitializeStorageAsync();
         Database = new ParkDatabase();
         await Database.InitializeAsync();
         await AppLog.Instance.InitializeAsync();
@@ -61,7 +63,6 @@ public sealed class AppHost
         await Cookies.LoadAllAsync();
 
         Http = new ParkHttpService(Cookies);
-        Images = new ImagePipeline(Http);
 
         JsEngine = new WebViewJsEngine(
             Http,
@@ -69,6 +70,10 @@ public sealed class AppHost
             onPersist: (key, storeObj, flush) => Sources.HandleRuntimePersistAsync(key, storeObj, flush));
 
         Sources = new SourceManager(JsEngine, Http, Cookies);
+        // 图片默认请求头和解密参数只存在于插件真实清单，静态站点索引不包含这些字段。
+        Images = new ImagePipeline(Http, Sources.ReadImageManifestAsync);
+        Images.BrowserImage = (source, uri, headers, ct) =>
+            JsEngine.ReadBrowserImageAsync(source, uri, headers, Sources.HostWindowHandle, ct);
         await Sources.InitializeAsync();
         Subscriptions = new SubscriptionChecks(Database, Sources);
         Subscriptions.Start();

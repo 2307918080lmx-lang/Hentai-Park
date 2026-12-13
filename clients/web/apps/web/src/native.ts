@@ -1,3 +1,4 @@
+import { uuid } from './uuid.js';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { LibraryEntry } from './api.js';
 import { downloadTaskId } from '@hentai-park/domain-model';
@@ -128,7 +129,7 @@ export function useBackDismissable(active: boolean, onDismiss: () => void) {
   callbackRef.current = onDismiss;
   useEffect(() => {
     if (!active || typeof window === 'undefined') return;
-    const id = typeof crypto !== 'undefined' ? crypto.randomUUID() : String(Math.random());
+    const id = uuid();
     let closedByPop = false;
     const entry = {
       id,
@@ -172,7 +173,7 @@ function normalizeState(value: unknown): SharedState {
   };
 }
 
-export const tabId = typeof crypto !== 'undefined' ? crypto.randomUUID() : String(Date.now()) + Math.random();
+export const tabId = uuid();
 export function createSharedStateStore() {
   let state = initialState;
   const listeners = new Set<() => void>();

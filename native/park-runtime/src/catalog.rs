@@ -25,6 +25,8 @@ pub struct Installed {
     pub sha256: String,
     #[serde(default, rename = "installGeneration")]
     pub install_generation: Option<String>,
+    #[serde(default, rename = "categoryOverride")]
+    pub category_override: Option<String>,
     pub enabled: Option<bool>,
 }
 #[derive(Deserialize)]
@@ -168,7 +170,11 @@ impl SourceCatalog {
         let _gate = self.lock(false, &call)?;
         let entry = self.registered()?.into_iter().find(|s| s.key == key).ok_or(Error::Config)?;
         let script = read_script(&self.root, key, &entry.sha256)?;
-        Ok(self.inspect_script_cached(key, &script, call)?.0)
+        let mut manifest = self.inspect_script_cached(key, &script, call)?.0;
+        if let Some(category) = entry.category_override {
+            manifest["category"] = Value::String(category);
+        }
+        Ok(manifest)
     }
     pub fn library_source_kinds(&self, keys: &[String], call: Invocation) -> Result<HashMap<String, String>, Error> {
         let _gate = self.lock(false, &call)?;

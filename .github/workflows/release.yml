@@ -40,6 +40,9 @@ jobs:
     if: github.event_name == 'push' || inputs.action == 'build'
     uses: ./.github/workflows/windows-release.yml
     secrets: inherit
+  linux:
+    if: github.event_name == 'push' || inputs.action == 'build'
+    uses: ./.github/workflows/linux-release.yml
   web-build:
     if: github.event_name == 'push' || inputs.action == 'build'
     uses: ./.github/workflows/web-docker.yml
@@ -84,6 +87,11 @@ jobs:
           gh run download "$RUN" --name distribution-apple --dir test/apple
           gh run download "$RUN" --name distribution-windows-x64 --dir test/windows
           gh run download "$RUN" --name distribution-windows-arm64 --dir test/windows
+          gh run download "$RUN" --name distribution-linux-amd64 --dir test/linux
+      - name: 核对 Linux 包名、架构、版本和摘要
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: bash clients/linux/verify-package.sh test/linux "$VERSION"
       - name: 核对三份已验 APK 和正式签名
         env:
           VERSION: ${{ steps.meta.outputs.version }}
@@ -126,7 +134,7 @@ jobs:
             compgen -G "test/windows/*-windows-$arch-setup*.exe"
             compgen -G "test/windows/*-windows-$arch-portable*.zip"
           done
-          mv test/apple/* test/windows/* test/release/
+          mv test/apple/* test/windows/* test/linux/* test/release/
       - uses: actions/upload-artifact@v4
         with:
           name: verified-distribution

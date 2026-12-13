@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+html,body,ruffle-player{width:100%;height:100%;margin:0;display:block}
+body{background:#101010;color:white;overflow:hidden;font:1rem sans-serif}
+</style>
+<body>
+<script>
+"use strict";
+const [source, movie, message] = __PARK_ARGUMENTS__;
+const failure = () => { document.body.textContent = message; };
+window.RufflePlayer = {config:{polyfills:false, allowScriptAccess:false, openUrlMode:"deny"}};
+const script = document.createElement("script");
+script.onerror = failure;
+script.onload = async () => {
+  try {
+    const player = window.RufflePlayer.newest().createPlayer();
+    document.body.replaceChildren(player);
+    await player.load(movie);
+    player.focus();
+  } catch { failure(); }
+};
+script.src = source;
+document.head.appendChild(script);
+</script>

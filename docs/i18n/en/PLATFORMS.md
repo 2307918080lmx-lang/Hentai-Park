@@ -32,6 +32,10 @@ The universal preview ZIP for macOS 12 and later supports Apple silicon and Inte
 
 For Windows, choose the x64 or ARM64 installer or portable ZIP for your device. Portable ZIPs can be extracted and run directly. Files marked `unsigned` are not signed. Windows backups include reading notes, Tavern assets and conversations. Site sessions are optional. Keep the original file and check the restored passages and conversations.
 
+## Linux
+
+The GTK preview supports browsing, reading and downloads. It uses GStreamer for playback and WebKitGTK for site sign-in. Only a locally built `.deb` on Ubuntu 26.04 x86_64 has been tested. Other distributions, architectures and full desktop feature parity remain unverified. See [build instructions and limits](../../linux/DEVELOPMENT.md).
+
 ## Web
 
 You can [host it yourself](../../../clients/web/DEPLOYMENT.md) for one user. Remote access requires HTTPS and an instance credential. Clients do not sync automatically. Web supports JSON and `.parkbak`. The shared .parkbak sections carry collections, history, progress, notes, subscription targets, Tavern resources and conversations, shared settings and optional site sessions. Check the restore report for platform-specific items. Check collections and progress after import; save downloaded media separately.

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=HentaiPark
+Exec=hentai-park
+Icon=io.github.twobirdsfly.HentaiPark
+Terminal=false
+Categories=Graphics;Viewer;
+StartupNotify=true

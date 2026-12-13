@@ -156,6 +156,19 @@ impl ReverseCandidates {
     }
 }
 
+impl ReverseQuery {
+    /// Browser result conditions for Rust hosts. No page script is accepted.
+    pub fn browser_conditions(&self) -> Option<Value> {
+        let browser = self.browser.as_ref()?;
+        Some(json!({
+            "resultParams":browser["resultParams"],
+            "resultSelector":browser["resultSelector"],
+            "emptySelector":browser["emptySelector"],
+            "emptyText":browser["emptyText"]
+        }))
+    }
+}
+
 #[uniffi::export]
 impl ReverseQuery {
     pub fn preview(&self) -> Result<String> {

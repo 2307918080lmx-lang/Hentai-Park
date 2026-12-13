@@ -26,6 +26,7 @@ HentaiPark는 처음에 Android 휴대폰만을 위해 만들었습니다. **지
 - **iPhone과 iPad**에서는 iOS 또는 iPadOS 15 이상에서 사용해 볼 수 있습니다. 설치하기 전에 IPA에 서명해야 합니다.
 - **Windows**는 x64와 ARM64용 설치 프로그램 및 포터블 ZIP을 제공합니다.
 - **macOS** 네이티브 앱은 개발 중이며 현재 릴리스에는 macOS 설치 파일이 없습니다.
+- **Linux** Ubuntu 26.04 x86_64에서 [네이티브 미리보기 버전을 빌드하고 설치](../../linux/DEVELOPMENT.md)할 수 있습니다. 아직 릴리스 다운로드는 없습니다.
 - **Web**은 1인용으로 [직접 호스팅](../../../clients/web/DEPLOYMENT.md)할 수 있습니다. 원격 접속에는 HTTPS와 인스턴스 인증 정보가 필요합니다. 클라이언트 간 데이터는 자동으로 동기화되지 않습니다.
 
 [플랫폼 및 설치 안내](PLATFORMS.md)

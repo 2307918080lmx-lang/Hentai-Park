@@ -32,6 +32,10 @@ macOS 12 及以上可試用通用 ZIP，支援 Apple 晶片與 Intel。體驗套
 
 Windows 提供 x64 與 ARM64 安裝程式及可攜式 ZIP。 可攜版 ZIP 解壓縮後即可執行。標示 `unsigned` 的檔案未經簽署。Windows 備份包含閱讀標註、酒館資源及對話。站點登入狀態可選，還原後請核對原文位置與對話，保留原始檔案。
 
+## Linux
+
+GTK 預覽版可瀏覽、閱讀與下載，使用 GStreamer 播放及 WebKitGTK 登入。僅驗證過 Ubuntu 26.04 x86_64 本機建置的 `.deb`，其他發行版、架構與完整桌面功能仍待驗證。見[建置與限制](../../linux/DEVELOPMENT.md)。
+
 ## Web
 
 可[自行架設](../../../clients/web/DEPLOYMENT.md)，每個執行個體供一人使用，遠端存取需要 HTTPS 與存取憑證。各平台不會自動同步。 Web 支援 JSON 和 `.parkbak`。與 Android 交換 .parkbak 時可移轉收藏、進度、歷史、標註、訂閱目標、酒館資源和會話、共用設定及選取的站點憑證。請核對報告中的平台專用項目。匯入後請核對收藏與進度，並另外保存已下載的媒體。

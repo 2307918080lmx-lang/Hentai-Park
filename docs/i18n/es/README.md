@@ -26,6 +26,7 @@ HentaiPark nació como una aplicación exclusiva para teléfonos Android. **La v
 - **iPhone y iPad** requieren iOS o iPadOS 15 o posterior. Hay que firmar el IPA antes de instalarlo.
 - **Windows** ofrece instaladores y archivos ZIP portátiles para x64 y ARM64.
 - **macOS** tiene un cliente nativo en desarrollo. La versión publicada aún no incluye un paquete para macOS.
+- **Linux** [Compila e instala la versión preliminar nativa](../../linux/DEVELOPMENT.md) en Ubuntu 26.04 x86_64. Aún no hay un paquete publicado.
 - **Web** se puede [alojar en un servidor propio](../../../clients/web/DEPLOYMENT.md) para una persona. El acceso remoto requiere HTTPS y credenciales de la instancia. Los clientes no se sincronizan automáticamente.
 
 [Plataformas e instalación](PLATFORMS.md)

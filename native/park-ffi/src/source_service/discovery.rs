@@ -8,6 +8,7 @@ pub enum SitePreference {
     Like { enabled: bool },
     Favorite { enabled: bool },
     Rating { stars: f64 },
+    FavoriteIn { folder: String },
 }
 fn valid_stars(n: f64) -> bool {
     n.is_finite() && (0.5..=5.0).contains(&n) && (2.0 * n).fract() == 0.0
@@ -39,11 +40,15 @@ pub enum BrowseMethod {
     SubscriptionPosts,
     SubscriptionMedia,
     SubscriptionQuery,
+    FavoriteFolders,
+    Favorites,
 }
 impl BrowseMethod {
     fn protocol(&self) -> (&'static str, usize, usize) {
         match self {
             Self::Feed => ("feed", 2, 2),
+            Self::FavoriteFolders => ("favoriteFolders", 0, 0),
+            Self::Favorites => ("favorites", 1, 1),
             Self::SubscriptionTargets => ("subscription.targets", 1, 1),
             Self::SubscriptionResolve => ("subscription.resolve", 1, 1),
             Self::SubscriptionNormalize => ("updateSubscriptions.normalize", 2, 2),
@@ -113,13 +118,22 @@ impl SourceService {
         request: Arc<Request>,
     ) -> Result<String> {
         let call = plugins::budget(&request);
-        if self.catalog.manifest(&source, call.clone())?["capabilities"]["interaction"] != true {
+        let manifest = self.catalog.manifest(&source, call.clone())?;
+        let capabilities = &manifest["capabilities"];
+        if capabilities["interaction"] != true {
             return Err(SourceFailure::Unsupported);
         }
         let change = match change {
             Some(SitePreference::Like { enabled }) => json!({"type":"like","value":enabled}),
             Some(SitePreference::Favorite { enabled }) => {
                 json!({"type":"favorite","value":enabled})
+            }
+            Some(SitePreference::FavoriteIn { folder })
+                if capabilities["favoriteTarget"] == true
+                    && !folder.trim().is_empty()
+                    && folder.len() <= 512 =>
+            {
+                json!({"type":"favorite","value":true,"folder":folder})
             }
             Some(SitePreference::Rating { stars }) if valid_stars(stars) => {
                 json!({"type":"rating","value":stars})
@@ -158,6 +172,7 @@ impl SourceService {
                     value.as_f64() == change["value"].as_f64()
                 } else {
                     *value == change["value"]
+                        && (change["folder"].is_null() || row["folder"] == change["folder"])
                 };
             }
         }
@@ -172,44 +187,50 @@ impl SourceService {
             let call = plugins::budget(&request);
             call.check()?;
             match self.catalog.manifest(&entry.key, call) {
-                Ok(manifest) => result.push(json!({
-                    "key":entry.key, "name":manifest["name"], "category":manifest["category"], "type":manifest["type"], "color":manifest["color"],
-                    "lorebooks":manifest["feeds"].as_array().is_some_and(|feeds| feeds.iter().any(|f| f["key"]=="lorebooks")),
-                    "feed":manifest["feeds"].as_array().is_some_and(|rows| !rows.is_empty()),
-                    "entryFeed":manifest["feeds"].as_array().and_then(|feeds|
-                        feeds.iter().find(|feed| feed["key"] == manifest["defaultFeed"]).or_else(|| feeds.first())),
-                    "description":manifest["description"], "linkPatterns":manifest["linkPatterns"], "idPattern":manifest["idPattern"], "enabled":entry.enabled!=Some(false),
-                    "rankFeed":manifest["feeds"].as_array().and_then(|feeds|
-                        ["rank","toplist","popular"].iter().find_map(|needle| feeds.iter()
-                            .filter_map(|feed| feed["key"].as_str())
-                            .find(|key| key.to_ascii_lowercase().contains(needle)))),
-                    "random":manifest["capabilities"]["random"],
-                    "resolveLink":manifest["capabilities"]["resolveLink"],
-                    "accountRequired":manifest["account"]["required"] == true || manifest["account"]["managedAccount"] == true,
-                    "accountStatus":manifest["capabilities"]["status"],
-                    "reverseOnly":manifest["reverseSearchOnly"],
-                    "search":manifest["capabilities"]["search"],
-                    "detail":manifest["capabilities"]["detail"],
-                    "comments":manifest["capabilities"]["comments"],
-                    "related":manifest["capabilities"]["related"],
-                    "interaction":manifest["capabilities"]["interaction"],
-                    "gameResources":manifest["category"]=="game" && manifest["capabilities"]["gameResources"]==true && manifest["capabilities"]["resolveGameResource"]==true,
-                    "thumbnails":manifest["capabilities"]["thumbnails"],
-                    "subscription":manifest["capabilities"]["subscription"],
-                    "album":manifest["capabilities"]["album"]==true,
-                    "subscriptionUpdates":manifest["capabilities"]["subscriptionUpdates"],
-                    "nativeVideo":manifest["capabilities"]["videos"],
-                    "metadataSearch":manifest["capabilities"]["metadataSearch"],
-                    "metadataDetail":manifest["capabilities"]["metadataDetail"],
-                    "metadataMagnets":manifest["capabilities"]["metadataMagnets"],
-                    "searchSuggestions":manifest["capabilities"]["searchSuggestions"],
-                    "rankings":manifest["capabilities"]["rankings"],
-                    "rankingOnly":manifest["rankingOnly"],
-                    "rankingCategories":manifest["rankings"].as_array().into_iter().flatten()
-                        .filter_map(|board| board["category"].as_str()).collect::<Vec<_>>(),
-                    "metadata":manifest["metadataOnly"], "reverse":manifest["capabilities"]["reverseSearch"],
-                    "reverseCategory":manifest["reverseSearchCategory"]
-                })),
+                Ok(manifest) => {
+                    let mut site = json!({
+                        "key":entry.key, "name":manifest["name"], "category":entry.category_override.as_deref().or(manifest["category"].as_str()), "type":manifest["type"], "color":manifest["color"],
+                        "lorebooks":manifest["feeds"].as_array().is_some_and(|feeds| feeds.iter().any(|f| f["key"]=="lorebooks")),
+                        "feed":manifest["feeds"].as_array().is_some_and(|rows| !rows.is_empty()),
+                        "entryFeed":manifest["feeds"].as_array().and_then(|feeds|
+                            feeds.iter().find(|feed| feed["key"] == manifest["defaultFeed"]).or_else(|| feeds.first())),
+                        "description":manifest["description"], "linkPatterns":manifest["linkPatterns"], "idPattern":manifest["idPattern"], "enabled":entry.enabled!=Some(false),
+                        "rankFeed":manifest["feeds"].as_array().and_then(|feeds|
+                            ["rank","toplist","popular"].iter().find_map(|needle| feeds.iter()
+                                .filter_map(|feed| feed["key"].as_str())
+                                .find(|key| key.to_ascii_lowercase().contains(needle)))),
+                        "random":manifest["capabilities"]["random"],
+                        "resolveLink":manifest["capabilities"]["resolveLink"],
+                        "accountRequired":manifest["account"]["required"] == true || manifest["account"]["managedAccount"] == true,
+                        "accountStatus":manifest["capabilities"]["status"],
+                        "reverseOnly":manifest["reverseSearchOnly"],
+                        "search":manifest["capabilities"]["search"],
+                        "detail":manifest["capabilities"]["detail"],
+                        "comments":manifest["capabilities"]["comments"],
+                        "related":manifest["capabilities"]["related"],
+                        "interaction":manifest["capabilities"]["interaction"],
+                        "gameResources":manifest["category"]=="game" && manifest["capabilities"]["gameResources"]==true && manifest["capabilities"]["resolveGameResource"]==true,
+                        "thumbnails":manifest["capabilities"]["thumbnails"],
+                        "subscription":manifest["capabilities"]["subscription"],
+                        "album":manifest["capabilities"]["album"]==true,
+                        "subscriptionUpdates":manifest["capabilities"]["subscriptionUpdates"],
+                        "nativeVideo":manifest["capabilities"]["videos"],
+                        "metadataSearch":manifest["capabilities"]["metadataSearch"],
+                        "metadataDetail":manifest["capabilities"]["metadataDetail"],
+                        "metadataMagnets":manifest["capabilities"]["metadataMagnets"],
+                        "searchSuggestions":manifest["capabilities"]["searchSuggestions"],
+                        "rankings":manifest["capabilities"]["rankings"],
+                        "rankingOnly":manifest["rankingOnly"],
+                        "rankingCategories":manifest["rankings"].as_array().into_iter().flatten()
+                            .filter_map(|board| board["category"].as_str()).collect::<Vec<_>>(),
+                        "metadata":manifest["metadataOnly"], "reverse":manifest["capabilities"]["reverseSearch"],
+                        "reverseCategory":manifest["reverseSearchCategory"]
+                    });
+                    for key in ["favorites", "favoriteFolders", "favoriteTarget"] {
+                        site[key] = manifest["capabilities"][key].clone();
+                    }
+                    result.push(site);
+                }
                 Err(park_runtime::Error::Cancelled) => return Err(SourceFailure::Cancelled),
                 Err(_) => result.push(json!({"key":entry.key,"unavailable":true})),
             }

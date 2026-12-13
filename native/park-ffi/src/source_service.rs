@@ -80,6 +80,12 @@ pub enum SourceFailure {
     Timeout,
     #[error("parse")]
     Parse,
+    #[error("dns")]
+    Dns,
+    #[error("limit")]
+    Limit,
+    #[error("access_denied")]
+    AccessDenied,
 }
 type Result<T> = std::result::Result<T, SourceFailure>;
 
@@ -146,6 +152,7 @@ impl From<park_media::Error> for SourceFailure {
             park_media::Error::FirewallBlocked => Self::FirewallBlocked,
             park_media::Error::ConfirmationRequired => Self::ConfirmationRequired,
             park_media::Error::Storage => Self::Storage,
+            park_media::Error::Limit => Self::Limit,
             _ => Self::Unavailable,
         }
     }
@@ -159,7 +166,9 @@ impl From<park_runtime::Error> for SourceFailure {
             park_runtime::Error::Connection => Self::Connection,
             park_runtime::Error::ReceiveTimeout => Self::ReceiveTimeout,
             park_runtime::Error::Timeout => Self::Timeout,
-            park_runtime::Error::Network | park_runtime::Error::Dns => Self::Network,
+            park_runtime::Error::Network => Self::Network,
+            park_runtime::Error::Dns => Self::Dns,
+            park_runtime::Error::Limit => Self::Limit,
             park_runtime::Error::Config => Self::Configuration,
             park_runtime::Error::Script => Self::Parse,
             _ => Self::Unavailable,
@@ -230,6 +239,40 @@ impl SourceService {
 struct BrowserMediaBridge {
     browser: Arc<dyn park_runtime::BrowserTransport>,
     sessions: Arc<Sessions>,
+}
+
+fn check_browser_resource(
+    status: u16,
+    headers: &serde_json::Value,
+    bytes: &[u8],
+) -> std::result::Result<(), park_net::Error> {
+    use std::sync::LazyLock;
+    static CHALLENGE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r#"(?i)_cf_chl_opt\s*=|\bid\s*=\s*["'](?:challenge-form|cf-challenge-running)["']|<title[^>]*>\s*(?:Just a moment(?:\.{3}|…)?\s*</title>|Attention Required!?\s*\|\s*Cloudflare\b)"#).unwrap()
+    });
+    if headers["cf-mitigated"] == "challenge" {
+        return Err(park_net::Error::ConfirmationRequired);
+    }
+    let prefix = &bytes[..bytes.len().min(65536)];
+    let declared_html = headers["content-type"].as_str().is_some_and(|value| {
+        value.split(';').next().unwrap_or_default().trim().eq_ignore_ascii_case("text/html")
+    });
+    let start = prefix.strip_prefix(b"\xef\xbb\xbf").unwrap_or(prefix).trim_ascii_start();
+    if !start.starts_with(b"<") {
+        return Ok(());
+    }
+    if !declared_html && ![b"<!doctype html".as_slice(), b"<html", b"<title", b"<head"]
+        .iter().any(|tag| start.get(..tag.len()).is_some_and(|s| s.eq_ignore_ascii_case(tag)))
+    {
+        return Ok(());
+    }
+    if CHALLENGE.is_match(&String::from_utf8_lossy(prefix)) {
+        return Err(park_net::Error::ConfirmationRequired);
+    }
+    if (200..300).contains(&status) {
+        return Err(park_net::Error::Blocked);
+    }
+    Ok(())
 }
 
 impl BrowserMediaBridge {
@@ -326,6 +369,7 @@ impl BrowserMediaBridge {
         if body.len() > limit {
             return Err(park_net::Error::Limit);
         }
+        check_browser_resource(status, &response["headers"], &body)?;
         Ok(park_media::BrowserResponse {
             status,
             url: final_url,
@@ -772,8 +816,33 @@ mod tests {
         let structured = json!({"ok":false,"error":{"code":"BLOCKED","status":403,
             "diagnostics":{"reason":"FIREWALL_BLOCKED"}}});
         assert!(matches!(downloads::checked(structured), Err(SourceFailure::FirewallBlocked)));
+        assert!(matches!(downloads::checked(json!({"ok":false,"error":{"code":"BLOCKED","status":403}})),
+            Err(SourceFailure::AccessDenied)));
+        assert!(matches!(downloads::checked(json!({"ok":false,"error":{"code":"HTTP","status":403}})),
+            Err(SourceFailure::AccessDenied)));
+        assert!(matches!(downloads::checked(json!({"ok":false,"error":{"code":"NETWORK",
+            "diagnostics":{"reason":"DNS"}}})), Err(SourceFailure::Dns)));
+        assert!(matches!(downloads::checked(json!({"ok":false,"error":{"code":"LIMIT"}})),
+            Err(SourceFailure::Limit)));
+        assert!(matches!(SourceFailure::from(park_runtime::Error::Limit), SourceFailure::Limit));
+        assert!(matches!(SourceFailure::from(park_media::Error::Limit), SourceFailure::Limit));
         assert!(matches!(downloads::checked(json!({"ok":false,"error":{"code":"TIMEOUT"}})),
             Err(SourceFailure::Timeout)));
+    }
+
+    #[test]
+    fn browser_resource_html_never_becomes_media_bytes() {
+        use serde_json::Value;
+        let headers = json!({"content-type":"text/html; charset=utf-8"});
+        assert!(matches!(check_browser_resource(200, &headers, b"<html>error</html>"),
+            Err(park_net::Error::Blocked)));
+        assert!(matches!(check_browser_resource(200, &Value::Null, b"<html><title>Just a moment...</title>"),
+            Err(park_net::Error::ConfirmationRequired)));
+        assert!(matches!(check_browser_resource(403, &headers, b"<form id='challenge-form'>"),
+            Err(park_net::Error::ConfirmationRequired)));
+        assert!(check_browser_resource(200, &Value::Null, b"#EXTM3U\n").is_ok());
+        assert!(check_browser_resource(200, &headers, b"#EXTM3U\n").is_ok());
+        assert!(check_browser_resource(200, &Value::Null, b"\x47\x00<title>Just a moment...</title>").is_ok());
     }
 
     #[test]

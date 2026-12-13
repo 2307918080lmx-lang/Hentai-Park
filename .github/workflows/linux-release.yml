@@ -1,0 +1,101 @@
+name: Linux desktop
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches: [main, 'codex/linux-*']
+    paths: &linux_paths
+      - 'clients/linux/**'
+      - 'native/**'
+      - 'assets/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'pubspec.yaml'
+      - 'clients/web/.nvmrc'
+      - 'clients/web/**/package.json'
+      - 'clients/web/pnpm-*.yaml'
+      - 'clients/web/scripts/build-polyfills.mjs'
+      - '.github/workflows/linux-release.yml'
+      - '.github/workflows/release.yml'
+  pull_request:
+    paths: *linux_paths
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - name: Install Ubuntu build and desktop dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl build-essential \
+            pkg-config clang cmake libssl-dev libgtk-4-dev libwebkitgtk-6.0-dev \
+            libgstreamer1.0-dev desktop-file-utils dpkg-dev python3 rustup \
+            dbus-x11 xvfb xauth xdotool gstreamer1.0-tools fonts-dejavu-core
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: clients/web/.nvmrc
+      - name: Prepare Rust and shared runtime
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          dirname "$(rustup which cargo)" >> "$GITHUB_PATH"
+          npm install --global pnpm@10.33.2
+          pnpm --dir clients/web --filter @hentai-park/source-runner... install --frozen-lockfile
+          node clients/web/scripts/build-polyfills.mjs clients/web/assets/runtime/polyfills.js
+      - name: Run Linux and shared core tests
+        run: |
+          rustc --version
+          pkg-config --modversion gtk4 webkitgtk-6.0 gstreamer-1.0
+          cargo test --locked --profile desktop -p hentai-park -p park-domain -p park-runtime \
+            -p park-net -p park-storage -p park-media -p park-ffi
+      - id: metadata
+        run: node tools/platform_build.mjs metadata
+      - name: Package and install
+        env:
+          VERSION: ${{ steps.metadata.outputs.version }}
+        run: |
+          bash clients/linux/package.sh
+          bash clients/linux/verify-package.sh test/distribution "$VERSION"
+          apt-get install -y --no-install-recommends ./test/distribution/*.deb
+          test "$(hentai-park --version)" = "HentaiPark $VERSION"
+          gst-inspect-1.0 gtk4paintablesink
+          gst-inspect-1.0 avdec_h264
+      - name: Start installed GTK app with a clean user profile
+        run: |
+          useradd --create-home parkcheck
+          cd /tmp
+          runuser -u parkcheck -- env GSK_RENDERER=cairo GDK_BACKEND=x11 \
+            dbus-run-session -- xvfb-run -a bash -euc '
+              hentai-park &
+              pid=$!
+              trap "kill $pid 2>/dev/null || true" EXIT
+              timeout 45 xdotool search --sync --all --onlyvisible --pid "$pid" --name HentaiPark
+              for i in {1..60}; do
+                kill -0 "$pid"
+                if test -s "$HOME/.local/share/hentai-park/park/sources.json"; then exit 0; fi
+                sleep 1
+              done
+              exit 1
+            '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: distribution-linux-amd64
+          path: |
+            test/distribution/*.deb
+            test/distribution/*.deb.sha256
+          if-no-files-found: error
+          retention-days: 7

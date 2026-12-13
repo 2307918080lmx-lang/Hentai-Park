@@ -127,7 +127,10 @@ pub(super) fn checked(value: Value) -> Result<Value> {
                 (value["error"]["diagnostics"]["reason"] == "FIREWALL_BLOCKED" ||
                     (value["error"]["diagnostics"]["reason"].is_null() &&
                      value["error"]["message"] == "站点拒绝了当前网络的访问，请更换网络或代理后重试")) => SourceFailure::FirewallBlocked,
+            Some("BLOCKED" | "HTTP") if value["error"]["status"] == 403 => SourceFailure::AccessDenied,
             Some("TIMEOUT") => SourceFailure::Timeout,
+            Some("LIMIT") => SourceFailure::Limit,
+            Some("NETWORK") if value["error"]["diagnostics"]["reason"] == "DNS" => SourceFailure::Dns,
             Some("PARSE") => SourceFailure::Parse,
             Some("NETWORK") if value["error"]["diagnostics"]["reason"] == "CONNECTION" => SourceFailure::Connection,
             Some("NETWORK") if value["error"]["diagnostics"]["reason"] == "RECEIVE_TIMEOUT" => SourceFailure::ReceiveTimeout,

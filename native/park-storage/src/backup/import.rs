@@ -31,9 +31,22 @@ impl DecodedBackup {
         if cancelled() {
             return Err(Error::Cancelled);
         }
-        let data: Value = parsed?;
+        let mut data: Value = parsed?;
         if data["format"] != "parkbak" || data["version"].as_i64() != Some(1) {
             return Err(Error::Invalid);
+        }
+        // Older Windows v1 archives labelled locally imported scripts as URL
+        // sources with an empty address. Preserve their settings and ordering
+        // without advertising an install/update URL to any consumer.
+        if let Some(rows) = data.pointer_mut("/sources/sources").and_then(Value::as_array_mut) {
+            for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+                if row.get("origin").and_then(Value::as_str) == Some("url")
+                    && row.get("url").and_then(Value::as_str) == Some("")
+                {
+                    row.remove("origin");
+                    row.remove("url");
+                }
+            }
         }
         Ok(Self(data))
     }

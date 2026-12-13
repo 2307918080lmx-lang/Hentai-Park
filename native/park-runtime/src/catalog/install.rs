@@ -28,6 +28,7 @@ pub struct PluginPreview {
     pub manifest: Value,
     pub sha256: String,
     pub url: String,
+    pub repository_url: Option<String>,
     pub existing: Option<Value>,
     code: String,
 }
@@ -112,6 +113,52 @@ impl SourceCatalog {
         self.warm.invalidate(key);
         park_storage::plugins::set_enabled(&self.root, key, enabled).map_err(|_| Error::Storage)
     }
+    pub fn edit_sites(&self, keys: &[String], action: &str, category: Option<&str>, call: &Invocation) -> Result<(), Error> {
+        let selected: std::collections::HashSet<_> = keys.iter().map(String::as_str).collect();
+        if selected.is_empty() || !matches!(action, "enable" | "disable" | "first" | "last" | "category") {
+            return Err(Error::Config);
+        }
+        let _lock = self.lock(true, call)?;
+        park_storage::plugins::order_sources(&self.root, |rows| {
+            let chosen = |row: &Value| selected.contains(row["key"].as_str().unwrap_or_default());
+            if rows.iter().filter(|row| chosen(row)).count() != selected.len() {
+                return Err(park_storage::recovery::Error::InvalidJournal);
+            }
+            match action {
+                "first" | "last" => rows.sort_by_key(|row| chosen(row) == (action == "last")),
+                "category" => {
+                    for row in rows.iter_mut().filter(|row| chosen(row)) {
+                        if let Some(category) = category {
+                            row["categoryOverride"] = json!(category);
+                        } else if let Some(object) = row.as_object_mut() {
+                            object.remove("categoryOverride");
+                        }
+                    }
+                }
+                _ => {
+                    for row in rows.iter_mut().filter(|row| chosen(row)) {
+                        row["enabled"] = json!(action == "enable");
+                    }
+                }
+            }
+            Ok(())
+        }).map_err(|_| Error::Storage)?;
+        for key in keys {
+            self.warm.invalidate(key);
+        }
+        Ok(())
+    }
+    pub fn link_repository(&self, expected: &[Value], address: &str, call: &Invocation) -> Result<(), Error> {
+        let _lock = self.lock(true, call)?;
+        park_storage::plugins::order_sources(&self.root, |rows| {
+            for old in expected {
+                let row = rows.iter_mut().find(|row| **row == *old)
+                    .ok_or(park_storage::recovery::Error::InvalidJournal)?;
+                row["repositoryUrl"] = json!(address);
+            }
+            Ok(())
+        }).map_err(|_| Error::Storage)
+    }
     pub fn seed(
         &self,
         index: &Value,
@@ -188,6 +235,7 @@ impl SourceCatalog {
             manifest,
             sha256,
             url,
+            repository_url: None,
             existing,
             code,
         })
@@ -278,6 +326,11 @@ impl SourceCatalog {
         row["version"] = preview.manifest["version"].clone();
         row["origin"] = json!(origin);
         row["url"] = json!(preview.url);
+        if let Some(repository) = &preview.repository_url {
+            row["repositoryUrl"] = json!(repository);
+        } else if let Some(object) = row.as_object_mut() {
+            object.remove("repositoryUrl");
+        }
         row["sha256"] = json!(preview.sha256);
         let mut generation = [0u8; 16];
         getrandom::fill(&mut generation).map_err(|_| Error::Storage)?;

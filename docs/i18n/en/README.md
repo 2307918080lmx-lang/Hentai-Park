@@ -26,6 +26,7 @@ HentaiPark started as an app just for Android phones. **The Android phone app is
 - **iPhone and iPad** require iOS or iPadOS 15 or later. Sign the IPA before installing it.
 - **Windows** has x64 and ARM64 installers and portable ZIPs.
 - **macOS** has a native client in development. The current release has no macOS download.
+- **Linux** [Build and install the native preview](../../linux/DEVELOPMENT.md) on Ubuntu 26.04 x86_64. There is no Linux release download yet.
 - **Web** can be [self-hosted](../../../clients/web/DEPLOYMENT.md) for one user. Remote access requires HTTPS and instance credentials. Data doesn’t sync automatically across clients.
 
 [Platforms and installation](PLATFORMS.md)

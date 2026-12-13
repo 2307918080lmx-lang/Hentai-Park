@@ -1,6 +1,11 @@
 [workspace]
-members = ["native/park-ffi", "native/park-daemon", "native/park-domain", "native/park-runtime", "native/park-net", "native/park-storage", "native/park-media", "tools/park-bindgen"]
+members = ["native/park-ffi", "native/park-daemon", "native/park-domain", "native/park-runtime", "native/park-net", "native/park-storage", "native/park-media", "tools/park-bindgen", "clients/linux"]
 resolver = "2"
 
 [workspace.dependencies]
 uniffi = "0.32.2"
+
+[profile.desktop]
+inherits = "release"
+opt-level = 1
+strip = "debuginfo"

@@ -42,7 +42,7 @@ Web 插件宿主支持feed分类、videos与webVideo并存、独立album及当�
 
 唯一生产装配入口是 `scripts/start-web.mjs -> scripts/runtime.mjs`，由 `pnpm start` 和 Windows 启动脚本调用。`apps/api/src/index.ts` 只构造 API，不单独创建另一套生产进程。构建通过 `pnpm build` 按依赖顺序生成运行包、QuickJS 使用的浏览器 polyfill 和前端静态产物；Vite dev 入口同样装配真实 runtime，并代理 `/api` 与 `/health`。
 
-runtime 依次验证模式与监听地址，建立 DATA_DIR/DOWNLOAD_DIR 和实例密钥，加载插件注册表及安装日志并恢复未提交安装，初始化数据库迁移和当前注册状态，再装配 catalog、浏览器辅助、后台调度器及静态页面。worker 完成启动扫描后才监听 HTTP。Local 默认回环与端口 8787；Server 强制显式 Host、实例凭据和 HTTPS 允许来源。`/health` 实际查询数据库并检查 worker，未运行不能返回 ready；浏览器环境另在诊断中区分可用与不可用。
+runtime 依次验证模式与监听地址，建立 DATA_DIR/DOWNLOAD_DIR 和实例密钥，加载插件注册表及安装日志并恢复未提交安装，初始化数据库迁移和当前注册状态，再装配 catalog、浏览器辅助、后台调度器及静态页面。worker 完成启动扫描后才监听 HTTP。Local 默认回环与端口 8787；Server 要求显式监听地址和实例凭据，默认允许来自私网和回环的同源 HTTP 直连。可指定单一 HTTP 私网来源或 HTTPS 代理来源，只有 HTTPS 使用 Secure Cookie。`/health` 实际查询数据库并检查 worker，未运行不能返回 ready；浏览器环境另在诊断中区分可用与不可用。
 
 关闭时停止新扫描，向活动下载与订阅发送取消信号，等待有界回调，释放租约、浏览器和 source-runner，最后关闭 SQLite。崩溃恢复依赖未完成任务、删除意图、文件 hash/checkpoint、未发布 outbox 和租约 generation。下载物理路径按当前 DOWNLOAD_DIR 与稳定任务身份计算，Windows 绝对引用不会在 Linux 中照搬执行；完整目录迁移与只含元数据的 JSON 备份分别处理。
 

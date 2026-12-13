@@ -1,3 +1,4 @@
+import { uuid } from './uuid.js';
 import './tag-pack.css';
 import {translateContent} from './content-translation.js';
 import {confirmAction} from '@hentai-park/design-system';
@@ -73,7 +74,7 @@ export function publishPack({source,locale}: PackIdentity) {
   invalidatePack(identity);
   if (packChannel) packChannel.postMessage(identity);
   else {
-    try { localStorage.setItem(packEvent,JSON.stringify({...identity,revision:crypto.randomUUID()})); } catch { /* 本页已更新。 */ }
+    try { localStorage.setItem(packEvent,JSON.stringify({...identity,revision:uuid()})); } catch { /* 本页已更新。 */ }
   }
 }
 export function SelectedTextTranslation({readSelection}:{readSelection?:()=>string|undefined}={}){const [text,setText]=useState(''),[error,setError]=useState('');return <section style={{display:'grid',gap:12}} aria-label={t('选中文字翻译')}><button className="chip" onClick={()=>{const selection=window.getSelection(),anchor=selection?.anchorNode?.parentElement,focus=selection?.focusNode?.parentElement;const start=anchor?.closest('.article-reader,.novel-reader article'),end=focus?.closest('.article-reader,.novel-reader article');const value=start&&start===end?selection?.toString()??'':readSelection?.()??'';if(!value.trim()||value.length>100000){setError(t('请在正文中选择不超过100000字的文字。'));return;}setText(value);setError('');}}>{t('使用选中的正文')}</button>{error?<p role="alert">{error}</p>:null}{text?<TranslateText text={text}/>:null}</section>;}

@@ -1,3 +1,4 @@
+import { uuid } from './uuid.js';
 import { t } from './i18n.js';
 import { sharedStateStore, type DownloadIdentity } from './native.js';
 import { workIdentityKey } from '@hentai-park/domain-model';
@@ -367,10 +368,6 @@ export type DiagnosticLogEntry = {
   count?: number;
 };
 
-function uuid() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-  return String(Date.now()) + '-' + Math.random().toString(36).slice(2);
-}
 function requestKey() {
   return uuid();
 }
@@ -500,7 +497,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   if (path.endsWith('/session/logout')) {
     if (sessionChannel) sessionChannel.postMessage('logout');
     else {
-      try {localStorage.setItem(logoutKey,crypto.randomUUID());} catch { /* 已禁用跨标签存储。 */ }
+      try {localStorage.setItem(logoutKey,uuid());} catch { /* 已禁用跨标签存储。 */ }
     }
     clearSession();
   }

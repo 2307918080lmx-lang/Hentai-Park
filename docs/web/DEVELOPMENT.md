@@ -16,7 +16,7 @@ pnpm --dir clients/web start
 pnpm --dir clients/web dev
 ```
 
-Linux 原生运行还需 Playwright 系统库，可使用 `playwright install --with-deps chromium`。Dockerfile 已安装匹配锁文件的 Chromium 和系统库，不需要宿主机安装浏览器。镜像目前包含构建工具与完整依赖树。
+Linux 原生运行还需 Playwright 系统库，可使用 `playwright install --with-deps chromium`。Dockerfile 已安装匹配锁文件的 Chromium 和系统库，不需要宿主机安装浏览器。运行镜像使用生产依赖，由 tini 管理进程。
 
 `assets/sources/*.js`、`assets/runtime/park_runtime.js` 是唯一人工维护来源。`build` 生成被忽略的 `clients/web/assets` 副本、polyfill、应用版本和兼容索引，使用真实 SourceHost/QuickJS inspect 计算 manifest 与 SHA-256。插件声明和共享 SDK 原样使用；版本读取根 `pubspec.yaml`。`sources:index` 也重新复制共享资产。启动、开发与 Windows 启动器在产物缺失或共享资产变化时重建，普通 Web 源码修改后执行 `build`。
 
@@ -31,6 +31,17 @@ Linux 原生运行还需 Playwright 系统库，可使用 `playwright install --
 存储页按数据所有者清理。首页卡片使用当前浏览器的 IndexedDB，清理封面会删除应用的具名封面缓存，并刷新后续封面请求的 URL。浏览器管理其 HTTP 缓存的实际回收时间。Service Worker 激活时只淘汰旧版应用外壳缓存。单站 Cookie 操作由 API 撤销该站在用的会话，再由插件宿主串行更新对应站点的 Cookie 分区。
 
 发现首页和分区页共享同一站点的推荐列表。如果任一已展开的站点栏仍在读取该列表，收起另一处的站点栏会保留当前请求。最后一处收起时可取消尚未完成的读取。
+
+## 本地构建容器
+
+预构建镜像使用独立的 [compose.yaml](../../clients/web/compose.yaml)。从源码构建时，在仓库根目录执行以下命令。先按[部署说明](../../clients/web/DEPLOYMENT.md)通过环境变量或 `clients/web/.env` 配置凭据及访问地址，不要将凭据写入受 Git 跟踪的文件。
+
+```sh
+docker compose -f clients/web/compose.yaml -f clients/web/compose.build.yaml build
+docker compose -f clients/web/compose.yaml -f clients/web/compose.build.yaml up -d --pull never
+```
+
+第二个文件添加仓库构建上下文并固定本地标签 `hentai-park-web:local`，避免覆盖发布镜像。源码更新后重复上述命令，后续管理同样带上两个文件。
 
 ## 发布流水线
 

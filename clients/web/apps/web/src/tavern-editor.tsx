@@ -1,3 +1,4 @@
+import { uuid } from './uuid.js';
 import { useState, useRef, useEffect, useMemo } from 'react';
 import { confirmAction } from '@hentai-park/design-system';
 import { api, request } from './api.js';
@@ -606,7 +607,7 @@ export function TavernAssetEditor({ asset, onSaved }: { asset: Row; onSaved: (as
               insertion_order: 100,
             };
             if (Array.isArray(book.entries)) book.entries.push(entry);
-            else (book.entries as Row)[crypto.randomUUID()] = entry;
+            else (book.entries as Row)[uuid()] = entry;
             return next;
           })
         }

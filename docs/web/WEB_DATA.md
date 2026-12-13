@@ -109,7 +109,7 @@ queued/running/paused/failed --cancel--> cancelling --cancelled--> cancelled
 
 订阅检查依据明确的 baseline 标记决定首次检查，不能用 seen 条目是否非空推断。后续新内容才写入 `subscription_events`，检查本身另发已有类型的状态事件。事件已读使用实例共享的 `event_read_states(eventId)` 唯一键，多标签通过 SSE 同步；重复标记不产生第二条状态或重复事件。软删除订阅保留历史事件，禁用状态不参与调度；重新创建相同目标时重新建立基线。
 
-Server 会话使用 `HttpOnly; Secure; SameSite=Strict` 会话 Cookie 与独立 CSRF Cookie；写请求检查 Origin、CSRF 和进程级速率窗口。设置保存使用单调版本号，年龄确认、应用锁和锁定超时在 API 边界校验。备份导入在事务 savepoint 中合并，任意记录失败会回滚整个导入。诊断不包含 Cookie、Token、签名 URL 和私有内容；默认备份同样排除凭据，显式 accounts/cookies 分区才包含用户选择的持久敏感数据。
+Server 使用 `HttpOnly; SameSite=Strict` 会话 Cookie 与独立的 `SameSite=Strict` CSRF Cookie，HTTPS 来源下两者均设置 `Secure`；写请求检查 Origin、CSRF 和进程级速率窗口。设置保存使用单调版本号，年龄确认、应用锁和锁定超时在 API 边界校验。备份导入在事务 savepoint 中合并，任意记录失败会回滚整个导入。诊断不包含 Cookie、Token、签名 URL 和私有内容；默认备份同样排除凭据，显式 accounts/cookies 分区才包含用户选择的持久敏感数据。
 
 ## DATA-006/007 适配与恢复
 

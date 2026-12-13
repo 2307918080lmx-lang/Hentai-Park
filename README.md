@@ -26,7 +26,7 @@ HentaiPark 最初只为 Android 手机开发。**目前唯一推荐日常使用�
 - **iPhone、iPad**：iOS 或 iPadOS 15 及以上可试用，IPA 需签名后安装。
 - **Windows**：按设备选择 x64 或 ARM64 安装程序或便携 ZIP。
 - **macOS**：原生客户端仍在开发，当前发布页暂无 macOS 安装包。
-- **Web**：可[自行部署](clients/web/DEPLOYMENT.md)供一人使用，远程访问需要 HTTPS 和实例凭据。各端之间没有自动同步。
+- **Web**：可[自行部署](clients/web/DEPLOYMENT.md)供一人使用，远程访问需要实例凭据，建议使用 HTTPS，可信私网也可用 HTTP 直连。各端之间没有自动同步。
 
 [平台说明与安装方法](docs/PLATFORMS.md)
 

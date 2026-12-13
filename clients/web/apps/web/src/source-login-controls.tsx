@@ -1,3 +1,4 @@
+import { uuid } from './uuid.js';
 import { useEffect, useRef, useState } from 'react';
 import { request } from './api.js';
 import { t } from './i18n.js';
@@ -42,7 +43,7 @@ export function SourceLoginControls({
       objectUrl.current = '';
     }
     if (current) {
-      await request(path(current.loginId), { method: 'DELETE', body: JSON.stringify({ requestKey: crypto.randomUUID() }) });
+      await request(path(current.loginId), { method: 'DELETE', body: JSON.stringify({ requestKey: uuid() }) });
     }
   };
 
@@ -56,7 +57,7 @@ export function SourceLoginControls({
       if (current) {
         void request(path(current.loginId), {
           method: 'DELETE',
-          body: JSON.stringify({ requestKey: crypto.randomUUID() }),
+          body: JSON.stringify({ requestKey: uuid() }),
         }).catch(() => {});
       }
     },
@@ -124,7 +125,7 @@ export function SourceLoginControls({
       opening.current = controller;
       const result = await request<Login>(
         '/api/v1/sources/' + encodeURIComponent(source) + (verification ? '/verify-browser' : '/login-browser'),
-        { method: 'POST', signal: controller.signal, body: JSON.stringify({ requestKey: crypto.randomUUID() }) },
+        { method: 'POST', signal: controller.signal, body: JSON.stringify({ requestKey: uuid() }) },
       );
       if (!/^[A-Za-z0-9_-]{32}$/.test(result.loginId) || result.frameUrl !== path(result.loginId) + '/frame') {
         throw Error(t('登录页面地址无效。'));
@@ -148,7 +149,7 @@ export function SourceLoginControls({
       if (!active.current) return;
       const result = await request<{ account: { loggedIn: boolean; configured?: boolean; verified?: boolean } }>(
         path(active.current.loginId) + '/complete',
-        { method: 'POST', body: JSON.stringify({ requestKey: crypto.randomUUID() }) },
+        { method: 'POST', body: JSON.stringify({ requestKey: uuid() }) },
       );
       active.current = undefined;
       setLogin(undefined);

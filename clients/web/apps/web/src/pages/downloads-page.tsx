@@ -1,3 +1,4 @@
+import { uuid } from '../uuid.js';
 import { useEffect, useState, type CSSProperties } from 'react';
 import { AdaptiveSheet, StatusMessage, confirmAction } from '@hentai-park/design-system';
 import { allPages, api, ApiError, request, requestErrorMessage, type DownloadTask } from '../api.js';
@@ -68,7 +69,7 @@ function DownloadLineOptions({ task, close, saved }: { task: DownloadTask; close
     setBusy(true);
     setFailure('');
     try {
-      await request(endpoint+'/line', {method:'POST',body:JSON.stringify({key,version:state.data.version,requestKey:crypto.randomUUID()})});
+      await request(endpoint+'/line', {method:'POST',body:JSON.stringify({key,version:state.data.version,requestKey:uuid()})});
       saved();
     } catch (error) {
       setFailure(errorMessage(error));

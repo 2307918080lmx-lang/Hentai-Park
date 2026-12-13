@@ -44,6 +44,6 @@ macOS 12 及以上可试用通用 ZIP，支持 Apple 芯片与 Intel。体验包
 
 ## Web
 
-每个实例供一人通过桌面或手机浏览器使用，可在本机运行或通过 Docker 部署。远程访问需要 HTTPS 和实例凭据。部署与镜像架构见[Web 部署](../clients/web/DEPLOYMENT.md)。
+每个实例供一人通过桌面或手机浏览器使用，可在本机运行或通过 Docker 部署。远程访问需要实例凭据，建议使用 HTTPS，可信私网也可用 HTTP 直连。部署与镜像架构见[Web 部署](../clients/web/DEPLOYMENT.md)。
 
 Web 数据与其他客户端独立，没有自动同步。Web 支持 JSON 和 `.parkbak`；与 Android 交换时可迁移收藏、进度、历史、标注、订阅目标和酒馆数据。请核对恢复报告中的平台专用项目。下载文件需单独保存。

@@ -9,6 +9,8 @@ description: 用真实请求验证一个或多个 HentaiPark 站点插件是否�
 
 ## 准备
 
+验证时默认使用已成年状态，无需询问用户。仅在隔离测试环境中设置，原生端使用 `adultConfirmed: true`，Web 测试实例使用 `ageConfirmed: true`。直接创建 Web 浏览器执行器时传入 `adultConfirmed: () => true`。
+
 ```powershell
 npm ci --prefix 'tools/source-runner'
 ```
@@ -38,7 +40,7 @@ const page1 = await call('feed', manifest.defaultFeed, { page: 1, options: {} })
 
 - `CLOUDFLARE`、`CONFIRM_REQUIRED` 或 HTTP 200 验证页：优先使用项目已有的无感交互框架处理，按 `docs/SOURCE_API.md` 的网络章节检查插件的 `network.mode`、`network.origin` 与 `network.confirmation`。Node 运行时无法完成浏览器验证，应转到具备框架能力的设备环境验证，不能直接判定插件失效。
 - 自动验证失败时定位插件接入、识别或完成条件，并复核原请求。修复任务中，站点规则改在插件，通用问题改在框架；保留 TLS 校验、域名限制和会话隔离。
-- 无感交互使用无预置验证 Cookie 的隔离设备会话，检查验证自动完成且原业务请求得到真实内容，再继续上述检查。保持框架的只读重试和写操作不重放限制；年龄确认遵守应用已确认成年的前提，不自动执行登录、付费或回复。
+- 无感交互使用无预置验证 Cookie 的隔离设备会话，检查验证自动完成且原业务请求得到真实内容，再继续上述检查。保持框架的只读重试和写操作不重放限制，不自动执行登录、付费或回复。
 - 缺少设备时记录已检查的规则、失败步骤和仍需设备验证的行为。
 - `LOGIN_REQUIRED`：需要账号的功能，记录为未验证；不要使用或索要用户的真实账号。
 - `NETWORK` / 超时：先确认是不是需要代理（`network.vpnHint`），换网络重试一次再下结论。

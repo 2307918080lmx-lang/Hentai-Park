@@ -86,4 +86,44 @@ export class WebDaemon {
             throw unavailable();
         }
     }
+
+    async json(path: string, signal?: AbortSignal): Promise<{ status: number; body: Record<string, unknown> }> {
+        if (!this.origin) throw unavailable();
+        const target = this.origin + '/api/v1/' + path;
+        const headers: Record<string,string> = {authorization: 'Bearer ' + this.credential};
+        try {
+            const response = await new Promise<IncomingMessage>((resolve, reject) => {
+                const upstream = httpRequest(target, { method: 'GET', headers, signal }, resolve);
+                upstream.once('error', reject);
+                upstream.end();
+            });
+            const chunks: Buffer[] = [];
+            let size = 0;
+            for await (const chunk of response) {
+                const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+                size += buf.length;
+                if (size > 16 * 1024 * 1024) {
+                    response.destroy();
+                    throw unavailable();
+                }
+                chunks.push(buf);
+            }
+            const status = response.statusCode ?? 503;
+            let body: Record<string, unknown> = {};
+            if (chunks.length) {
+                try {
+                    const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+                    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                        body = parsed as Record<string, unknown>;
+                    }
+                } catch {
+                    body = {};
+                }
+            }
+            return { status, body };
+        } catch (error) {
+            if (signal?.aborted) throw error;
+            throw unavailable();
+        }
+    }
 }

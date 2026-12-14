@@ -9,7 +9,8 @@ import { useBackDismissable } from '../native.js';
 export type LightboxMediaItem = {
   id: string;
   type: 'image' | 'video';
-  authorization: MediaTokenRequest;
+  authorization?: MediaTokenRequest;
+  url?: string;
   format?: string;
   caption?: string;
 };
@@ -255,15 +256,21 @@ export function MediaLightboxModal({
           }
         >
           {current.type === 'image' ? (
-            <CoverImage
-              key={current.id}
-              authorization={current.authorization}
-              alt={current.caption ?? title ?? t('图片预览')}
-              eager
-            />
-          ) : (
+            current.url ? (
+              <img key={current.id} src={current.url} alt={current.caption ?? title ?? t('图片预览')} />
+            ) : current.authorization ? (
+              <CoverImage
+                key={current.id}
+                authorization={current.authorization}
+                alt={current.caption ?? title ?? t('图片预览')}
+                eager
+              />
+            ) : null
+          ) : current.authorization ? (
             <LightboxVideo key={current.id} authorization={current.authorization} format={current.format} />
-          )}
+          ) : current.url ? (
+            <video key={current.id} src={current.url} controls autoPlay playsInline preload="metadata" aria-label={t('视频播放器')} />
+          ) : null}
         </div>
       </div>
 

@@ -24,6 +24,7 @@ import { ControlledWebPlayer } from '../web-player.js';
 
 export function AuthorizedImage({
   authorization,
+  src,
   alt,
   transform,
   cropMargins = false,
@@ -35,7 +36,8 @@ export function AuthorizedImage({
   className = '',
   retryLabel = t('重试此页'),
 }: {
-  authorization: NonNullable<ReaderPayload['pages']>[number]['mediaAuthorization'];
+  authorization?: NonNullable<ReaderPayload['pages']>[number]['mediaAuthorization'];
+  src?: string;
   alt: string;
   transform?: NonNullable<ReaderPayload['pages']>[number]['transform'];
   cropMargins?: boolean;
@@ -56,7 +58,7 @@ export function AuthorizedImage({
   const [canvasReady, setCanvasReady] = useState(false);
   const [error, setError] = useState<string>();
   const scrollAtRetry = useRef<number | undefined>(undefined);
-  const direct = directImageUrl(authorization);
+  const direct = src ?? (authorization ? directImageUrl(authorization) : undefined);
   const needsCanvas = Boolean(transform || cropMargins);
 
   useEffect(() => {
@@ -120,7 +122,7 @@ export function AuthorizedImage({
   const resolvedSrc = !shouldRender
     ? undefined
     : direct
-      ? direct + (attempt > 0 || retryGeneration > 0 ? `?retry=${retryGeneration}_${attempt}` : '')
+      ? direct + (attempt > 0 || retryGeneration > 0 ? `${direct.includes('?') ? '&' : '?'}retry=${retryGeneration}_${attempt}` : '')
       : fallbackToken
         ? mediaUrl(fallbackToken)
         : undefined;
@@ -399,8 +401,8 @@ function ArticleContent({
 
   const imageBlocks: LightboxMediaItem[] = (reader.blocks ?? []).flatMap<LightboxMediaItem>(
     (block, idx) =>
-      block.type === 'image'
-        ? [{ id: String(idx), type: 'image', authorization: block.mediaAuthorization }]
+      block.type === 'image' && (block.mediaAuthorization || block.url)
+        ? [{ id: String(idx), type: 'image', authorization: block.mediaAuthorization, url: block.url }]
         : [],
   );
 
@@ -427,9 +429,13 @@ function ArticleContent({
                 if (pos >= 0) setLightboxIndex(pos);
               }}
             >
-              <AuthorizedImage authorization={block.mediaAuthorization} alt={t('正文图片 ') + (index + 1)} />
+              <AuthorizedImage authorization={block.mediaAuthorization} src={block.url} alt={t('正文图片 ') + (index + 1)} />
             </button>
-          ) : (
+          ) : block.url ? (
+            <section className="article-video" aria-label={t('帖内视频 ') + (index + 1)}>
+              <video controls preload="metadata" playsInline src={block.url} aria-label={t('帖内视频 ') + (index + 1)} />
+            </section>
+          ) : block.id ? (
             <section className="article-video" aria-label={t('帖内视频 ') + (index + 1)}>
               {active === block.id ? (
                 <>
@@ -460,7 +466,7 @@ function ArticleContent({
                 </div>
               )}
             </section>
-          )}
+          ) : null}
         </div>
       ))}
       <nav className="tag-row" aria-label={t('文章标签')}>
@@ -669,15 +675,17 @@ export function ReaderContent({
     }
   }, [playback, reader.title, reader.workTitle, reader.source, audioWork.data?.coverAuthorization]);
 
+  const mediaSource = reader.mediaUrl ?? (token ? mediaUrl(token) : undefined);
+
   /* Direct format-hinted attachment: eliminates blocking HEAD probe when `format` is already known! */
   useEffect(() => {
-    if (!playback || !token) return;
+    if (!playback || !mediaSource) return;
     const media = mediaRef.current;
     if (!media) return;
     const abort = new AbortController();
     let live = true;
     let destroy: (() => void) | undefined;
-    const source = mediaUrl(token);
+    const source = mediaSource;
     const effectiveFormat = formatHint ?? reader.format;
 
     void (async () => {
@@ -710,7 +718,7 @@ export function ReaderContent({
       media.removeAttribute('src');
       media.load();
     };
-  }, [playback, token, formatHint, reader.format]);
+  }, [playback, mediaSource, formatHint, reader.format]);
 
   const onMediaError = () => setMediaError(t('媒体加载失败，请重试播放。'));
   const fullscreen = () => {
@@ -759,7 +767,7 @@ export function ReaderContent({
                   </select>
                 </label>
                 {!audio &&
-                token &&
+                mediaSource &&
                 !mediaError &&
                 document.pictureInPictureEnabled &&
                 typeof HTMLVideoElement.prototype.requestPictureInPicture === 'function' ? (
@@ -785,7 +793,7 @@ export function ReaderContent({
                 {mediaError === playerModuleError() ? t('刷新页面') : t('重试播放')}
               </button>
             </StatusMessage>
-          ) : token ? (
+          ) : mediaSource ? (
             audio ? (
               <audio ref={attachMedia} controls preload="metadata" aria-label={t('作品音频播放器')} onError={onMediaError}>
                 {subtitleTracks}
@@ -896,6 +904,7 @@ export function ReaderContent({
           return (
             <AuthorizedImage
               authorization={item.mediaAuthorization}
+              src={item.url}
               transform={item.transform}
               cropMargins={cropMargins}
               width={item.width}
@@ -945,6 +954,7 @@ export function ReaderPage({
   const chapterId = decodeURIComponent(parts[2] ?? '');
   const [attempt, setAttempt] = useState(0);
   const [showBlocked, setShowBlocked] = useState(false);
+  const [dismissedFallback, setDismissedFallback] = useState(false);
   const state = useAsync(
     (signal) => api.reader(source, workId, chapterId, signal, showBlocked),
     [source, workId, chapterId, attempt, showBlocked],
@@ -988,6 +998,7 @@ export function ReaderPage({
   useEffect(() => {
     resumePosition.current = undefined;
     setSelectedMedia(undefined);
+    setDismissedFallback(false);
   }, [source, workId, chapterId]);
 
   const authorEpoch = new URLSearchParams(window.location.search).get('authorEpoch');
@@ -1157,7 +1168,6 @@ export function ReaderPage({
   }, [reader?.webPlayer?.playerId, shared.incognito, reader?.category, progressKey, recordVisit, active]);
 
   const workHref = '/work/' + [source, workId].map(encodeURIComponent).join('/');
-  const offlineTask = reader?.offlineTaskId ?? reader?.partialOfflineTaskId;
 
   return (
     <ReadingChrome active={!embedded && Boolean(reader && ['comic', 'novel'].includes(reader.mediaKind))}>
@@ -1167,18 +1177,28 @@ export function ReaderPage({
             {t('作品详情')}
           </a>
           <div className="action-row" style={{ margin: 0 }}>
-            {offlineTask ? (
+            {reader?.offline ? (
+              <span className="chip">{t('本地离线')}</span>
+            ) : reader?.partialOfflineTaskId ? (
               <a
                 className="chip"
-                href={'/offline/' + encodeURIComponent(offlineTask)}
-                onClick={(e) => navigateClick(e, navigate, '/offline/' + encodeURIComponent(offlineTask))}
+                href={'/offline/' + encodeURIComponent(reader.partialOfflineTaskId)}
+                onClick={(e) => navigateClick(e, navigate, '/offline/' + encodeURIComponent(reader.partialOfflineTaskId!))}
               >
-                {reader?.offlineTaskId ? t('使用离线文件打开') : t('边下边读（离线缓存）')}
+                {t('边下边读（离线缓存）')}
               </a>
             ) : null}
             <span>{shared.incognito ? t('无痕浏览，不保存进度') : ''}</span>
           </div>
         </div>
+      ) : null}
+
+      {reader?.offlineFallback && !dismissedFallback ? (
+        <StatusMessage tone="warning" title={t('本地离线文件不可用，已自动切换在线源')}>
+          <button type="button" className="chip" onClick={() => setDismissedFallback(true)}>
+            {t('知道了')}
+          </button>
+        </StatusMessage>
       ) : null}
 
       {saveError ? (

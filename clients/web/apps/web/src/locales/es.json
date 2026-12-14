@@ -2122,5 +2122,7 @@
   "移除任务（保留文件）": "Quitar tarea (conservar archivo)",
   "解压密码": "Contraseña del archivo",
   "重新下载": "Descargar de nuevo",
-  "链接 {number}": "Enlace {number}"
+  "链接 {number}": "Enlace {number}",
+  "本地离线": "Sin conexión",
+  "本地离线文件不可用，已自动切换在线源": "Los archivos sin conexión no están disponibles; se cambió automáticamente a la fuente en línea"
 }

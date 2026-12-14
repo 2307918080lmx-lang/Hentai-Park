@@ -2122,5 +2122,7 @@
   "移除任务（保留文件）": "Remove task (keep file)",
   "解压密码": "Archive password",
   "重新下载": "Download again",
-  "链接 {number}": "Link {number}"
+  "链接 {number}": "Link {number}",
+  "本地离线": "Offline",
+  "本地离线文件不可用，已自动切换在线源": "Local offline files are unavailable; switched to online source automatically"
 }

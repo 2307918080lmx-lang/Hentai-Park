@@ -244,7 +244,7 @@ export interface ApiOptions extends SessionOptions {
     subscriptionIntervalMs?:()=>number;
     // 只为本次明确点击的目标及版本放行手动检查。
     requestSubscriptionCheck?:(id:string,version:number)=>void;
-    catalog?: SourceCatalog; sourceOperations?: SourceOperations; events?: EventEmitter; runtimeDiagnostics?: () => unknown; notifyControl?: (taskId: string) => void; diagnosticsLogger?: DiagnosticsLogger;
+    catalog?: SourceCatalog; daemon?: WebDaemon; sourceOperations?: SourceOperations; events?: EventEmitter; runtimeDiagnostics?: () => unknown; notifyControl?: (taskId: string) => void; diagnosticsLogger?: DiagnosticsLogger;
 }
 export function buildApp(db = new AppDatabase(), media = new MediaProxy(), options: ApiOptions = {}): FastifyInstance {
     media.imageConcurrency=()=>{const row=db.db.prepare('SELECT value_json FROM app_settings WHERE key=?').get('imageConcurrency');return row?Math.max(2,Math.min(24,Number(JSON.parse(String(row.value_json))))):12;};
@@ -253,8 +253,8 @@ export function buildApp(db = new AppDatabase(), media = new MediaProxy(), optio
     const readSetting=(key:string)=>{const row=db.db.prepare('SELECT value_json FROM app_settings WHERE key=?').get(key);return row?JSON.parse(String(row.value_json)):undefined;};
     if(db.path!==':memory:')media.configureDiskCache(join(dataDirectory,'cache/images'),()=>Math.max(0,Number(readSetting('cacheLimitMb')??1024))*1024*1024);
     const app = Fastify({ bodyLimit:16*1024*1024,forceCloseConnections:'idle',routerOptions:{maxParamLength:16384},logger: false, genReqId: () => randomUUID() });
-    const daemon = new WebDaemon();
-    if (db.path !== ':memory:') {
+    const daemon = options.daemon ?? new WebDaemon();
+    if (!options.daemon && db.path !== ':memory:') {
         app.addHook('onReady', () => daemon.start(dataDirectory, db.path, options.downloadDir ?? join(dataDirectory, 'downloads')));
         app.addHook('preClose', () => daemon.close());
     }
@@ -475,7 +475,83 @@ export function buildApp(db = new AppDatabase(), media = new MediaProxy(), optio
             return {items,requestId:request.id};
           });
         });
-        const reader = async (request: FastifyRequest) => {const params=request.params as Query;const source=sourceKey(params.source);const workId=stringValue(params.workId,'workId',512);const chapterId=stringValue(params.chapterId,'chapterId',512);if(!catalog)throw unavailable('source host unavailable');if(!db.db.prepare('SELECT 1 FROM works WHERE source=? AND work_id=?').get(source,workId))await catalog.detail(source,workId,signal(request));if(isBlocked(catalog.work(source,workId))&&queryObject(request).showBlocked!=='true')throw new HttpError(403,'BLOCKED','Content blocked','validation');return {...await catalog.reader(source,workId,chapterId,sessions.id(request),signal(request)),liveChatAvailable:catalog.manifest(source).capabilities?.liveChat===true,requestId:request.id};};
+        const reader = async (request: FastifyRequest) => {
+          const params = request.params as Query;
+          const query = queryObject(request);
+          const source = sourceKey(params.source);
+          const workId = stringValue(params.workId, 'workId', 512);
+          const chapterId = stringValue(params.chapterId, 'chapterId', 512);
+          const reqSignal = signal(request);
+
+          let workRow = db.db.prepare('SELECT * FROM works WHERE source=? AND work_id=?').get(source, workId) as Row | undefined;
+          if (!workRow) {
+            if (!catalog) throw unavailable('source host unavailable');
+            await catalog.detail(source, workId, reqSignal);
+            workRow = db.db.prepare('SELECT * FROM works WHERE source=? AND work_id=?').get(source, workId) as Row | undefined;
+          }
+          const mappedWork = workRow ? mapWork(workRow) : catalog ? catalog.work(source, workId) : undefined;
+          if (mappedWork && isBlocked(mappedWork) && query.showBlocked !== 'true') {
+            throw new HttpError(403, 'BLOCKED', 'Content blocked', 'validation');
+          }
+
+          let offlineFallback: string | undefined;
+          const completedDownload = db.db
+            .prepare("SELECT task_id FROM download_tasks WHERE source=? AND work_id=? AND chapter_id=? AND status='completed' ORDER BY updated_at DESC LIMIT 1")
+            .get(source, workId, chapterId) as Row | undefined;
+          if (completedDownload) {
+            const taskId = String(completedDownload.task_id);
+            try {
+              const offlineRes = await daemon.json('offline/' + encodeURIComponent(taskId), reqSignal);
+              if (offlineRes.status === 200) {
+                const body = offlineRes.body;
+                if (body.previewOnly !== true) {
+                  const chapterRow = db.db.prepare('SELECT * FROM chapters WHERE source=? AND work_id=? AND chapter_id=?').get(source, workId, chapterId) as Row | undefined;
+                  const paragraphs = Array.isArray(body.paragraphs) ? body.paragraphs.filter((item): item is string => typeof item === 'string') : undefined;
+                  let liveChatAvailable = false;
+                  if (catalog && source !== '_local') {
+                    try { liveChatAvailable = catalog.manifest(source).capabilities?.liveChat === true; } catch { liveChatAvailable = false; }
+                  }
+                  return {
+                    source,
+                    workId,
+                    chapterId,
+                    title: typeof body.title === 'string' ? body.title : String(chapterRow?.title ?? chapterId),
+                    workTitle: typeof body.workTitle === 'string' ? body.workTitle : String(workRow?.title ?? workId),
+                    category: String(workRow?.category ?? 'comic'),
+                    mediaKind: typeof body.mediaKind === 'string' ? body.mediaKind : String(workRow?.media_kind ?? 'comic'),
+                    version: typeof body.version === 'number' ? body.version : Number(chapterRow?.version ?? 1),
+                    pageProgress: body.pageProgress ?? chapterRow?.page_progress ?? null,
+                    videoPosition: body.videoPosition ?? chapterRow?.video_position ?? null,
+                    duration: body.duration ?? chapterRow?.duration ?? null,
+                    textOffset: typeof body.textOffset === 'number' ? body.textOffset : Number(chapterRow?.text_offset ?? 0),
+                    offline: true,
+                    offlineTaskId: taskId,
+                    ...(Array.isArray(body.pages) && body.pages.length ? { pages: body.pages } : {}),
+                    ...(Array.isArray(body.blocks) && body.blocks.length ? { blocks: body.blocks } : {}),
+                    ...(paragraphs ? { paragraphs, textLength: paragraphs.join('\n').length } : {}),
+                    ...(typeof body.mediaUrl === 'string' ? { mediaUrl: body.mediaUrl } : {}),
+                    ...(typeof body.format === 'string' ? { format: body.format } : {}),
+                    liveChatAvailable,
+                    requestId: request.id,
+                  };
+                }
+              } else {
+                offlineFallback = typeof offlineRes.body.code === 'string' ? offlineRes.body.code : 'OFFLINE_UNAVAILABLE';
+              }
+            } catch (error) {
+              if (reqSignal?.aborted) throw error;
+              offlineFallback = 'OFFLINE_UNAVAILABLE';
+            }
+          }
+
+          if (!catalog) throw unavailable('source host unavailable');
+          return {
+            ...await catalog.reader(source, workId, chapterId, sessions.id(request), reqSignal),
+            ...(offlineFallback ? { offlineFallback } : {}),
+            liveChatAvailable: catalog.manifest(source).capabilities?.liveChat === true,
+            requestId: request.id,
+          };
+        };
         router.get('/articles/:source/:workId/media/:mediaId',async request=>{if(!catalog)throw unavailable('source host unavailable');const p=request.params as Query;const source=sourceKey(p.source),workId=stringValue(p.workId,'workId',512);await catalog.detail(source,workId,signal(request));if(isBlocked(catalog.work(source,workId))&&queryObject(request).showBlocked!=='true')throw new HttpError(403,'BLOCKED','Content blocked','validation');return {...await catalog.articleMedia(source,workId,stringValue(p.mediaId,'mediaId',512),sessions.id(request),signal(request)),requestId:request.id};});
         router.get('/reader/:source/:workId/:chapterId', reader); 
         router.get('/library/similar-favorite', async request => {

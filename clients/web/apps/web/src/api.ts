@@ -179,8 +179,8 @@ export type WebPlayerControl = {
 };
 export type ArticleBlock =
   | { type: 'text'; text: string }
-  | { type: 'image'; mediaAuthorization: MediaTokenRequest }
-  | { type: 'video'; id: string; previewAuthorization?: MediaTokenRequest };
+  | { type: 'image'; mediaAuthorization?: MediaTokenRequest; url?: string }
+  | { type: 'video'; id?: string; url?: string; previewAuthorization?: MediaTokenRequest };
 export type AlbumMedia = {
   hiddenByPreferences?: boolean;
   id: string;
@@ -217,15 +217,20 @@ export type ReaderPayload = ApiChapter & {
   workTitle: string;
   category: string;
   format?: string;
+  mediaUrl?: string;
   mediaChoices?: MediaChoiceItem[];
+  offline?: boolean;
+  offlineFallback?: string;
   offlineTaskId?: string;
   partialOfflineTaskId?: string;
+  previewOnly?: boolean;
   liveChatAvailable?: boolean;
   webPlayer?: WebPlayer;
   blocks?: ArticleBlock[];
   tagLinks?: Array<{ name: string; url: string }>;
   pages?: Array<{
-    mediaAuthorization: MediaTokenRequest;
+    mediaAuthorization?: MediaTokenRequest;
+    url?: string;
     index: number;
     alt?: string;
     width?: number;

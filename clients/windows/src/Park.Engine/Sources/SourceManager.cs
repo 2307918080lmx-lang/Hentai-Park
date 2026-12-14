@@ -149,6 +149,8 @@ public sealed partial class SourceManager
             };
         }
 
+        await LoadRepositoriesAsync(ct).ConfigureAwait(false);
+        foreach (var record in _records.Values) ApplyCategory(record);
         if (cacheDirty)
         {
             await AppPaths.WriteTextAtomicAsync(cachePath, cachedManifests.ToJsonString(), ct).ConfigureAwait(false);
@@ -157,14 +159,13 @@ public sealed partial class SourceManager
         SourcesChanged?.Invoke();
     }
 
-    public void SetSourceEnabled(string key, bool enabled)
+    public async Task SetSourceEnabledAsync(string key, bool enabled)
     {
         if (!_records.TryGetValue(key, out var rec)) return;
-        rec.Enabled = enabled;
         var change = new JsonObject { ["__enabled"] = enabled };
-        UpdateSettingsCache(key, change);
-        _ = SaveSourceFieldsAsync(key, change, null);
-        if (!enabled) _ = _js.DisposeRuntimeAsync(key);
+        await SaveSourceFieldsAsync(key, change, null, updateCache:true);
+        rec.Enabled = GetSavedEnabledState(key);
+        if (!rec.Enabled) await _js.DisposeRuntimeAsync(key);
         SourcesChanged?.Invoke();
     }
 

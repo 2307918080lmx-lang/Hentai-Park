@@ -21,7 +21,7 @@ using WinRT.Interop;
 
 namespace Park.App.Views;
 
-public static class LibraryAndSettingsViews
+public static partial class LibraryAndSettingsViews
 {
     public static FrameworkElement CreateDownloadsView(MainWindow hostWindow, WorkNavigationCallbacks callbacks)
     {
@@ -799,7 +799,18 @@ public static class LibraryAndSettingsViews
                     OffContent = string.Empty,
                     MinWidth = 48,
                 };
-                toggle.Toggled += (_, _) => AppHost.Instance.Sources.SetSourceEnabled(captured.Key, toggle.IsOn);
+                toggle.Toggled += async (_, _) =>
+                {
+                    if (!toggle.IsEnabled) return;
+                    toggle.IsEnabled = false;
+                    try { await AppHost.Instance.Sources.SetSourceEnabledAsync(captured.Key, toggle.IsOn); }
+                    catch {
+                        toggle.IsOn = captured.Enabled;
+                        statusBanner.Text = L.Tr("加载失败");
+                        statusBanner.Visibility = Visibility.Visible;
+                    }
+                    finally { toggle.IsEnabled = true; }
+                };
                 Grid.SetColumn(toggle, 2);
                 g.Children.Add(toggle);
                 return (UIElement)g;
@@ -929,6 +940,7 @@ public static class LibraryAndSettingsViews
         stack.SizeChanged += (_, _) => ArrangeTools();
         stack.Children.Add(header);
         stack.Children.Add(orderTools);
+        stack.Children.Add(RepositoryActions(statusBanner, RebuildList));
         stack.Children.Add(domainTools);
         stack.Children.Add(statusBanner);
         stack.Children.Add(filterBox);

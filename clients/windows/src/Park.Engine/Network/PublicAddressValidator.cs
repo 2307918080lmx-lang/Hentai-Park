@@ -6,7 +6,7 @@ namespace Park.Engine.Network;
 
 /// <summary>
 /// Validates public DNS addresses per DEVELOPMENT.md:
-/// Accepts public unicast addresses plus proxy fake-ip benchmark blocks 198.18.0.0/15 and 2001:2::/48;
+/// DNS answers can include benchmark fake IPs and the mihomo IPv6 pool.
 /// rejects loopback, private, link-local, CGNAT, multicast, and reserved ranges.
 /// </summary>
 public static class PublicAddressValidator
@@ -56,6 +56,11 @@ public static class PublicAddressValidator
             var allZero = true;
             for (var i = 0; i < 16; i++) if (b[i] != 0) { allZero = false; break; }
             if (allZero) return false;
+
+            // Only proxy-aware DNS resolution accepts mihomo's default pool.
+            ReadOnlySpan<byte> mihomoPrefix = [0xfd, 0xfe, 0xdc, 0xba, 0x98, 0x76];
+            if (b.StartsWith(mihomoPrefix))
+                return allowProxyFakeIp;
 
             // fc00::/7 Unique Local
             if ((b[0] & 0xFE) == 0xFC) return false;
@@ -114,12 +119,18 @@ public static class PublicAddressValidator
             throw CreateNetworkError(host, "DNS", "域名解析失败");
         }
 
-        if (addresses.Length == 0 || addresses.Any(ip => !IsAllowedRemoteAddress(ip, allowFakeIp)))
+        return FilterAddresses(host, addresses, allowFakeIp);
+    }
+
+    internal static IPAddress[] FilterAddresses(string host, IPAddress[] addresses, bool allowFakeIp)
+    {
+        var accepted = Array.FindAll(addresses, ip => IsAllowedRemoteAddress(ip, allowFakeIp));
+        if (accepted.Length == 0)
         {
             throw CreateNetworkError(host, "PRIVATE_ADDRESS", "目标解析到了不允许的私网或保留地址");
         }
 
-        return addresses;
+        return accepted;
     }
 
     private static SourceError CreateNetworkError(string host, string reason, string message) =>

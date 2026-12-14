@@ -1,5 +1,6 @@
 // 按可见性和站点配置加载发现页分区，分页与验证后的重试复用当前站点会话。
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { sourceProtocol } from '@hentai-park/domain-model';
 import { type ApiWork, type Source, type DiscoveryShelf } from './api.js';
 import { Arrow, ContentShelf } from './browse-ui.js';
 import { errorMessage } from './page-ui.js';
@@ -94,7 +95,7 @@ export function HomeSource({ source, visible, directory, hiddenWorks = false, sa
       {!directory && (manifest.capabilities as Record<string,unknown> | undefined)?.feed === true && onToggleHidden ? <button className="source-visibility" disabled={saving} aria-pressed={hiddenWorks} aria-label={t(hiddenWorks ? '显示该站点的作品并自动加载' : '隐藏该站点的作品并停止自动加载')} title={t(hiddenWorks ? '显示该站点的作品并自动加载' : '隐藏该站点的作品并停止自动加载')} onClick={onToggleHidden}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>{hiddenWorks?<path d="m3 3 18 18"/>:null}</svg></button>:null}<a href={href} onClick={event => {if(event.button===0&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){event.preventDefault();navigate(href);}}}>{t('进入站点')}</a></div></div>
     {canLoad ? <>
       {pages.length ? <ContentShelf shelf={shelf} heading={false} local navigate={navigate} renderItem={renderItem} onReachEnd={visible && nextCursor && !loading && !error ? loadNext : undefined} /> : null}
-      {!pages.length && (!activated || loading) ? <HomeShelfSkeleton mediaKind={manifest.isPlayable === true ? 'video' : manifest.type === 'article' ? 'article' : 'comic'} /> : null}
+      {!hasPages && !error ? <HomeShelfSkeleton manifest={manifest} /> : null}
       {error ? <div className="source-feed-status" role="status">
         <p>{errorMessage(error)}</p>
         {visible && <ReadVerification source={source.source} error={error} onRetry={() => void session.retry()} />}
@@ -104,10 +105,19 @@ export function HomeSource({ source, visible, directory, hiddenWorks = false, sa
   </section>;
 }
 
-function HomeShelfSkeleton({mediaKind}:{mediaKind:'comic'|'video'|'article'}) {
-  return <div className="shelf-carousel home-skeleton-carousel" role="status" aria-label={t('正在加载')}>
+function HomeShelfSkeleton({manifest}:{manifest:Record<string, unknown>}) {
+  const mediaKind = sourceProtocol.types.find(type => type === manifest.type) ?? (manifest.isPlayable === true ? 'video' : 'comic');
+  return <div className="content-shelf shelf-carousel home-skeleton-carousel" role="status" aria-label={t('正在加载')}>
     <button className="shelf-side shelf-side-start" disabled aria-label={t('向前浏览')}><Arrow previous full /></button>
-    <div className={'shelf-track shelf-'+mediaKind} tabIndex={-1} aria-hidden="true"><div className="home-skeleton-strip" data-media-kind={mediaKind} /></div>
+    <div className={'shelf-track home-skeleton-strip shelf-'+mediaKind} data-media-kind={mediaKind} aria-hidden="true">
+      {/* One sizing card follows the real shelf's breakpoints, cover and caption metrics. */}
+      <div className="shelf-item">
+        <div className={'work-card media-'+mediaKind}>
+          <div className="cover" />
+          <div className="work-meta" />
+        </div>
+      </div>
+    </div>
     <button className="shelf-side shelf-side-end" disabled aria-label={t('向后浏览')}><Arrow full /></button>
   </div>;
 }

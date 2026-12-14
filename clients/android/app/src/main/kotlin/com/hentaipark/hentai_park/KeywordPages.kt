@@ -19,6 +19,7 @@ internal class KeywordPages(private val terms: List<String>) {
         val next = positions.toMutableMap()
         val pages = mutableListOf<List<JSONObject>>()
         var failure: Exception? = null
+        var total: Long? = null
         for (term in terms) {
             val old = positions[term] ?: Position(0, null, true, emptySet())
             if (!old.more) continue
@@ -28,6 +29,8 @@ internal class KeywordPages(private val terms: List<String>) {
                 val more = response.optBoolean("hasNext")
                 require(!more || cursor == null || cursor !in old.cursors)
                 val items = response.getJSONArray("items").objects()
+                // 不同译词的命中可能重复，只有单一检索词能直接采用原站总数。
+                if (terms.size == 1) total = response.optLong("total", -1L).takeIf { it >= items.size }
                 pages += items
                 next[term] = Position(old.page + 1, cursor, more, if (cursor == null) old.cursors else old.cursors + cursor)
             } catch (cancel: CancellationException) { throw cancel }
@@ -41,7 +44,7 @@ internal class KeywordPages(private val terms: List<String>) {
         for (i in 0 until (pages.maxOfOrNull { it.size } ?: 0)) for (page in pages) {
             page.getOrNull(i)?.let { if (seen.add(it.getString("id"))) rows.put(it) }
         }
-        return JSONObject().put("items", rows).put("hasNext", terms.any { positions[it]?.more != false })
+        return JSONObject().put("items", rows).put("total", total).put("hasNext", terms.any { positions[it]?.more != false })
     }
 }
 

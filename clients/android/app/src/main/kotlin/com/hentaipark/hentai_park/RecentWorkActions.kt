@@ -14,6 +14,30 @@ import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.park_ffi.*
 
+/** 只在打开菜单时构建作品快照，保留站点原文供收藏、相似作品匹配与屏蔽使用。 */
+@Composable
+internal fun BrowseWorkActions(
+    store: ProgressStore, prefs: ReaderPreferences, site: JSONObject, catalog: List<JSONObject>,
+    row: JSONObject, progress: WorkCardProgress, dismiss: () -> Unit, changed: () -> Unit,
+    openExisting: (String, String) -> Unit, open: (JSONObject) -> Unit,
+) {
+    val source = site.getString("key")
+    val id = row.getString("id")
+    val title = row.optString("title").ifBlank { row.optString("name").ifBlank { id } }
+    val preview = remember(site, row) {
+        JSONObject(row.toString()).apply {
+            if (optString("mediaKind").isBlank()) put("mediaKind", site.optString("type"))
+            if (optString("contentDomain").isBlank()) put("contentDomain", site.optString("category"))
+        }
+    }
+    WorkActions(store, prefs, source, id, title, remember(catalog) { catalog.associateBy { it.getString("key") } },
+        changed = { dismiss(); changed() }, dismiss = dismiss,
+        details = { dismiss(); open(row) },
+        openExisting = { key, work -> dismiss(); openExisting(key, work) },
+        preview = preview, position = progress.position(source, id),
+        canInteract = site.optJSONObject("capabilities")?.optBoolean("interaction") ?: site.optBoolean("interaction"))
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun WorkActions(store: ProgressStore, prefs: ReaderPreferences, source: String, id: String,
@@ -21,6 +45,7 @@ internal fun WorkActions(store: ProgressStore, prefs: ReaderPreferences, source:
     details: () -> Unit, openExisting: (String,String) -> Unit, position: HistoryPosition? = null,
     preview: JSONObject? = null, initialFavorite: Boolean? = null, canInteract: Boolean = sites[source]?.optBoolean("interaction")==true) {
     val context=LocalContext.current
+    val undo = LocalWorkUndo.current
     val reader=rememberSiteReader(prefs)
     val scope=rememberCoroutineScope()
     var page by remember(source,id) { mutableStateOf("menu") }
@@ -74,13 +99,13 @@ internal fun WorkActions(store: ProgressStore, prefs: ReaderPreferences, source:
             if(page=="authors") {
                 Text(prefs.tr("屏蔽作者"),Modifier.padding(16.dp),style=MaterialTheme.typography.titleMedium)
                 for(author in authors) WorkMenuRow(author,!busy) {
-                    perform {prefs.blockWorkOrAuthor(source,id,"blockedAuthors",author);notifyUser("已屏蔽作者");changed()}
+                    perform {undo.block(source,id,"blockedAuthors",author);changed()}
                 }
             } else if(summary!=null) {
                 if(canInteract)
                     WorkMenuRow(prefs.tr("原站互动"),!busy) { page="interaction" }
                 WorkMenuRow(prefs.tr("屏蔽作品"),!busy) {
-                    perform {prefs.blockWorkOrAuthor(source,id,"blockedWorks",title);notifyUser("已屏蔽作品");changed()}
+                    perform {undo.block(source,id,"blockedWorks",title);changed()}
                 }
                 WorkMenuRow(prefs.tr("屏蔽作者"),!busy) {
                     perform("作者信息获取失败，请重试") {

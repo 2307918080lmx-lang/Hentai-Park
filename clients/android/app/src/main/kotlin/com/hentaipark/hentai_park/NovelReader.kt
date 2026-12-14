@@ -29,6 +29,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.SpanStyle
@@ -49,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.em
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.park_ffi.*
@@ -116,6 +120,7 @@ private fun NovelChapter(store: ProgressStore, work: LibraryWork, chapter: Offli
     var retry by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var accessProblem by remember(key) { mutableStateOf<SourceFailure?>(null) }
     var showNotes by remember { mutableStateOf(false) }
     var searchChapter by remember { mutableStateOf(false) }
     var contents by remember { mutableStateOf(false) }
@@ -154,6 +159,7 @@ private fun NovelChapter(store: ProgressStore, work: LibraryWork, chapter: Offli
         onDispose { request.cancel(); request.close(); speech?.cancel() }
     }
     LaunchedEffect(retry) {
+        accessProblem = null
         try {
             val (body, last) = withContext(Dispatchers.IO) {
                 val locale = prefs.copy.locale()
@@ -171,7 +177,7 @@ private fun NovelChapter(store: ProgressStore, work: LibraryWork, chapter: Offli
             }
             consumedOffset()
             error = null
-        } catch (e: SourceFailure) { error = sourceMessage(e) }
+        } catch (e: SourceFailure) { accessProblem = e; error = sourceMessage(e) }
         catch (e: StorageException) { error = storageMessage(e) }
     }
     val body = document
@@ -290,7 +296,7 @@ private fun NovelChapter(store: ProgressStore, work: LibraryWork, chapter: Offli
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         if (!controls) Spacer(Modifier.height(with(density) { toolbarHeight.toDp() }))
         else Row(Modifier.fillMaxWidth().onSizeChanged { toolbarHeight=it.height }.padding(horizontal=16.dp), horizontalArrangement=Arrangement.SpaceBetween) {
-            IconButton(onClick=back) { Icon(painterResource(R.drawable.back_action),prefs.tr("返回")) }
+            ParkBackButton(prefs, onClick = back)
             Spacer(Modifier.weight(1f))
             if (selectedRange!=null) TextButton(enabled=!writingNote,onClick={
                 selectedRange?.let { range ->
@@ -377,6 +383,8 @@ private fun NovelChapter(store: ProgressStore, work: LibraryWork, chapter: Offli
                 .padding(horizontal=prefs.novelMargin.dp)) {
                 val measurer = rememberTextMeasurer()
                 val density = LocalDensity.current
+                val fontResolver = LocalFontFamilyResolver.current
+                val direction = LocalLayoutDirection.current
                 val style = TextStyle(color=palette.second,fontSize=prefs.fontSize.sp,lineHeight=(prefs.fontSize*prefs.novelLineHeight).sp,
                     fontFamily=when (prefs.novelFont) {
                         "monospace" -> FontFamily.Monospace
@@ -404,11 +412,11 @@ private fun NovelChapter(store: ProgressStore, work: LibraryWork, chapter: Offli
                     }
                     return from
                 }
-                fun pageEnd(start: Int): Int {
+                fun pageEnd(start: Int, engine: TextMeasurer): Int {
                     val cap=shown.safeOffset(minOf(shown.length,start+16000))
                     var until=shown.safeOffset(minOf(cap,start+512))
                     while (until>start) {
-                        val layout=measurer.measure(novelPage(shown,start,until,indent,gap),style,constraints=Constraints(maxWidth=width))
+                        val layout=engine.measure(novelPage(shown,start,until,indent,gap),style,constraints=Constraints(maxWidth=width))
                         if (layout.size.height>height || until==cap) {
                             val line=layout.getLineForVerticalPosition((height-1).toFloat())
                             val last=if (line>0 && layout.getLineBottom(line)>height) line-1 else line
@@ -418,32 +426,32 @@ private fun NovelChapter(store: ProgressStore, work: LibraryWork, chapter: Offli
                     }
                     return start
                 }
-                val cursor=remember(requestedCursor,shown,style,width,height,indent,gap,scrolling) {
+                val cursor=remember(requestedCursor,shown,style,width,height,indent,gap,scrolling,measurer) {
                     if (scrolling) return@remember requestedCursor
                     if (requestedCursor==shown.length && shown.isNotEmpty()) previousStart(requestedCursor) else requestedCursor
                 }
-                val end = remember(shown,cursor,requestedCursor,style,width,height,indent,gap,scrolling) {
+                val end = remember(shown,cursor,requestedCursor,style,width,height,indent,gap,scrolling,measurer) {
                     if (scrolling) return@remember cursor
                     if (requestedCursor==shown.length) return@remember shown.length
-                    pageEnd(cursor)
+                    pageEnd(cursor,measurer)
                 }
-                val pageStarts by produceState<List<Int>>(emptyList(),shown,style,width,height,indent,gap,scrolling,prefs.novelShowStatus) {
+                val pageStarts by produceState<List<Int>>(emptyList(),shown,style,width,height,indent,gap,scrolling,prefs.novelShowStatus,measurer) {
                     value=emptyList()
                     if (scrolling || !prefs.novelShowStatus) return@produceState
-                    val starts=mutableListOf(0)
-                    var at=0
-                    var slice=android.os.SystemClock.uptimeMillis()
-                    while (at<shown.length) {
-                        val next=pageEnd(at)
-                        if (next<=at) break
-                        at=next
-                        if (at<shown.length) starts.add(at)
-                        if (android.os.SystemClock.uptimeMillis()-slice>=5) {
-                            withFrameNanos { }
-                            slice=android.os.SystemClock.uptimeMillis()
+                    // 先展示当前页。全章页码在后台单独测量，避免争用当前页的布局缓存。
+                    value=withContext(Dispatchers.Default) {
+                        val engine=TextMeasurer(fontResolver,density,direction,cacheSize=0)
+                        val starts=mutableListOf(0)
+                        var at=0
+                        while (at<shown.length) {
+                            ensureActive()
+                            val next=pageEnd(at,engine)
+                            if (next<=at) break
+                            at=next
+                            if (at<shown.length) starts.add(at)
                         }
+                        starts
                     }
-                    value=starts
                 }
                 fun volumeTurn(forward: Boolean) {
                     if (saving) return
@@ -621,7 +629,12 @@ private fun NovelChapter(store: ProgressStore, work: LibraryWork, chapter: Offli
         title={Text(prefs.tr("删除"))},text={Text(entry.quote,maxLines=3)},
         confirmButton={TextButton(enabled=!writingNote,onClick={writeNote(entry,entry.time,true)}) {Text(prefs.tr("删除"))}},
         dismissButton={TextButton(enabled=!writingNote,onClick={deleting=null}) {Text(prefs.tr("取消"))}}) }
-    error?.let { message -> AlertDialog(onDismissRequest={ if (body!=null) error=null },
+    error?.let { message ->
+        if (body == null && accessProblem is SourceFailure.ConfirmationRequired) {
+            AlertDialog(onDismissRequest = back,
+                text = { SourceRetry(work.source,prefs,accessProblem,message) { error=null; retry++ } },
+                confirmButton = { TextButton(onClick=back) { Text(prefs.tr("返回")) } })
+        } else AlertDialog(onDismissRequest={ if (body!=null) error=null },
         text={Text(prefs.tr(message))}, confirmButton={TextButton(onClick={error=null; if(body==null) retry++}) {
             Text(prefs.tr(if(body==null) "重试" else "确定"))
         }},dismissButton={if(body==null) TextButton(onClick=back) { Text(prefs.tr("返回")) }}) }
@@ -638,9 +651,8 @@ private fun NovelContents(chapters: List<OfflineChapter>, active: String, prefs:
     val index=chapters.indexOfFirst { it.id==active }
     AlertDialog(onDismissRequest=close,title={ Text(prefs.tr("目录")) },text={
         Column {
-            OutlinedTextField(value=query,onValueChange={ query=it },singleLine=true,
-                label={ Text(prefs.tr("搜索章节")) },modifier=Modifier.fillMaxWidth())
-            TextButton(onClick={ descending=!descending }) { Text(prefs.tr(if(descending) "正序" else "倒序")) }
+            ParkSearchInput(query, { query = it }, prefs.tr("搜索章节"))
+            ParkTool(prefs.tr(if(descending) "正序" else "倒序"), R.drawable.swap_vertical) { descending = !descending }
             LazyColumn(Modifier.heightIn(max=300.dp)) {
                 items(visible,key={ it.id }) { item ->
                     TextButton(onClick={ choose(item.id) }) { Text(item.title) }
@@ -672,8 +684,7 @@ private fun ChapterSearch(text: String, prefs: ReaderPreferences, close: () -> U
     }
     AlertDialog(onDismissRequest=close,title={ Text(prefs.tr("本章搜索")) },text={
         Column {
-            OutlinedTextField(value=query,onValueChange={ query=it },singleLine=true,
-                label={ Text(prefs.tr("搜索正文")) },modifier=Modifier.fillMaxWidth())
+            ParkSearchInput(query, { query = it }, prefs.tr("搜索正文"))
             LazyColumn(Modifier.fillMaxWidth().heightIn(max=360.dp)) {
                 items(matches,key={ it }) { offset ->
                     val start=text.safeOffset(maxOf(0,offset-24))

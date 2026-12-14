@@ -26,10 +26,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
@@ -61,14 +60,13 @@ internal fun StoragePathRow(prefs: ReaderPreferences, label: String, path: Strin
 
 @Composable
 private fun BackupOption(title: String, selected: Boolean, enabled: Boolean = true, subtitle: String? = null, change: (Boolean) -> Unit) {
-    val rowLineHeight = (16f + (LocalDensity.current.fontScale - 1f).coerceIn(0f, 0.8f) * 0.625f).sp
     Row(Modifier.fillMaxWidth().heightIn(min=if(subtitle==null) 56.dp else 64.dp)
         .toggleable(value=selected,enabled=enabled,role=Role.Checkbox,onValueChange=change)
         .padding(horizontal=16.dp,vertical=8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(title,style=MaterialTheme.typography.bodyLarge.copy(fontSize=14.sp,lineHeight=rowLineHeight))
-            if(subtitle!=null) Text(subtitle,style=MaterialTheme.typography.bodyMedium.copy(fontSize=14.sp,lineHeight=rowLineHeight),
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if(subtitle!=null) Text(subtitle,style=MaterialTheme.typography.bodyMedium,
                 color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.width(12.dp))
@@ -92,7 +90,8 @@ private fun BackupScopeDialog(title: String, dismiss: () -> Unit, content: @Comp
             Surface(Modifier.width(maxWidth.coerceAtMost(560.dp)),shape=MaterialTheme.shapes.extraLarge,
                 color=MaterialTheme.colorScheme.surfaceContainerHigh) {
                 Column(Modifier.padding(top=24.dp * insetScale,bottom=24.dp)) {
-                    Text(title,Modifier.padding(horizontal=24.dp * insetScale),style=MaterialTheme.typography.titleMedium.copy(fontSize=14.sp,lineHeight=16.sp))
+                    Text(title, Modifier.padding(horizontal = 24.dp * insetScale), style = MaterialTheme.typography.titleLarge,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Serif)
                     Spacer(Modifier.height(16.dp))
                     Column(Modifier.weight(1f,fill=false).padding(horizontal=8.dp * insetScale).verticalScroll(rememberScrollState()),content=content)
                     Row(Modifier.fillMaxWidth().padding(horizontal=24.dp),horizontalArrangement=Arrangement.spacedBy(8.dp,Alignment.End),
@@ -146,34 +145,39 @@ internal fun Backups(store: ProgressStore, prefs: ReaderPreferences, restored: (
             error = null
         }
     }
-    Box(Modifier.fillMaxSize().systemBarsPadding()) {
-        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+    SettingsLayout(prefs, prefs.tr("备份与恢复"), back, notices = messages) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
             item { Column {
-            TextButton(onClick = back) { Text(prefs.tr("返回")) }
-            Text(prefs.tr("备份与恢复"),style=MaterialTheme.typography.headlineSmall,fontFamily=FontFamily.Serif)
-            TextButton(enabled=active==null,onClick = {
-                credentials=false
-                encrypted=true
-                choose=true
-            }) { Text(prefs.tr("创建备份")) }
+            FlowRow(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ParkTool(prefs.tr("创建备份"), R.drawable.add_action, active == null) {
+                    credentials = false
+                    encrypted = true
+                    choose = true
+                }
+                ParkTool(prefs.tr("选择备份文件"), R.drawable.folder_action, active == null) {
+                    pick.launch(arrayOf("*/*"))
+                }
+            }
             if (active!=null) LinearProgressIndicator(Modifier.fillMaxWidth())
-            TextButton(enabled=active==null,onClick={pick.launch(arrayOf("*/*"))}) {Text(prefs.tr("选择备份文件"))}
             val intervals=mapOf(0 to "关闭",12 to "每 12 小时",24 to "每天",72 to "每 3 天",168 to "每周")
-            BackupChoice(prefs.tr("自动备份"),intervals.mapValues { prefs.tr(it.value) },prefs.backupHours) {
+            SettingChoice(prefs.tr("自动备份"), prefs.backupHours, intervals.mapValues { prefs.tr(it.value) }, enabled = true) {
                 scope.launch { if(runCatching { prefs.backupInterval(it) }.isFailure) error="保存失败，请重试" }
             }
-            BackupChoice(prefs.tr("保留份数"),listOf(1,2,3,5,10).associateWith { it.toString() },prefs.backupKeep) {
+            SettingChoice(prefs.tr("保留份数"), prefs.backupKeep, listOf(1,2,3,5,10).associateWith { it.toString() }, enabled = true) {
                 scope.launch { if(runCatching { prefs.backupRetention(it) }.isFailure) error="保存失败，请重试" }
             }
             Text(prefs.tr("新自动备份使用本机密钥加密，仅可在本机恢复。"), style=MaterialTheme.typography.bodySmall)
-            if(prefs.backupFailed) Text(prefs.tr("导出失败，请重试"))
+            if(prefs.backupFailed) Text(prefs.tr("导出失败，请重试"), Modifier.padding(horizontal = 16.dp),
+                color = MaterialTheme.colorScheme.error)
             StoragePathRow(prefs,"备份目录",dir.absolutePath)
             } }
             items(files,key={it.name}) { file ->
                 var menu by remember { mutableStateOf(false) }
                 ListItem(modifier=Modifier.clickable(enabled=active==null && !deleting){restoreFile=file.name},headlineContent={Text(file.name)},trailingContent={
                     Box {
-                        TextButton(enabled=active==null && !deleting,onClick={menu=true}) { Text(prefs.tr("更多")) }
+                        IconButton(enabled=active==null && !deleting,onClick={menu=true}) {
+                            Icon(painterResource(R.drawable.more_action), prefs.tr("更多"))
+                        }
                         DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
                             DropdownMenuItem(text={Text(prefs.tr("保存"))},onClick={
                                 menu=false
@@ -198,7 +202,6 @@ internal fun Backups(store: ProgressStore, prefs: ReaderPreferences, restored: (
                 })
             }
         }
-        SnackbarHost(messages, Modifier.align(Alignment.BottomCenter))
     }
     if (choose) BackupScopeDialog(prefs.tr("备份内容"),::closeExport,content={
             BackupOption(prefs.tr("书库"),library,subtitle=prefs.tr("收藏、分类、阅读进度、历史")) { library=it }
@@ -371,19 +374,5 @@ private fun RestoredSourceReview(site: RestoredSource, prefs: ReaderPreferences,
                     } finally { if(offer!==candidate) candidate.close() }
                 }
             }){Text(prefs.tr("安装"))}})
-    }
-}
-
-
-@Composable
-private fun BackupChoice(label:String,choices:Map<Int,String>,value:Int,select:(Int)->Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        TextButton(onClick={open=true}) { Text(label+" · "+choices[value].orEmpty()) }
-        DropdownMenu(expanded=open,onDismissRequest={open=false}) {
-            choices.forEach { (id,title) ->
-                DropdownMenuItem(text={Text(title)},onClick={open=false;select(id)})
-            }
-        }
     }
 }

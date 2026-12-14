@@ -9,6 +9,25 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
+internal fun proxyAddress(value: String): URI? {
+    val raw = value.trim()
+    if (raw.isEmpty()) return null
+    val uri = runCatching { URI(if ("://" in raw) raw else "http://$raw") }.getOrNull() ?: return null
+    if (uri.scheme?.lowercase() !in setOf("http", "https") || uri.host == null ||
+        uri.port !in 1..65535 && uri.port != -1 || uri.rawAuthority.endsWith(':') ||
+        !uri.rawPath.isNullOrEmpty() && uri.rawPath != "/" ||
+        uri.rawQuery != null || uri.rawFragment != null) return null
+    uri.rawUserInfo?.let { auth ->
+        val user = auth.substringBefore(':')
+        if (user.isEmpty() || user.contains("%3a", ignoreCase = true) ||
+            uri.userInfo.any { it.isISOControl() || it == '\uFFFD' }) return null
+    }
+    return uri
+}
+
+internal val URI.proxyPort: Int
+    get() = if (port != -1) port else if (scheme.equals("https", ignoreCase = true)) 443 else 80
+
 internal object WebViewProxy {
     private val lock = Any()
     private val executor = Executors.newSingleThreadExecutor()
@@ -26,13 +45,9 @@ internal object WebViewProxy {
                 if (normalized.isEmpty()) {
                     controller.clearProxyOverride(executor) { done.complete(null) }
                 } else {
-                    val uri = URI(if ("://" in normalized) normalized else "http://$normalized")
-                    val scheme = uri.scheme?.lowercase() ?: return false
-                    val host = uri.host ?: return false
-                    val port = if (uri.port != -1) uri.port else if (scheme == "https") 443 else 80
-                    if (scheme !in setOf("http", "https") || port !in 1..65535) return false
+                    val uri = proxyAddress(normalized) ?: return false
                     val config = ProxyConfig.Builder()
-                        .addProxyRule("$scheme://$host:$port")
+                        .addProxyRule("${uri.scheme.lowercase()}://${uri.host}:${uri.proxyPort}")
                         .addBypassRule("localhost")
                         .addBypassRule("127.0.0.1")
                         .addBypassRule("[::1]")

@@ -65,13 +65,27 @@ internal object PlayerProfiles {
 private suspend fun WebView.mediaState(operation: String): String? {
     val script = """
         (() => {
+          function collect(root, out) {
+            for (const el of root.querySelectorAll('video,audio')) out.push(el);
+            if (!out.some(el => el.readyState > 0)) {
+              for (const el of root.querySelectorAll('*')) {
+                if (el.shadowRoot) collect(el.shadowRoot, out);
+              }
+            }
+          }
           function visit(w) {
             try {
-              const m = w.document.querySelector('video,audio');
-              if (m) { $operation }
+              const list = [];
+              collect(w.document, list);
+              list.sort((a, b) => Number(b.readyState > 0) - Number(a.readyState > 0) ||
+                Number(!b.paused) - Number(!a.paused));
+              for (const m of list) {
+                const value = (() => { $operation })();
+                if (value != null && value !== false) return value;
+              }
               for (let i = 0; i < w.frames.length; i++) {
                 const value = visit(w.frames[i]);
-                if (value != null) return value;
+                if (value != null && value !== false) return value;
               }
             } catch (_) {}
             return null;
@@ -121,7 +135,8 @@ internal fun WebVideo(target: WebPlayback, source: String, prefs: ReaderPreferen
     LaunchedEffect(browser, document, source, prefs.confirmed) {
         val view = browser ?: return@LaunchedEffect
         val address = view.url ?: return@LaunchedEffect
-        if (!prefs.confirmed || document == 0) return@LaunchedEffect
+        val observedDocument = document
+        if (!prefs.confirmed || observedDocument == 0) return@LaunchedEffect
         val manifest = try {
             JSONObject(sourceCall(context, prefs.proxy) { service, request -> service.sourceManifest(source, request) })
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -137,7 +152,8 @@ internal fun WebVideo(target: WebPlayback, source: String, prefs: ReaderPreferen
         val confirmation = manifest.optJSONObject("network")?.optJSONObject("confirmation") ?: return@LaunchedEffect
         if (!active.get() || view.url != address) return@LaunchedEffect
         runDeclarativeConfirmation(view, address, confirmation, Handler(Looper.getMainLooper()),
-            { !active.get() || view.url != address || !prefs.confirmed }) { _ -> }
+            { !active.get() || view.url != address || document != observedDocument || !prefs.confirmed },
+            timeoutMs = 15_000L, documentGeneration = { document.toLong() }) { _ -> }
     }
     var fullscreenView by remember { mutableStateOf<View?>(null) }
     var fullscreenCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
@@ -197,6 +213,7 @@ internal fun WebVideo(target: WebPlayback, source: String, prefs: ReaderPreferen
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
+                    mediaPlaybackRequiresUserGesture = false
                     useWideViewPort = true
                     loadWithOverviewMode = true
                     allowContentAccess = false

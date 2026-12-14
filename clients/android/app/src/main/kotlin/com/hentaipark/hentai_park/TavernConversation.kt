@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -190,11 +191,14 @@ private fun ChatPane(store:ProgressStore,prefs:ReaderPreferences,chat:TavernChat
     }
     BackHandler {back()}
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(horizontal=16.dp)) {
-        Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-            TextButton(onClick=::back){Text(prefs.tr("返回"))}
-            if (!prefs.incognito) TextButton(onClick={dialog="delete"},enabled=!busy){Text(prefs.tr("删除"))}
+        TavernBar(prefs, doc.getString("title"), ::back) {
+            if (!prefs.incognito) IconButton(onClick = { dialog="delete" }, enabled = !busy) {
+                Icon(painterResource(R.drawable.delete_action), prefs.tr("删除"))
+            }
             Box {
-                TextButton(onClick={menu=true},enabled=!busy){Text(prefs.tr("更多"))}
+                IconButton(onClick = { menu=true }, enabled = !busy) {
+                    Icon(painterResource(R.drawable.more_action), prefs.tr("更多"))
+                }
                 DropdownMenu(menu,{menu=false}){
                     DropdownMenuItem(text={Text(prefs.tr("导出会话"))},onClick={menu=false;export.launch("conversation.json")})
                     for((id,label) in listOf("summary" to "生成会话摘要","rename" to "重命名","tags" to "标签","persona" to "用户人格","details" to "会话笔记","books" to "关联世界书","cast" to "选择发言角色","prompt" to "本轮提示词")){
@@ -203,10 +207,10 @@ private fun ChatPane(store:ProgressStore,prefs:ReaderPreferences,chat:TavernChat
                 }
             }
         }
-        Text(doc.getString("title"),style=MaterialTheme.typography.headlineSmall)
-        if(doc.has("parentId")) Text(prefs.tr("分支会话"))
+        if(doc.has("parentId")) Text(prefs.tr("分支会话"), style = MaterialTheme.typography.labelLarge)
         TavernRecipientNotice(prefs, conversation=true)
         if (prefs.incognito) Text(prefs.tr("无痕模式下此会话不会保存。"))
+        HorizontalDivider(Modifier.padding(top = ParkGap.s), color = MaterialTheme.colorScheme.outlineVariant)
         LazyColumn(Modifier.weight(1f),state=list){
             items(messages.length()){i->
                 val m=messages.getJSONObject(i)
@@ -215,7 +219,9 @@ private fun ChatPane(store:ProgressStore,prefs:ReaderPreferences,chat:TavernChat
                 FlowRow {
                     var messageMenu by remember { mutableStateOf(false) }
                     Box {
-                        TextButton(enabled=!busy,onClick={messageMenu=true}) { Text(prefs.tr("更多")) }
+                        IconButton(enabled = !busy, onClick = { messageMenu = true }) {
+                            Icon(painterResource(R.drawable.more_action), prefs.tr("更多"))
+                        }
                         DropdownMenu(messageMenu,{messageMenu=false}) {
                             for ((action,label) in listOf("editMessage" to "编辑消息","deleteMessage" to "删除","rollback" to "回滚到此处")) {
                                 if (action!="rollback" || i<messages.length()-1) DropdownMenuItem(text={Text(prefs.tr(label))},onClick={

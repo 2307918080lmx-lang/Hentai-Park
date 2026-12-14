@@ -19,6 +19,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.park_ffi.*
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TavernBooks(store:ProgressStore,prefs:ReaderPreferences,linked:JSONArray,leave:()->Unit,save:suspend (JSONArray,JSONArray)->Unit) {
     val context=LocalContext.current
@@ -83,10 +84,14 @@ internal fun TavernBooks(store:ProgressStore,prefs:ReaderPreferences,linked:JSON
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.systemBarsPadding().fillMaxSize().padding(horizontal=16.dp)) {
                 BackHandler(onBack=::back)
-                TextButton(enabled=!working,onClick=::back){Text(prefs.tr("返回"))}
                 val currentSource=source
                 val selectedWork=work?.let(::JSONObject)
                 val reading=preview
+                TavernBar(prefs, prefs.tr(when {
+                    currentSource != null || choose -> "在线浏览"
+                    reading != null -> "查看世界书"
+                    else -> "关联世界书"
+                }), ::back, enabled = !working)
                 when {
                     currentSource!=null -> key(currentSource){SiteBrowser(store,prefs,currentSource,selectedWork?.getString("id"),selectedWork,initialFeed="lorebooks"){work=it.toString()}}
                     choose -> {
@@ -106,12 +111,15 @@ internal fun TavernBooks(store:ProgressStore,prefs:ReaderPreferences,linked:JSON
                         if(parts.size==2) TavernSourceDetail(store,parts[0],parts[1],null,null,prefs)
                     }
                     else -> {
-                        Text(prefs.tr("关联世界书"),style=MaterialTheme.typography.titleLarge)
-                        Text(prefs.tr("选择要用于本会话的世界书。角色卡内嵌世界书会自动使用。"))
-                        Row {
-                            TextButton(enabled=!working,onClick={importFile.launch(arrayOf("application/json","text/plain"))}){Text(prefs.tr("导入")+" JSON")}
-                            TextButton(enabled=!working && rows!=null,onClick={choose=true}){Text(prefs.tr("在线浏览"))}
+                        Text(prefs.tr("选择要用于本会话的世界书。角色卡内嵌世界书会自动使用。"),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(ParkGap.s)) {
+                            ParkTool(prefs.tr("导入")+" JSON", R.drawable.folder_action, enabled = !working) {
+                                importFile.launch(arrayOf("application/json","text/plain"))
+                            }
+                            ParkTool(prefs.tr("在线浏览"), R.drawable.nav_discovery, enabled = !working && rows != null) { choose = true }
                         }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         error?.let {Failure(it,prefs::tr){revision++}}
                         LazyColumn(Modifier.weight(1f)){
                             items(rows.orEmpty(),key={it.id}){row->ListItem(headlineContent={Text(row.title)},leadingContent={

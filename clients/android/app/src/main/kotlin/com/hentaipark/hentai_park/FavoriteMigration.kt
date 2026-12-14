@@ -43,19 +43,21 @@ internal fun FavoriteMigration(store: ProgressStore, prefs: ReaderPreferences, w
         var generation by remember { mutableIntStateOf(0) }
         var choice by remember { mutableStateOf<Pair<JSONObject,JSONObject>?>(null) }
         var error by remember { mutableStateOf<String?>(null) }
-        LazyColumn(contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        LazyColumn(Modifier.fillMaxSize().systemBarsPadding().imePadding(),
+            contentPadding=PaddingValues(start=16.dp,end=16.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             item {
                 Row(verticalAlignment=Alignment.CenterVertically) {
-                    TextButton(enabled=!busy,onClick=leave) { Text(prefs.tr("返回")) }
-                    Text(if(works.size==1) prefs.tr("迁移到其他站点") else prefs.tr("迁移（{value0}/{value1}）",
-                        mapOf("value0" to (index+1).toString(),"value1" to works.size.toString())),Modifier.weight(1f),
-                        style=MaterialTheme.typography.titleLarge)
-                    if(works.size>1)TextButton(enabled=!busy,onClick=::next) { Text(prefs.tr("跳过")) }
+                    ParkBackButton(prefs, enabled=!busy, onClick=leave)
+                    ParkBarTitle(if(works.size==1) prefs.tr("迁移到其他站点") else prefs.tr("迁移（{value0}/{value1}）",
+                        mapOf("value0" to (index+1).toString(),"value1" to works.size.toString())))
+                    if(works.size>1)ParkTool(prefs.tr("跳过"),enabled=!busy,onClick=::next)
                 }
                 Text(work.title,style=MaterialTheme.typography.titleMedium)
-                Text(prefs.tr("当前来源：{value0}",mapOf("value0" to (catalog.find { it.optString("key")==work.source }?.optString("name") ?: work.source))))
-                OutlinedTextField(draft,{draft=it},Modifier.fillMaxWidth(),enabled=!busy,label={Text(prefs.tr("搜索标题"))},
-                    singleLine=true,trailingIcon={ TextButton(enabled=!busy && draft.isNotBlank(),onClick={term=draft.trim();generation++}) {Text(prefs.tr("搜索"))} })
+                Text(prefs.tr("当前来源：{value0}",mapOf("value0" to (catalog.find { it.optString("key")==work.source }?.optString("name") ?: work.source))),
+                    style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                ParkSearchInput(draft,{if(!busy) draft=it},prefs.tr("搜索标题"),Modifier.fillMaxWidth().padding(vertical=8.dp)) {
+                    if (!busy && draft.isNotBlank()) { term=draft.trim();generation++ }
+                }
             }
             when {
                 sites.failed -> item { Failure("站点加载失败，请重试",prefs::tr){sites.revision++} }

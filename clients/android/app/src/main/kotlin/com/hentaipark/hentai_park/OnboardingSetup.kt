@@ -19,11 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.em
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -40,7 +36,6 @@ internal fun OnboardingFrame(
     prefs: ReaderPreferences, step: Int?, title: String, message: String, actions: @Composable RowScope.() -> Unit,
     body: @Composable ColumnScope.() -> Unit,
 ) {
-    val phone = LocalConfiguration.current.smallestScreenWidthDp < 600
     Box(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.Center) {
         Column(Modifier.widthIn(max = 520.dp).fillMaxSize().padding(horizontal = 16.dp)) {
             if (step != null) Row(Modifier.padding(top = 16.dp).semantics {
@@ -52,16 +47,15 @@ internal fun OnboardingFrame(
                 }
             }
             key(step) {
-                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = if (phone) 32.dp else 28.dp),
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val extraTracking = if (phone) ((LocalDensity.current.fontScale - 1f).coerceIn(0f, 1f) * .06f).sp else 0.sp
                     Text(title, Modifier.semantics { heading() }, style=MaterialTheme.typography.headlineMedium,
-                        letterSpacing=extraTracking, fontFamily=FontFamily.Serif)
+                        fontWeight = FontWeight.SemiBold, fontFamily=FontFamily.Serif)
                     Text(message, style=MaterialTheme.typography.bodyLarge,color = MaterialTheme.colorScheme.onSurfaceVariant)
                     body()
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(if (phone) 0.dp else 8.dp),
+            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically, content = actions)
         }
     }
@@ -69,28 +63,15 @@ internal fun OnboardingFrame(
 
 @Composable
 internal fun RowScope.OnboardingPrimary(label: String, enabled: Boolean, onClick: () -> Unit) {
-    if (LocalConfiguration.current.smallestScreenWidthDp >= 600) {
-        Button(onClick, Modifier.weight(1f), enabled) { Text(label) }
-        return
-    }
-    Spacer(Modifier.width(8.dp))
     Button(onClick, Modifier.weight(1f).heightIn(min = 48.dp), enabled,
-        contentPadding = PaddingValues(horizontal = 24.dp)) {
-        Text(label, fontWeight = FontWeight.SemiBold, lineHeight = 1.2.em)
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(label, fontWeight = FontWeight.SemiBold)
     }
 }
 
 @Composable
 internal fun OnboardingSecondary(label: String, enabled: Boolean = true, onClick: () -> Unit) {
-    if (LocalConfiguration.current.smallestScreenWidthDp >= 600) {
-        TextButton(onClick, enabled = enabled) { Text(label) }
-        return
-    }
-    val textScale = (LocalDensity.current.fontScale - 1f).coerceIn(0f, 1f)
-    TextButton(onClick, Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp), enabled,
-        contentPadding = PaddingValues(start = (11.5f + .5f * textScale).dp, end = (11f + textScale).dp)) {
-        Text(label, fontWeight = FontWeight.SemiBold)
-    }
+    ParkTool(label, enabled = enabled, onClick = onClick)
 }
 
 @Composable
@@ -191,7 +172,7 @@ internal fun OnboardingSetup(prefs: ReaderPreferences) {
 internal fun InterestChoices(prefs: ReaderPreferences, domains: List<String>, selected: Collection<String>,
                             enabled: Boolean, toggle: (String) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (id in domains) FilterChip(id in selected, { toggle(id) },
+        for (id in domains) ParkFilterChip(id in selected, { toggle(id) },
             { Text(prefs.tr(domainNames.getValue(id))) }, enabled = enabled, shape = CircleShape)
     }
 }

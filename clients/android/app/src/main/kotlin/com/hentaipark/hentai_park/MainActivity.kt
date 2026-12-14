@@ -94,10 +94,16 @@ internal class ReaderPreferences(activity: Activity, internal val store: Progres
         save("replyWithoutAsking",org.json.JSONArray(selected))
         replyWithoutAsking = selected
     }
-    suspend fun setNetworkProxy(address: String) {
-        save("proxy", JSONObject.quote(address))
-        proxy = address
-        withContext(Dispatchers.IO) { WebViewProxy.apply(address) }
+    suspend fun setNetworkProxy(address: String) = withContext(kotlinx.coroutines.NonCancellable) {
+        val previous = proxy
+        try {
+            check(withContext(Dispatchers.IO) { WebViewProxy.apply(address) })
+            save("proxy", JSONObject.quote(address))
+            proxy = address
+        } catch (error: Exception) {
+            withContext(Dispatchers.IO) { WebViewProxy.apply(previous) }
+            throw error
+        }
     }
     var autoAppUpdates by mutableStateOf(data.optBoolean("autoAppUpdates",true))
         private set
@@ -147,7 +153,7 @@ internal class ReaderPreferences(activity: Activity, internal val store: Progres
         favoriteAscending = ascending
     }
     val favoriteOptions = mutableStateMapOf<String,Boolean>().apply {
-        for (key in listOf("libraryFilterDownloaded","libraryFilterUnread","badgeSource","badgeDownloaded","badgeUnread"))
+        for (key in listOf("libraryFilterDownloaded","libraryFilterUnread","badgeSource","badgeDownloaded","badgeUnread","badgeFavorite"))
             put(key,data.optBoolean(key,key.startsWith("badge")))
     }
     suspend fun favoriteOption(key: String, value: Boolean) {
@@ -534,9 +540,15 @@ internal class ReaderPreferences(activity: Activity, internal val store: Progres
     val language = data.optString("language")
     suspend fun saveLanguage(code: String) = save("language", JSONObject.quote(code))
     val copy = CopyCatalog(language.ifBlank { systemLanguage(activity.resources.configuration.locales) }, null)
-    val layoutDirection = if (android.text.TextUtils.getLayoutDirectionFromLocale(Locale.forLanguageTag(copy.locale())) ==
+    val locale = copy.locale()
+    val layoutDirection = if (android.text.TextUtils.getLayoutDirectionFromLocale(Locale.forLanguageTag(locale)) ==
         android.view.View.LAYOUT_DIRECTION_RTL) LayoutDirection.Rtl else LayoutDirection.Ltr
-    fun tr(key: String) = copy.text(key, emptyMap())
+    // 语言随 ReaderPreferences 实例固定。避免每次重组为同一条界面文案跨 JNI 构造空参数表。
+    private val labels = android.util.LruCache<String, String>(512)
+    fun tr(key: String): String {
+        if (key.length > 96 || incognito) return copy.text(key, emptyMap())
+        return labels.get(key) ?: copy.text(key, emptyMap()).also { labels.put(key, it) }
+    }
     fun tr(key: String, params: Map<String,String>) = copy.text(key,params)
 
     suspend fun confirm() {
@@ -650,7 +662,8 @@ class MainActivity : ComponentActivity() {
     private var resumed by mutableStateOf(false)
     private var unlockResult: Boolean? = null
     private var awayAt: Long? = null
-    private var preferences: ReaderPreferences? = null
+    internal var preferences: ReaderPreferences? = null
+        private set
     private val auth = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         authPending = false
         val authenticated = it.resultCode == Activity.RESULT_OK
@@ -795,7 +808,7 @@ class MainActivity : ComponentActivity() {
                     window.navigationBarColor = if (android.os.Build.VERSION.SDK_INT >= 26) background.toArgb() else android.graphics.Color.BLACK
                 }
             }
-            CompositionLocalProvider(LocalLayoutDirection provides prefs.layoutDirection) {
+            CompositionLocalProvider(LocalLayoutDirection provides prefs.layoutDirection, LocalParkPreferences provides prefs) {
                 MaterialTheme(colorScheme = scheme, shapes = parkShapes) {
                     FoldViewport(this@MainActivity) {
                         if (!prefs.confirmed) {
@@ -840,7 +853,13 @@ class MainActivity : ComponentActivity() {
                         } else {
                             navigation.SaveableStateProvider("library") {
                                 TranslationPage(store) {
-                                    key(notificationEntry) { OfflineLibrary(store, prefs) { library=null;attempt++ } }
+                                    key(notificationEntry) {
+                                        CoverMotionHost(resumed && !prefs.blurCovers) {
+                                            WorkUndoHost(store, prefs) {
+                                                OfflineLibrary(store, prefs) { library=null;attempt++ }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -28,6 +28,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import uniffi.park_ffi.LibraryWork
 
 internal data class DownloadKey(val source: String, val work: String, val edition: String? = null, val channel: String? = null) {
@@ -52,7 +53,7 @@ private fun ConnectivityManager.connectivity(wifiOnly: Boolean) = callbackFlow {
     registerDefaultNetworkCallback(callback)
     trySend(allowed(wifiOnly))
     awaitClose { unregisterNetworkCallback(callback) }
-}.distinctUntilChanged()
+}.distinctUntilChanged().flowOn(Dispatchers.IO)
 
 @Composable
 internal fun DownloadQueue(prefs: ReaderPreferences, catalog: List<LibraryWork>?, games: List<org.json.JSONObject>): Boolean {
@@ -61,15 +62,20 @@ internal fun DownloadQueue(prefs: ReaderPreferences, catalog: List<LibraryWork>?
     val stage by lifecycle.currentStateFlow.collectAsState()
     val manager = remember(context) { context.getSystemService(ConnectivityManager::class.java) }
     val wifiOnly = prefs.downloadWifiOnly
-    val online by remember(manager, wifiOnly) { manager.connectivity(wifiOnly) }.collectAsState(manager.allowed(wifiOnly))
-    val keys = remember(catalog, games) {
-        catalog?.filter { it.downloadStatus in listOf(0, 1) && it.pendingDeletion == null && !it.invalidDownload }
-            ?.mapTo(mutableSetOf()) { DownloadKey(it.source, it.workId) }?.apply {
-                addAll(games.filter { it.optString("status") in setOf("queued","running") }.map { it.gameKey() })
-            }
+    // 由网络回调发布初始值和变化，避免在每次重组时通过 Binder 重查网络。
+    val online by remember(manager, wifiOnly) { manager.connectivity(wifiOnly) }.collectAsState(false)
+    val workKeys = remember(catalog) {
+        catalog?.asSequence()?.filter {
+            (it.downloadStatus == 0 || it.downloadStatus == 1) && it.pendingDeletion == null && !it.invalidDownload
+        }?.mapTo(linkedSetOf()) { DownloadKey(it.source, it.workId) }
     } ?: return online
-    val plan = QueuePlan(keys, wifiOnly, prefs.proxy, prefs.downloadSites, prefs.downloadWorks, prefs.downloadPages,
-        prefs.tr("下载、录制与翻译"), prefs.tr("任务进行中，切到后台后继续"))
+    val keys = remember(workKeys, games) {
+        if (games.isEmpty()) workKeys else workKeys + games.asSequence().filter { it.isActiveDownload() }.map { it.gameKey() }
+    }
+    val plan = remember(keys, wifiOnly, prefs, prefs.proxy, prefs.downloadSites, prefs.downloadWorks, prefs.downloadPages) {
+        QueuePlan(keys, wifiOnly, prefs.proxy, prefs.downloadSites, prefs.downloadWorks, prefs.downloadPages,
+            prefs.tr("下载、录制与翻译"), prefs.tr("任务进行中，切到后台后继续"))
+    }
     LaunchedEffect(plan, online, stage) {
         if (!DownloadService.update(context, plan, online && stage.isAtLeast(Lifecycle.State.STARTED))) {
             Toast.makeText(context, prefs.tr("无法启动后台下载，请返回应用后重试"), Toast.LENGTH_SHORT).show()
@@ -131,9 +137,14 @@ class DownloadService : Service() {
         val next = plan ?: return
         val wanted = if (manager.allowed(next.wifiOnly)) next.keys else emptySet()
         jobs.filterKeys { it !in wanted }.values.forEach { it.cancel() }
-        for (key in wanted - finished - jobs.keys) {
-            if (jobs.keys.count { it.source == key.source } >= next.works.toInt().coerceAtLeast(1) ||
-                (jobs.keys.none { it.source == key.source } && jobs.keys.distinctBy { it.source }.size >= next.sites.toInt().coerceAtLeast(1))) continue
+        // 取消中的任务仍占用名额，直到 invokeOnCompletion 释放。按原队列次序填充空位。
+        val active = jobs.keys.groupingBy { it.source }.eachCount().toMutableMap()
+        val works = next.works.toInt().coerceAtLeast(1)
+        val sites = next.sites.toInt().coerceAtLeast(1)
+        for (key in wanted) {
+            if (key in finished || key in jobs) continue
+            val count = active[key.source] ?: 0
+            if (count >= works || count == 0 && active.size >= sites) continue
             val worker = scope.launch(start = CoroutineStart.LAZY) {
                 try {
                     val grant = if (key.edition != null) GameQueueGrants.take(key) else null
@@ -153,6 +164,7 @@ class DownloadService : Service() {
                 catch (_: Exception) { finished.add(key) }
             }
             jobs[key] = worker
+            active[key.source] = count + 1
             worker.invokeOnCompletion {
                 scope.launch {
                     jobs.remove(key)

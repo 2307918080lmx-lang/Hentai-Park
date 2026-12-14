@@ -11,7 +11,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import org.json.JSONArray
@@ -19,6 +22,7 @@ import org.json.JSONObject
 import uniffi.park_ffi.*
 import java.io.File
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TavernSourceDetail(store: ProgressStore, source: String, id: String, preview: JSONObject?,
                                images: SourceImages?, prefs: ReaderPreferences) {
@@ -143,7 +147,7 @@ internal fun TavernSourceDetail(store: ProgressStore, source: String, id: String
     if(showEntries) {
         androidx.activity.compose.BackHandler { showEntries=false }
         Column {
-            TextButton(onClick={showEntries=false}){Text(prefs.tr("返回"))}
+            TavernBar(prefs, prefs.tr("世界书词条"), { showEntries = false })
             LazyColumn(contentPadding=PaddingValues(16.dp)) {
                 items(entries) { entry ->
                     val keys=entry.optJSONArray("keys")?.strings() ?: entry.optJSONArray("key").strings()
@@ -159,26 +163,41 @@ internal fun TavernSourceDetail(store: ProgressStore, source: String, id: String
         Text(prefs.tr("该资源没有独立详情页"))
     }},confirmButton={TextButton(onClick={related=false}){Text(prefs.tr("关闭"))}})
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Text(title, style = MaterialTheme.typography.headlineSmall) }
-        if (character) item {
-            Button(enabled = !busy, onClick = { action("创建会话失败") {
-                val previous = if (prefs.incognito) emptyList() else withContext(Dispatchers.IO) { asset.sessions(store) }
-                if (previous.isEmpty()) newChat() else sessions = previous
-            } }) { Text(prefs.tr("开始对话")) }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(ParkGap.m)) {
+                val cover = summary.optString("cover")
+                if (cover.isNotBlank()) OnlinePicture(images, cover, title, prefs, cover = true,
+                    sourceBlurred = summary.optBoolean("coverBlurred"), modifier = Modifier.size(112.dp).clip(MaterialTheme.shapes.small))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ParkGap.s)) {
+                    Text(title, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.SemiBold)
+                    if (character) Button(enabled = !busy, onClick = { action("创建会话失败") {
+                        val previous = if (prefs.incognito) emptyList() else withContext(Dispatchers.IO) { asset.sessions(store) }
+                        if (previous.isEmpty()) newChat() else sessions = previous
+                    } }) { Text(prefs.tr("开始对话")) }
+                }
+            }
         }
         item {
-            TextButton(enabled = !busy && !saved, onClick = { action("保存失败，请重试") {
-                withContext(Dispatchers.IO) { asset.save(store) }; saved = true
-            } }) { Text(prefs.tr(if (saved) "已保存" else "保存到本地")) }
-            TextButton(enabled = !busy, onClick = {
-                val name = title.map { if (it.isLetterOrDigit() || it in " -_") it else '_' }.joinToString("").take(64).ifBlank { "resource" }
-                picker.launch("$name.$format")
-            }) { Text(prefs.tr("导出原文件")) }
-            TextButton(enabled = !busy, onClick = { action("保存失败，请重试") {
-                favorite = withContext(Dispatchers.IO) { store.saveWorkSummary(source, summary.toString(), !favorite) }
-            } }) { Text(prefs.tr(if (favorite) "取消应用内收藏" else "应用内收藏")) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(ParkGap.xs)) {
+                ParkTool(prefs.tr(if (saved) "已保存" else "保存到本地"),
+                    if (saved) R.drawable.check_action else R.drawable.nav_downloads, enabled = !busy && !saved) {
+                    action("保存失败，请重试") { withContext(Dispatchers.IO) { asset.save(store) }; saved = true }
+                }
+                ParkTool(prefs.tr("导出原文件"), R.drawable.folder_action, enabled = !busy) {
+                    val name = title.map { if (it.isLetterOrDigit() || it in " -_") it else '_' }.joinToString("").take(64).ifBlank { "resource" }
+                    picker.launch("$name.$format")
+                }
+                ParkTool(prefs.tr(if (favorite) "取消应用内收藏" else "应用内收藏"),
+                    if (favorite) R.drawable.favorites_selected else R.drawable.nav_favorites, enabled = !busy) {
+                    action("保存失败，请重试") {
+                        favorite = withContext(Dispatchers.IO) { store.saveWorkSummary(source, summary.toString(), !favorite) }
+                    }
+                }
+                ParkTool(prefs.tr("编辑"), R.drawable.edit_action) { editing = true }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
-        item {TextButton(onClick={editing=true}){Text(prefs.tr("编辑"))}}
         if(entries.isNotEmpty()) item {
             TextButton(onClick={showEntries=true}){Text(prefs.copy.text("{count} 条世界书词条",mapOf("count" to entries.size.toString())))}
             if(character) {
@@ -191,12 +210,11 @@ internal fun TavernSourceDetail(store: ProgressStore, source: String, id: String
             }
         }
         if (notice.isNotEmpty()) item { Text(prefs.tr(notice)) }
-        val cover = summary.optString("cover")
-        if (cover.isNotBlank()) item { OnlinePicture(images, cover, title, prefs, cover = true,
-            sourceBlurred = summary.optBoolean("coverBlurred"), modifier = Modifier.size(120.dp)) }
         val url = Uri.parse(original)
         if (url.scheme in listOf("https", "http") && !url.host.isNullOrBlank() && url.userInfo == null) item {
-            TextButton(onClick = { action("无法打开原站，请稍后重试") { context.startActivity(Intent(Intent.ACTION_VIEW, url)) } }) { Text(prefs.tr("打开原站")) }
+            ParkTool(prefs.tr("打开原站"), R.drawable.open_external) {
+                action("无法打开原站，请稍后重试") { context.startActivity(Intent(Intent.ACTION_VIEW, url)) }
+            }
         }
         if (character) {
             for ((field, label) in listOf("creator_notes" to "作者说明","description" to "角色设定", "personality" to "性格", "scenario" to "场景", "mes_example" to "示例对话")) {

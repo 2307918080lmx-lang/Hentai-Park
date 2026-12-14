@@ -26,19 +26,49 @@ internal class ManualSiteReader {
     internal enum class Decision { DISMISS, REVIEWED, READ_AGAIN }
     internal class Prompt(val page: ManualRead, val answer: CompletableDeferred<Decision>)
     private val queue = Mutex()
+    private val verifiedAtByOrigin = mutableMapOf<String, Long>()
+    private val dismissedAtByOrigin = mutableMapOf<String, Long>()
     var prompt by mutableStateOf<Prompt?>(null)
         private set
 
+    private fun originKey(url: String): String? = runCatching {
+        val uri = URI(url)
+        val scheme = uri.scheme?.lowercase() ?: return null
+        val host = uri.host?.lowercase() ?: return null
+        "$scheme://$host"
+    }.getOrNull()
+
     suspend fun read(context: Context, proxy: String, load: (SourceService, Request) -> BrowseResult): String {
+        val startedAt = android.os.SystemClock.elapsedRealtime()
         var result: BrowseResult? = null
         try {
             sourceCall(context, proxy) { service, request -> result = load(service, request) }
             result?.content?.let { return it }
             val page = checkNotNull(result?.confirmation)
+            val origin = originKey(page.url())
             val decision = queue.withLock {
+                if (origin != null) {
+                    val verifiedAt = verifiedAtByOrigin[origin]
+                    if (verifiedAt != null && verifiedAt >= startedAt && page.canReadAgain()) {
+                        return@withLock Decision.READ_AGAIN
+                    }
+                    val dismissedAt = dismissedAtByOrigin[origin]
+                    if (dismissedAt != null && dismissedAt >= startedAt) {
+                        return@withLock Decision.DISMISS
+                    }
+                }
                 val ask = Prompt(page, CompletableDeferred())
                 prompt = ask
-                try { ask.answer.await() } finally { prompt = null }
+                val choice = try { ask.answer.await() } finally { prompt = null }
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (origin != null) {
+                    when (choice) {
+                        Decision.READ_AGAIN -> verifiedAtByOrigin[origin] = now
+                        Decision.DISMISS -> dismissedAtByOrigin[origin] = now
+                        Decision.REVIEWED -> {}
+                    }
+                }
+                choice
             }
             if (decision != Decision.READ_AGAIN) throw ManualReadDismissed(decision == Decision.REVIEWED)
             return sourceCall(context, proxy) { _, request -> page.readAgain(request) }
@@ -80,6 +110,51 @@ internal fun rememberSiteReader(prefs: ReaderPreferences): ManualSiteReader {
         }
     }
     return reader
+}
+
+internal fun streamFailure(route: PlaybackSession?): SourceFailure? = try {
+    route?.checkStream()
+    null
+} catch (problem: SourceFailure) { problem }
+
+/** Offer the same isolated site window to a foreground reader or player. */
+@Composable
+internal fun SourceRetry(source: String, prefs: ReaderPreferences, problem: SourceFailure?,
+                         message: String, original: PlaybackConfirmation? = null, retry: () -> Unit) {
+    if (problem !is SourceFailure.ConfirmationRequired) {
+        Failure(problem?.let(::sourceMessage) ?: message, prefs::tr, retry)
+        return
+    }
+    val context = LocalContext.current
+    var visiting by remember(source, problem) { mutableStateOf(false) }
+    var failure by remember(source, problem) { mutableStateOf<String?>(null) }
+    var page by remember(source, problem) { mutableStateOf<PlaybackConfirmation?>(null) }
+    Column {
+        Text(prefs.tr(failure ?: sourceMessage(problem)))
+        TextButton(enabled = !visiting, onClick = { visiting = true }) { Text(prefs.tr("去确认")) }
+        TextButton(enabled = !visiting, onClick = retry) { Text(prefs.tr("重试")) }
+    }
+    LaunchedEffect(source, problem, visiting, prefs.proxy, original) {
+        if (!visiting || original != null) return@LaunchedEffect
+        var grant: PlaybackConfirmation? = null
+        try {
+            sourceCall(context, prefs.proxy) { service, request ->
+                grant = service.playbackConfirmation(source, request)
+            }
+            page = grant
+            awaitCancellation()
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { failure = sourceMessage(e); visiting = false }
+        finally {
+            page = null
+            grant?.session?.close()
+        }
+    }
+    if (visiting) (original ?: page)?.let { ticket ->
+        ManualSitePage(ticket.url, prefs, "重新读取原内容",
+            cancel = { visiting = false },
+            finish = { visiting = false; retry() }, playback = ticket)
+    }
 }
 
 @Composable

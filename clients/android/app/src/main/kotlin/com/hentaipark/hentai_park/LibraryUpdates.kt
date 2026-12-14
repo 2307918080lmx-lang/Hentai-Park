@@ -124,30 +124,31 @@ internal fun LibraryUpdates(store:ProgressStore,prefs:ReaderPreferences,changed:
         }
     }
     Column(if (shelfChapter==null) Modifier.fillMaxSize().systemBarsPadding() else Modifier.fillMaxSize()){
-        Row(verticalAlignment=Alignment.CenterVertically){
+        Row(Modifier.fillMaxWidth().padding(end=4.dp),verticalAlignment=Alignment.CenterVertically){
             if (shelfChapter==null) {
-                TextButton(onClick=back){Text(prefs.tr("返回"))}
-                Text(prefs.tr("书库更新"),Modifier.weight(1f),style=MaterialTheme.typography.headlineSmall)
-            } else ShelfSegments(prefs, true, back, Modifier.weight(1f).padding(start=16.dp))
-            if(shelfChapter!=null) {
+                ParkBackButton(prefs, onClick=back)
+                ParkBarTitle(prefs.tr("书库更新"))
+                ParkTool(prefs.tr("筛选"), R.drawable.tune) { options=!options }
+            } else {
+                ShelfSegments(prefs, true, back, Modifier.weight(1f).padding(start=16.dp))
                 PageTranslationAction(prefs,translation,true){translation=it}
                 subscriptions?.let { IconButton(onClick=it){Icon(painterResource(R.drawable.settings_notice),prefs.tr("订阅"))} }
-                IconButton(onClick={if(working)job?.cancel() else check()}) {
-                    Icon(painterResource(if(working) R.drawable.close_action else R.drawable.refresh_action),prefs.tr(if(working)"停止" else "检查更新"))
-                }
-            } else TextButton(onClick={options=!options}){Text(prefs.tr("筛选"))}
+            }
+            IconButton(onClick={if(working)job?.cancel() else check()}) {
+                Icon(painterResource(if(working) R.drawable.close_action else R.drawable.refresh_action),prefs.tr(if(working)"停止" else "检查更新"))
+            }
         }
         if(shelfChapter!=null) {
             Text(if(working) prefs.tr("正在检查书库更新") else if(lastCheck>0)
                 prefs.tr("上次检查：{value0}",mapOf("value0" to prefs.relativeTimeLabel(lastCheck))) else prefs.tr("尚未检查过更新"),
-                Modifier.padding(start=16.dp,bottom=6.dp),style=MaterialTheme.typography.labelSmall)
-            if(working) LinearProgressIndicator(Modifier.fillMaxWidth())
+                Modifier.padding(horizontal=16.dp,vertical=8.dp),style=MaterialTheme.typography.bodySmall,
+                color=MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                FilterChip(category==null,{category=null},{Text(prefs.tr("全部"))},enabled=!working)
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                ParkFilterChip(category==null,{category=null},{Text(prefs.tr("全部"))},enabled=!working)
                 for(row in data?.optJSONArray("categories").objects()){
                     val id=row.getLong("id")
-                    FilterChip(category==id,{category=id},{Text(row.getString("name"))},enabled=!working)
+                    ParkFilterChip(category==id,{category=id},{Text(row.getString("name"))},enabled=!working)
                 }
             }
             if(options) {
@@ -163,11 +164,9 @@ internal fun LibraryUpdates(store:ProgressStore,prefs:ReaderPreferences,changed:
                     }},enabled=!working)
                 }
             }
-            Row(Modifier.padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
-                if(working)CircularProgressIndicator(Modifier.size(22.dp))
-                TextButton(onClick={if(working)job?.cancel() else check()}){Text(prefs.tr(if(working)"取消" else "检查更新"))}
-            }
         }
+        if(working) LinearProgressIndicator(Modifier.fillMaxWidth())
+        else HorizontalDivider(Modifier.padding(horizontal=16.dp), color=MaterialTheme.colorScheme.outlineVariant)
         if(error)Failure("站点加载失败，请重试",prefs::tr,::check)
         result?.let {r->
             Text(prefs.updateOutcome(r),Modifier.padding(16.dp))

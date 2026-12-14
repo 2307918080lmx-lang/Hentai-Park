@@ -1,16 +1,20 @@
 package com.hentaipark.hentai_park
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
@@ -94,24 +98,31 @@ internal fun DetailComments(source: String, id: String, detail: JSONObject, site
         state.SaveableStateProvider(page.parent?.let { "reply:$it" } ?: "root") {
             Column(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-                    Text(prefs.tr(if(page.parent==null)"评论" else "回复"), Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                    val heading = page.total?.let {
+                        prefs.tr(if (page.parent == null) "评论 · {count}" else "回复 · {count}", mapOf("count" to it.toString()))
+                    } ?: prefs.tr(if (page.parent == null) "评论" else "回复")
+                    ParkBarTitle(heading)
                     PageTranslationAction(prefs,page.translationOverride,true) { page.translationOverride=it }
-                    TextButton(onClick={page.refresh(page.order)}) {Text(prefs.tr("刷新"))}
+                    IconButton(onClick = { page.refresh(page.order) }) {
+                        Icon(painterResource(R.drawable.refresh_action), prefs.tr("刷新"))
+                    }
                 }
                 PullToRefreshBox(isRefreshing=page.pulling,
                     onRefresh={page.refresh(page.order, fromPull=true)}, modifier=Modifier.fillMaxSize()) {
                     LazyColumn(state=page.list,modifier=Modifier.fillMaxSize(),
-                        contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        contentPadding=PaddingValues(start = ParkGap.page, end = ParkGap.page, bottom = ParkGap.page),
+                        verticalArrangement=Arrangement.spacedBy(ParkGap.m)) {
                         if(page.parent==null && page.sorts.isNotEmpty()) item {
-                            FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                            Row(Modifier.horizontalScroll(rememberScrollState()).selectableGroup(),
+                                horizontalArrangement=Arrangement.spacedBy(ParkGap.m)) {
                                 for ((index,sort) in page.sorts.withIndex()) {
                                     val value=sort.getString("value")
-                                    FilterChip(selected=page.order==value || page.order=="default" && index==0,
-                                        onClick={page.refresh(value)}, label={Text(copy.text(sort.optString("label",value),emptyMap()))})
+                                    ParkTab(copy.text(sort.optString("label",value),emptyMap()),
+                                        selected=page.order==value || page.order=="default" && index==0) { page.refresh(value) }
                                 }
                             }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         }
-                        page.total?.let { item {Text(prefs.tr("评论 · {count}",mapOf("count" to it.toString())))} }
                         items(roots,key={it.getString("id")}) { comment ->
                             CommentRow(comment,children,emptySet(),images,prefs,translating,onLink) { row,replies ->
                                 stack.add(CommentPage(row.getString("id"),replies))

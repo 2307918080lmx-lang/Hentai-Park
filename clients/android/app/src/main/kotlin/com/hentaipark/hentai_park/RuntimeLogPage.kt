@@ -8,10 +8,8 @@ import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -87,23 +85,22 @@ internal fun RuntimeLogPage(prefs: ReaderPreferences, dismiss: () -> Unit) {
         catch (_: Exception) { error = "日志读取失败" }
     }
     BackHandler(onBack = dismiss)
-    Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick = dismiss) { Text(prefs.tr("返回")) }
-        Text(prefs.tr("运行日志"), style = MaterialTheme.typography.headlineSmall)
+    SettingsScrollPage(prefs, prefs.tr("运行日志"), dismiss) {
         FlowRow {
-            TextButton(onClick = { revision++ }, enabled = !busy) { Text(prefs.tr("刷新")) }
+            ParkTool(prefs.tr("刷新"), R.drawable.refresh_action, enabled = !busy) { revision++ }
             val displayed = report
-            TextButton(onClick = { if (displayed != null) action {
-                val uri = withContext(Dispatchers.IO) { ExportFileProvider.shareDiagnostic(context, displayed) }
-                val intent = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    clipData = ClipData.newUri(context.contentResolver, "hentaipark_log.txt", uri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            ParkTool(prefs.tr("导出诊断日志"), R.drawable.settings_backup, enabled = !busy && displayed != null) {
+                if (displayed != null) action {
+                    val uri = withContext(Dispatchers.IO) { ExportFileProvider.shareDiagnostic(context, displayed) }
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        clipData = ClipData.newUri(context.contentResolver, "hentaipark_log.txt", uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(intent, prefs.tr("导出诊断日志")))
                 }
-                context.startActivity(Intent.createChooser(intent, prefs.tr("导出诊断日志")))
-            } }, enabled = !busy && displayed != null) { Text(prefs.tr("导出诊断日志")) }
+            }
         }
         options?.let { value ->
             val description = when {

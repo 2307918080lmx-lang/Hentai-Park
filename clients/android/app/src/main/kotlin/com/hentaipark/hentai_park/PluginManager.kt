@@ -39,13 +39,14 @@ internal suspend fun <T> sourceCall(context:Context,proxy:String,run:(SourceServ
         run(service, request)
     }
 
-internal suspend fun checkOfficialPlugins(context: Context, prefs: ReaderPreferences): Pair<List<PluginChange>, String?> =
+internal suspend fun checkInstalledPlugins(context: Context, prefs: ReaderPreferences): Pair<List<PluginChange>, String?> =
     sourceCall(context, prefs.proxy) { service, request ->
-        service.checkPluginUpdates(request).use { result ->
+        val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+        service.checkAllPluginUpdates(version, request).use { result ->
             val changes = result.items()
             val notice = when {
-                result.incomplete() -> "官方站点更新失败"
-                changes.isEmpty() -> "官方站点已是最新版本"
+                result.incomplete() -> "部分站点更新失败"
+                changes.isEmpty() -> "站点已是最新版本"
                 else -> null
             }
             changes to notice
@@ -69,8 +70,15 @@ internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,ch
     var repository by remember {mutableStateOf<List<JSONObject>?>(null)}
     var selected by rememberSaveable {mutableStateOf<String?>(null)}
     var sorting by rememberSaveable {mutableStateOf(false)}
+    var managing by rememberSaveable {mutableStateOf(false)}
+    var updating by remember {mutableStateOf(false)}
     DisposableEffect(offer) {val saved=offer;onDispose {saved?.close()}}
-    DisposableEffect(changes) {val saved=changes;onDispose {saved.forEach { it.close() }}}
+    val currentChanges by rememberUpdatedState(changes)
+    DisposableEffect(changes) {
+        val saved=changes
+        onDispose {saved.filterNot { it in currentChanges }.forEach { it.close() }}
+    }
+    DisposableEffect(Unit) { onDispose { currentChanges.forEach { it.close() } } }
     fun work(action:suspend ()->Unit) {
         if (busy) return
         busy=true
@@ -107,6 +115,10 @@ internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,ch
             }
         }
     }
+    if(managing) {
+        BatchSites(prefs,rows) { managing=false; changes=emptyList(); revision++ }
+        return
+    }
     if(sorting) { SiteOrderPage(prefs, { sorting=false; address="" }, { found -> changes=found; sorting=false }) { sorting=false; revision++ }; return }
     selected?.let { key ->
         val row = rows.firstOrNull { it.getString("key") == key }
@@ -120,31 +132,72 @@ internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,ch
         return
     }
     BackHandler(onBack=leave)
-    Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal=16.dp)) {
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-            TextButton(onClick=leave){Text(prefs.tr("返回"))}
-            TextButton(enabled=!busy,onClick=checkSoftware){Text(prefs.tr("软件更新"))}
-        }
-        Text(prefs.tr("站点管理"),style=MaterialTheme.typography.headlineSmall)
-        Row {
-            TextButton(enabled=!busy,onClick={sorting=true}){Text(prefs.tr("排序"))}
-            TextButton(enabled=!busy,onClick={file.launch(arrayOf("*/*"))}){Text(prefs.tr("文件"))}
-            TextButton(enabled=!busy,onClick={address=""}){Text(prefs.tr("添加站点"))}
-            TextButton(enabled=!busy,onClick={work {
-                val (found, notice) = checkOfficialPlugins(context, prefs)
-                changes = found
-                message = notice
-            }}){Text(prefs.tr("检查更新"))}
+    SettingsLayout(prefs, prefs.tr("站点管理"), leave, actions = {
+        ParkTool(prefs.tr("软件更新"), enabled = !busy, onClick = checkSoftware)
+    }) {
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            ParkTool(prefs.tr("添加站点"), R.drawable.add_action, !busy) { address = "" }
+            ParkTool(prefs.tr("文件"), R.drawable.folder_action, !busy) { file.launch(arrayOf("*/*")) }
+            ParkTool(prefs.tr("检查更新"), R.drawable.refresh_action, !busy) {
+                work {
+                    val (found, notice) = checkInstalledPlugins(context, prefs)
+                    changes = found
+                    message = notice
+                }
+            }
+            ParkTool(prefs.tr("批量操作"), R.drawable.select_action, !busy && rows.isNotEmpty()) { managing = true }
+            ParkTool(prefs.tr("排序"), R.drawable.swap_vertical, !busy) { sorting = true }
         }
         if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        message?.let{Text(prefs.tr(it))}
+        message?.let { Text(prefs.tr(it), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium) }
+        val updates = remember(changes) { changes.filter { !JSONObject(it.description()).isNull("entry") } }
+        if (updates.isNotEmpty()) {
+            Button(modifier = Modifier.padding(horizontal = 16.dp), enabled=!busy, onClick={ updating=true }) {
+                Text(prefs.tr("更新全部") + " (${updates.size})")
+            }
+        }
+        if (updating) {
+            AlertDialog(onDismissRequest={updating=false},title={Text(prefs.tr("更新全部"))},text={
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(prefs.tr("确认前请核对插件来源和版本。"))
+                    for (change in updates) {
+                        val entry=JSONObject(change.description()).getJSONObject("entry")
+                        Text(listOf(entry.optString("name",entry.getString("key")),entry.getString("version"),
+                            android.net.Uri.parse(entry.getString("url")).host).joinToString(" · "))
+                    }
+                }
+            },dismissButton={TextButton(onClick={updating=false}){ Text(prefs.tr("取消")) }},
+                confirmButton={TextButton(onClick={
+                    updating=false
+                    work {
+                        val applied = mutableSetOf<PluginChange>()
+                        for (change in updates) {
+                            try {
+                                sourceCall(context,prefs.proxy) { service,request ->
+                                    service.previewPluginChange(change,version,request).use { candidate ->
+                                        service.confirmPlugin(candidate,AndroidRecoveryBrowser,request)
+                                    }
+                                }
+                                applied.add(change)
+                            } catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { message="部分站点更新失败" }
+                        }
+                        prefs.displayOrder.clear()
+                        changes=changes.filterNot { it in applied }
+                        revision++
+                    }
+                }){Text(prefs.tr("更新全部"))}})
+        }
         LazyColumn(state=listState) {
             items(changes){change->
                 val info=remember(change){JSONObject(change.description())}
                 val old=info.getJSONObject("existing")
                 val next=info.optJSONObject("entry")
                 ListItem(headlineContent={Text(next?.optString("name") ?: old.getString("key"))},
-                    supportingContent={Text(listOfNotNull(old.optString("version"),next?.optString("version")).joinToString(" → "))},
+                    supportingContent={
+                        Text(listOfNotNull(old.optString("version"),next?.optString("version")).joinToString(" → ") +
+                            if(old.optString("origin")=="url") " · "+prefs.tr("第三方站点") else "")
+                    },
                     trailingContent={TextButton(enabled=!busy,onClick={work {
                         offer=sourceCall(context,prefs.proxy){s,r->s.previewPluginChange(change,version,r)}
                     }}){Text(prefs.tr(if(next==null)"移除" else "预览"))}})
@@ -189,11 +242,29 @@ internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,ch
         })
     }
     repository?.let{entries->
+        val linked = entries.filterNot { it.isNull("linkVersion") }.map { it.getString("key") }
         AlertDialog(onDismissRequest={repository=null},title={Text(prefs.tr("添加站点"))},text={
-            LazyColumn{items(entries){entry->
+            LazyColumn{
+                if (linked.isNotEmpty()) item {
+                    Text(linked.joinToString(" · "))
+                    Button(onClick={
+                        repository=null
+                        work {
+                            sourceCall(context, prefs.proxy) { service, request ->
+                                service.linkPluginRepository(entries.first().getString("repositoryUrl"), linked, request)
+                            }
+                            revision++
+                            val (found,notice) = checkInstalledPlugins(context,prefs)
+                            changes = found
+                            message = notice
+                        }
+                    }) { Text(prefs.tr("关联已安装站点并检查更新")) }
+                }
+                items(entries){entry->
                 TextButton(onClick={repository=null;work {
-                    offer=sourceCall(context,prefs.proxy){s,r->s.previewPluginUrl(entry.getString("url"),
-                        if(entry.isNull("sha256")) null else entry.getString("sha256"),version,r)}
+                    offer=sourceCall(context,prefs.proxy){s,r->s.previewRepositoryPlugin(entry.getString("url"),
+                        if(entry.isNull("sha256")) null else entry.getString("sha256"),entry.getString("repositoryUrl"),
+                        if(entry.isNull("key")) null else entry.getString("key"),version,r)}
                 }}){Text(entry.getString("name"))}
             }}
         },confirmButton={TextButton(onClick={repository=null}){Text(prefs.tr("取消"))}})
@@ -284,9 +355,9 @@ internal fun PluginMaintenance(source:String,prefs:ReaderPreferences,leave:()->U
         }
     }
     if(row!=null) {
-        if(managed && file!=null) TextButton(enabled=!active,onClick={select("restore")}){Text(prefs.tr("恢复内置版本"))}
+        if(managed && file!=null) ParkTool(prefs.tr("恢复内置版本"), R.drawable.restore_order, !active) { select("restore") }
         if(!managed) {
-            if(row.optString("url").isNotBlank()) TextButton(enabled=!active,onClick={select("update")}){Text(prefs.tr("从原地址更新"))}
+            if(row.optString("url").isNotBlank()) ParkTool(prefs.tr("从原地址更新"), R.drawable.refresh_action, !active) { select("update") }
             TextButton(enabled=!active,onClick={select("uninstall")}){Text(prefs.tr("卸载"))}
         }
     }

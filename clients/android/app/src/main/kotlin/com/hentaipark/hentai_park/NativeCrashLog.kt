@@ -59,8 +59,6 @@ object NativeCrashLog {
 
     fun install(context: Context) {
         val app = context.applicationContext
-        // Remove dynamic text from existing local diagnostics before recording.
-        runCatching { readStored(app) }
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             try {
@@ -80,7 +78,9 @@ object NativeCrashLog {
             }
         }
         worker.execute {
-            try { collectExits(app) } catch (_: Throwable) {
+            // Sanitize once at startup, serialized with appends and subsequent reads.
+            val stored = runCatching { readStored(app) }.getOrDefault(emptyList())
+            try { collectExits(app, stored) } catch (_: Throwable) {
                 // The read method retries and reports collection errors to Dart.
             }
         }
@@ -162,12 +162,12 @@ object NativeCrashLog {
             }.getOrDefault(emptyList())
         }
 
-    private fun collectExits(context: Context) {
+    private fun collectExits(context: Context, stored: List<JSONObject> = readStored(context)) {
         if (Build.VERSION.SDK_INT < 30) return
         val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val preferences = context.getSharedPreferences("crash_diagnostics", Context.MODE_PRIVATE)
         val importedThrough = preferences.getLong("imported_through", 0)
-        val known = readStored(context).map { it.optString("time") + it.optJSONObject("fields")?.optString("reason") }.toMutableSet()
+        val known = stored.map { it.optString("time") + it.optJSONObject("fields")?.optString("reason") }.toMutableSet()
         // Oldest first on disk, so rotation keeps the latest incidents.
         for (exit in manager.getHistoricalProcessExitReasons(context.packageName, 0, 20).sortedBy { it.timestamp }) {
             // Rotation must not cause discarded old exits to be re-imported over newer ones.

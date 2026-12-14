@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.platform.LocalContext
@@ -73,14 +74,20 @@ internal fun decode(pages: ChapterImages, index: Int, crop: Boolean, request: Re
     throw IOException()
 }
 
+internal class ComicPages(val native: ChapterImages?, val folder: FolderChapter?) {
+    fun read(index: Int, crop: Boolean, request: Request): Bitmap =
+        folder?.decode(index) ?: decode(checkNotNull(native), index, crop, request)
+}
+
 @Composable
 internal fun ChapterReader(store: ProgressStore, work: LibraryWork, chapter: OfflineChapter,
                           prefs: ReaderPreferences, back: () -> Unit, initialPage: Int? = null,
-                          initialPageConsumed: () -> Unit = {}, openChapter: (String)->Unit) {
+                          initialPageConsumed: () -> Unit = {}, folder: FolderChapter? = null,
+                          openChapter: (String)->Unit) {
     val overlay = rememberSaveable(work.source, work.workId) { mutableStateOf(false) }
     var fromChapterButton by rememberSaveable(work.source, work.workId) { mutableStateOf<String?>(null) }
     key(work.source, work.workId, chapter.id) {
-        ComicChapterContent(store, work, chapter, prefs, back, overlay,
+        ComicChapterContent(store, work, chapter, prefs, back, overlay, folder,
             if (fromChapterButton == chapter.id) 0 else initialPage, {
                 fromChapterButton = null
                 initialPageConsumed()
@@ -94,6 +101,7 @@ internal fun ChapterReader(store: ProgressStore, work: LibraryWork, chapter: Off
 @Composable
 private fun ComicChapterContent(store: ProgressStore, work: LibraryWork, chapter: OfflineChapter,
                                 prefs: ReaderPreferences, back: () -> Unit, overlayState: MutableState<Boolean>,
+                                folder: FolderChapter?,
                                 initialPage: Int?, initialPageConsumed: () -> Unit, openChapter: (String)->Unit) {
     val activity = androidx.activity.compose.LocalActivity.current as? MainActivity
     DisposableEffect(activity) {
@@ -105,21 +113,22 @@ private fun ComicChapterContent(store: ProgressStore, work: LibraryWork, chapter
     DisposableEffect(request) { onDispose { request.cancel(); request.close() } }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val cacheDirectory = context.cacheDir.path
-    var pages by remember { mutableStateOf<ChapterImages?>(null) }
+    var pages by remember { mutableStateOf<ComicPages?>(null) }
     var count by remember { mutableIntStateOf(0) }
     var fromDownload by remember { mutableStateOf(false) }
     DisposableEffect(pages) {
         val current = pages
-        onDispose { current?.close() }
+        onDispose { current?.native?.close() }
     }
     var page by remember { mutableIntStateOf(0) }
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var bitmapCropped by remember { mutableStateOf(false) }
     var previousTime by remember { mutableLongStateOf(0L) }
     var savedPage by remember { mutableIntStateOf(-1) }
     val progressLock = remember { Mutex() }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    var accessProblem by remember(key) { mutableStateOf<SourceFailure?>(null) }
     var pending by remember { mutableStateOf<Int?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     var opened by remember { mutableStateOf(false) }
@@ -138,36 +147,50 @@ private fun ComicChapterContent(store: ProgressStore, work: LibraryWork, chapter
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val dual = mode != 0 && (prefs.readerDual == "always" || prefs.readerDual == "landscape" && landscape)
     val spreads = remember(known,dual,prefs.readerCoverSingle,prefs.readerSplitWide,mode) {
-        comicSpreads(known,dual,prefs.readerCoverSingle,prefs.readerSplitWide,mode==2)
+        if (mode == 0) emptyList() else comicSpreads(known,dual,prefs.readerCoverSingle,prefs.readerSplitWide,mode==2)
     }
     val firstSpread = remember(spreads,page) { spreads.indexOfFirst { page in it.first..it.last } }
     val screen = firstSpread + if(secondHalf && firstSpread>=0 && spreads[firstSpread].half!=0) 1 else 0
     val spread = spreads.getOrNull(screen)
     LaunchedEffect(attempt) {
-        loading = true; error = null
+        loading = true; error = null; accessProblem = null
         try {
+            if (folder != null) {
+                val index = (if (opened) page else folder.position).coerceIn(0, folder.size - 1)
+                val image = withContext(Dispatchers.IO) { folder.decode(index) }
+                pages = ComicPages(null, folder)
+                count = folder.size
+                fromDownload = true
+                known = List(count) { if (it == index) image.width.toDouble() / image.height else 0.0 }
+                page = index
+                savedPage = index
+                bitmap = image
+                bitmapCropped = prefs.crop
+                opened = true
+                return@LaunchedEffect
+            }
             var pendingHandle: ChapterImages? = null
             var local=false
             val loaded = try {
                 withContext(Dispatchers.IO) {
                     pendingHandle = try {
-                        store.chapterImages(key, cacheDirectory).also { local=true }
+                        store.chapterImages(key, context.cacheDir.path).also { local=true }
                     } catch (missing: StorageException.UnavailableDownload) {
                         if (work.downloaded) throw missing
                         AndroidSources.get(context, prefs.proxy).comicChapter(store, key, request)
                     }
                 }
-                checkNotNull(pendingHandle).also { pages = it; pendingHandle = null }
+                checkNotNull(pendingHandle).also { pages = ComicPages(it, null); pendingHandle = null }
             } finally { pendingHandle?.close() }
             count = loaded.count(); fromDownload=local
             known = loaded.aspects()
-            val progress = withContext(Dispatchers.IO) { store.read(key) }
-            val storedMode = withContext(Dispatchers.IO) { store.readerMode(key) }
+            val (progress, storedMode) = withContext(Dispatchers.IO) { store.read(key) to store.readerMode(key) }
             mode = storedMode ?: prefs.readerMode
             overridden = storedMode != null
             val index = (initialPage?.takeUnless { opened }?.toLong() ?: progress?.pageIndex ?: work.historyPage.takeIf { work.historyChapter == chapter.id } ?: 0L)
                 .coerceIn(0L, (count - 1).toLong()).toInt()
-            val image = withContext(Dispatchers.IO) { decode(loaded, index, prefs.crop, request) }
+            val cropped = prefs.crop
+            val image = withContext(Dispatchers.IO) { decode(loaded, index, cropped, request) }
             var committed = progress?.pageUpdatedMs ?: 0L
             val resumeChapter = if(prefs.incognito || opened)chapter.id else withContext(Dispatchers.IO) {
                 store.lastReadChapter(work.source,work.workId)
@@ -176,25 +199,28 @@ private fun ComicChapterContent(store: ProgressStore, work: LibraryWork, chapter
                 val first = PageTurn(key, chapter.id, chapter.title, index.toLong(), count.toLong(), maxOf(committed+1,System.currentTimeMillis()))
                 committed = withContext(Dispatchers.IO) { store.turnReaderPage(first,prefs.deleteAfterRead,request).pageUpdatedMs ?: 0L }
             }
-            page = index; savedPage = index; bitmap = image; opened = true
+            page = index; savedPage = index; bitmap = image; bitmapCropped = cropped; opened = true
             if (initialPage != null) initialPageConsumed()
             if (known[index] == 0.0) known = known.toMutableList().also { it[index] = image.width.toDouble()/image.height }
             previousTime = committed
         } catch (cancel: CancellationException) { throw cancel }
         catch (e: StorageException) { error = if (work.downloaded) storageMessage(e) else "图片加载失败" }
-        catch (e: SourceFailure) { error = sourceMessage(e) }
+        catch (e: SourceFailure) { accessProblem = e; error = sourceMessage(e) }
         catch (e: Exception) { error = "加载失败" }
         finally { loading = false }
     }
-    DisposableEffect(pages, page, bitmap, prefs.preloadPages) {
-        val current = pages
+    DisposableEffect(pages, page, bitmap != null, prefs.preloadPages, prefs.crop) {
+        val current = pages?.native ?: return@DisposableEffect onDispose {}
+        val first = page + 1
+        val limit = minOf(count, first + prefs.preloadPages)
+        if (bitmap == null || first >= limit) return@DisposableEffect onDispose {}
+        val cropped = prefs.crop
         val preload = Request()
         val job = scope.launch(Dispatchers.IO) {
-            if (current != null && bitmap != null) {
-                for (ahead in page+1 until minOf(count,page+1+prefs.preloadPages)) {
-                    try { current.image(ahead, prefs.crop, true, preload).close() }
-                    catch (_: StorageException) { break }
-                }
+            for (ahead in first until limit) {
+                ensureActive()
+                try { current.image(ahead, cropped, true, preload).close() }
+                catch (_: StorageException) { break }
             }
         }
         onDispose { preload.cancel(); job.cancel(); job.invokeOnCompletion { preload.close() } }
@@ -205,7 +231,8 @@ private fun ComicChapterContent(store: ProgressStore, work: LibraryWork, chapter
             if (savedPage == target) return
             val time = maxOf(System.currentTimeMillis(), previousTime + 1)
             if (!prefs.incognito) withContext(Dispatchers.IO) {
-                store.turnReaderPage(PageTurn(key, chapter.id, chapter.title, target.toLong(), count.toLong(), time),prefs.deleteAfterRead, request)
+                if (folder != null) folder.savePosition(target)
+                else store.turnReaderPage(PageTurn(key, chapter.id, chapter.title, target.toLong(), count.toLong(), time),prefs.deleteAfterRead, request)
             }
             previousTime = time
             savedPage = target
@@ -220,7 +247,7 @@ private fun ComicChapterContent(store: ProgressStore, work: LibraryWork, chapter
             if(spread.first!=spread.last) {
                 val other=if(page==spread.first) spread.last else spread.first
                 if(companion?.first!=other || companionCropped!=crop) {
-                    companion=other to withContext(Dispatchers.IO){decode(current,other,crop,request)}
+                    companion=other to withContext(Dispatchers.IO){current.read(other,crop,request)}
                     companionCropped=crop
                 }
             }
@@ -233,16 +260,19 @@ private fun ComicChapterContent(store: ProgressStore, work: LibraryWork, chapter
         val current = pages ?: return
         val next=spreads.getOrNull(target) ?: return
         if (loading) return
-        loading = true; error = null; pending = target
+        loading = true; error = null; accessProblem = null; pending = target
         scope.launch {
             try {
                 val crop=prefs.crop
-                val images = withContext(Dispatchers.IO) {
-                    (next.first..next.last).associateWith { decode(current,it,crop,request) }
+                // 同一张跨页图左右切换时，复用当前画质、裁边设置一致的解码结果。
+                val samePage = bitmap?.takeIf { next.half != 0 && next.first == page && bitmapCropped == crop }
+                val images = if (samePage != null) mapOf(next.first to samePage) else withContext(Dispatchers.IO) {
+                    (next.first..next.last).associateWith { current.read(it,crop,request) }
                 }
                 savePosition(next.last)
                 page = next.first
                 bitmap = images.getValue(next.first)
+                bitmapCropped = crop
                 companion = if (next.first!=next.last) next.last to images.getValue(next.last) else null
                 companionCropped=crop
                 secondHalf=next.half!=0 && target>0 && spreads[target-1].first==next.first
@@ -250,12 +280,13 @@ private fun ComicChapterContent(store: ProgressStore, work: LibraryWork, chapter
                 pending = null
             } catch (cancel: CancellationException) { throw cancel }
             catch (e: StorageException) { error = if (e is StorageException.InvalidDownload || e is StorageException.UnavailableDownload) "图片加载失败" else "保存失败，请重试" }
+            catch (e: SourceFailure) { accessProblem = e; error = sourceMessage(e) }
             catch (e: Exception) { error = "图片加载失败" }
             finally { loading = false }
         }
     }
     val settings=prefs.comicOptions
-    val chapterIndex=work.chapters.indexOfFirst { it.id==chapter.id }
+    val chapterIndex=remember(work.chapters,chapter.id) { work.chapters.indexOfFirst { it.id==chapter.id } }
     fun changeChapter(delta:Int) {
         val next=work.chapters.getOrNull(chapterIndex+delta)
         if(next!=null) openChapter(next.id)
@@ -329,9 +360,12 @@ private fun ComicChapterContent(store: ProgressStore, work: LibraryWork, chapter
     }
     suspend fun selectMode(value:Int?) {
         val selectedPage=page
-        val image=if(mode==0) pages?.let { current -> withContext(Dispatchers.IO){decode(current,selectedPage,prefs.crop,request)} } else null
-        withContext(Dispatchers.IO){store.setReaderMode(key,value)}
-        if(image!=null)bitmap=image
+        val cropped = prefs.crop
+        val image=if(mode==0) pages?.let { current -> withContext(Dispatchers.IO){current.read(selectedPage,cropped,request)} } else null
+        withContext(Dispatchers.IO){
+            if (folder != null) folder.saveMode(value) else store.setReaderMode(key,value)
+        }
+        if(image!=null){bitmap=image;bitmapCropped=cropped}
         secondHalf=false;endPanel=false;overridden=value!=null;mode=value ?: prefs.readerMode
     }
     val crop=prefs.crop
@@ -339,8 +373,8 @@ private fun ComicChapterContent(store: ProgressStore, work: LibraryWork, chapter
         val images=pages ?: return@LaunchedEffect
         val selectedPage=page
         try {
-            val result=withContext(Dispatchers.IO){decode(images,selectedPage,crop,request)}
-            if(page==selectedPage && pages===images)bitmap=result
+            val result=withContext(Dispatchers.IO){images.read(selectedPage,crop,request)}
+            if(page==selectedPage && pages===images){bitmap=result;bitmapCropped=crop}
         }
         catch(e:CancellationException){throw e}catch(_:Exception){error="图片加载失败"}
     }
@@ -354,7 +388,9 @@ private fun ComicChapterContent(store: ProgressStore, work: LibraryWork, chapter
         else -> Color.Black
     }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
-    var zoom by remember(mode,if(mode==0) 0 else screen) { mutableFloatStateOf(1f) }
+    val zoomState = remember(mode,if(mode==0) 0 else screen) { mutableFloatStateOf(1f) }
+    var zoom by zoomState
+    val zoomed by remember(zoomState) { derivedStateOf { zoomState.floatValue > 1f } }
     var offset by remember(mode,if(mode==0) 0 else screen) { mutableStateOf(Offset.Zero) }
     fun transform(target:Float,center:Offset,pan:Offset) {
         val scale=target.coerceIn(1f,4f)
@@ -366,7 +402,7 @@ private fun ComicChapterContent(store: ProgressStore, work: LibraryWork, chapter
         transform(zoom*scale,Offset(viewport.width*.5f,viewport.height*.5f),pan)
     }
     val held by rememberUpdatedState<(Offset)->Unit> { position ->
-        if(bitmap!=null && !overlay) {
+        if(bitmap!=null && !overlay && folder == null) {
             val local=(position-offset)/zoom
             selectedPage=if(mode==0) strip?.layoutInfo?.visibleItemsInfo?.firstOrNull {
                 local.y>=it.offset && local.y<it.offset+it.size && it.index<count
@@ -377,7 +413,7 @@ private fun ComicChapterContent(store: ProgressStore, work: LibraryWork, chapter
     }
     val doubleTap by rememberUpdatedState<(Offset)->Unit> { at -> if(!overlay)transform(if(zoom>1.01f)1f else 2.5f,at,Offset.Zero) }
     fun export(index:Int,share:Boolean) {
-        val images=pages ?: return
+        val images=pages?.native ?: return
         scope.launch {
             try {
                 val send=withContext(Dispatchers.IO) {
@@ -410,7 +446,7 @@ private fun ComicChapterContent(store: ProgressStore, work: LibraryWork, chapter
             if(mode==0 && pages!=null) {
                 val scroll=rememberLazyListState(initialFirstVisibleItemIndex=page)
                 DisposableEffect(scroll){strip=scroll;onDispose{strip=null}}
-                ComicStrip(pages!!,known,page,it,prefs,filter,scroll,zoom<=1f,attempt,{ target ->
+                ComicStrip(pages!!,known,page,it,prefs,filter,scroll,!zoomed,attempt,{ target ->
                     savePosition(target); page = target
                 },{ error="保存失败，请重试" }) {
                     ComicChapterEnd(prefs,chapterIndex in 0 until work.chapters.lastIndex,{changeChapter(1)},back)
@@ -420,7 +456,7 @@ private fun ComicChapterContent(store: ProgressStore, work: LibraryWork, chapter
                     if (!loading && screen > 0) add(CustomAccessibilityAction(prefs.tr("上一页")) { turn(screen - 1); true })
                     if (!loading && screen >= 0 && screen < spreads.lastIndex) add(CustomAccessibilityAction(prefs.tr("下一页")) { turn(screen + 1); true })
                 }
-            }.pointerInput(spreads, mode, screen, loading, zoom>1f) {
+            }.pointerInput(spreads, mode, screen, loading, zoomed) {
                 if(zoom>1f)return@pointerInput
                 var distance = 0f
                 detectHorizontalDragGestures(onDragStart = { distance = 0f }, onDragEnd = {
@@ -492,8 +528,10 @@ private fun ComicChapterContent(store: ProgressStore, work: LibraryWork, chapter
         error?.let { message ->
             Surface(Modifier.align(Alignment.Center), shape = MaterialTheme.shapes.medium) {
                 Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(prefs.tr(message))
-                    TextButton(onClick = { val index = pending; if (index == null) attempt++ else turn(index) }) { Text(prefs.tr("重试")) }
+                    SourceRetry(work.source, prefs, accessProblem, message) {
+                        val index = pending
+                        if (index == null) attempt++ else turn(index)
+                    }
                 }
             }
         }

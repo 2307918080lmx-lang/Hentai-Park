@@ -18,6 +18,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -70,6 +71,48 @@ internal fun ReaderPreferences.sectionSummary(section: String): String = when(se
 }
 
 @Composable
+internal fun SettingsLayout(
+    prefs: ReaderPreferences,
+    title: String,
+    back: () -> Unit,
+    backEnabled: Boolean = true,
+    notices: SnackbarHostState? = null,
+    actions: @Composable RowScope.() -> Unit = {},
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Box(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                ParkBackButton(prefs, backEnabled, back)
+                ParkBarTitle(title)
+                actions()
+            }
+            content()
+        }
+        if (notices != null) SnackbarHost(notices, Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+@Composable
+internal fun SettingsScrollPage(
+    prefs: ReaderPreferences, title: String, back: () -> Unit, notices: SnackbarHostState? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    SettingsLayout(prefs, title, back, notices = notices) {
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+    }
+}
+
+@Composable
+internal fun SettingChevron() {
+    Icon(painterResource(R.drawable.settings_next), null, Modifier.size(20.dp),
+        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
 internal fun SettingsPage(prefs: ReaderPreferences, section: String, appUpdateCheck: AppUpdateCheck, back: () -> Unit,
     backups: () -> Unit, updates: () -> Unit, subscriptions: () -> Unit, categories: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -102,18 +145,14 @@ internal fun SettingsPage(prefs: ReaderPreferences, section: String, appUpdateCh
         return
     }
     BackHandler(onBack = ::leave)
-    Box(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = ::leave) { Text(prefs.tr("返回")) }
-            Text(prefs.tr(section), style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Serif)
+    SettingsScrollPage(prefs, prefs.tr(section), ::leave, notices) {
             when (section) {
                 "内容过滤" -> BlockSettings(prefs, !saving) { patch, done -> save { prefs.changeBlockRules(patch); done() } }
                 "外观" -> {
                     Text(prefs.tr("主题"))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("跟随", "浅色", "深色").forEachIndexed { mode, label ->
-                            FilterChip(prefs.mode == mode, { save { prefs.theme(mode) } },
+                            ParkFilterChip(prefs.mode == mode, { save { prefs.theme(mode) } },
                                 { Text(prefs.tr(label)) }, enabled = !saving)
                         }
                     }
@@ -125,6 +164,14 @@ internal fun SettingsPage(prefs: ReaderPreferences, section: String, appUpdateCh
                     SettingChoice(prefs.tr("每行封面数"), prefs.gridColumns, mapOf(0 to prefs.tr("自动"), 2 to "2", 3 to "3", 4 to "4"), !saving) {
                         save { prefs.columns(it) }
                     }
+                    val marker = prefs.favoriteOptions["badgeFavorite"] == true
+                    ListItem(
+                        headlineContent = { Text(prefs.tr("显示已收藏标记")) },
+                        trailingContent = { Switch(marker, onCheckedChange = null, enabled = !saving) },
+                        modifier = Modifier.toggleable(marker, enabled = !saving, role = androidx.compose.ui.semantics.Role.Switch) {
+                            save { prefs.favoriteOption("badgeFavorite", it) }
+                        }
+                    )
                     Text(prefs.tr("高级"), style = MaterialTheme.typography.titleMedium)
                     val rates = activity?.currentSizeModes().orEmpty().map { Math.round(it.refreshRate) }.distinct().sorted()
                     SettingChoice(prefs.tr("屏幕刷新率"), prefs.refreshRate,
@@ -141,10 +188,7 @@ internal fun SettingsPage(prefs: ReaderPreferences, section: String, appUpdateCh
                     SettingChoice(prefs.tr("预加载页数"), prefs.preloadPages, (0..10).associateWith(Int::toString), !saving) {
                         save { prefs.setComicPreload(it) }
                     }
-                    var font by remember { mutableFloatStateOf(prefs.fontSize) }
-                    Text(prefs.tr("字号") + "  " + font.toInt())
-                    Slider(value = font, onValueChange = { font = it }, valueRange = 12f..42f, enabled = !saving,
-                        onValueChangeFinished = { save { prefs.resize(font) } })
+                    ReaderFontSlider(prefs.tr("字号"), prefs.fontSize, !saving) { font -> save { prefs.resize(font) } }
                 }
                 "短视频" -> {
                     SettingChoice(prefs.tr("预加载视频数"), prefs.shortPreload, (0..20).associateWith(Int::toString), !saving) { save { prefs.shortVideoCount(true, it) } }
@@ -178,6 +222,7 @@ internal fun SettingsPage(prefs: ReaderPreferences, section: String, appUpdateCh
                     var dictionaries by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
                     ListItem(headlineContent = { Text(prefs.tr("翻译包管理")) },
                         supportingContent = { Text(prefs.tr("按站点和语言下载、更新或删除翻译包")) },
+                        trailingContent = { SettingChevron() },
                         modifier = Modifier.clickable { dictionaries = true })
                     ListItem(headlineContent = { Text(prefs.tr("提醒下载标签词库")) }, trailingContent = {
                         Switch(prefs.dictionaryReminders, onCheckedChange = null)
@@ -250,8 +295,6 @@ internal fun SettingsPage(prefs: ReaderPreferences, section: String, appUpdateCh
                 }
             }
             if (failed) Failure("保存失败，请重试",prefs::tr){retryWrite?.let(::save)}
-        }
-        SnackbarHost(notices,Modifier.align(Alignment.BottomCenter))
     }
 }
 
@@ -273,9 +316,7 @@ private fun AppLicenses(prefs: ReaderPreferences, dismiss: () -> Unit) {
     }
     fun leave() { if (selected == null) dismiss() else selected = null }
     BackHandler(onBack = ::leave)
-    Column(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)) {
-        TextButton(onClick = ::leave) { Text(prefs.tr("返回")) }
-        Text(name?.removeSuffix(".txt") ?: prefs.tr("开源许可证"), style = MaterialTheme.typography.headlineSmall)
+    SettingsLayout(prefs, name?.removeSuffix(".txt") ?: prefs.tr("开源许可证"), ::leave) {
         if (name == null) {
             androidx.compose.foundation.lazy.LazyColumn(state = listState) {
                 val entries = files.orEmpty()
@@ -284,10 +325,11 @@ private fun AppLicenses(prefs: ReaderPreferences, dismiss: () -> Unit) {
                 }
             }
         } else if (paragraphs?.isFailure == true) {
-            Text(prefs.tr("加载失败"))
+            Text(prefs.tr("加载失败"), Modifier.padding(16.dp))
         } else {
             androidx.compose.foundation.text.selection.SelectionContainer {
-                androidx.compose.foundation.lazy.LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.foundation.lazy.LazyColumn(contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val lines = paragraphs?.getOrNull().orEmpty()
                     items(lines.size) { index -> Text(lines[index],style = MaterialTheme.typography.bodyMedium) }
                 }
@@ -322,21 +364,33 @@ internal fun DownloadLimitSheet(prefs: ReaderPreferences, dismiss: () -> Unit) {
 }
 
 @Composable
+private fun ReaderFontSlider(label: String, initial: Float, enabled: Boolean, change: (Float) -> Unit) {
+    var font by remember { mutableFloatStateOf(initial) }
+    Text(label + "  " + font.toInt())
+    Slider(value = font, onValueChange = { font = it }, valueRange = 12f..42f, enabled = enabled,
+        onValueChangeFinished = { change(font) })
+}
+
+@Composable
 private fun DownloadLimits(prefs: ReaderPreferences, enabled: Boolean, change: (String, Int) -> Unit) {
     val labels = mapOf("downloadSiteConcurrency" to "同时下载站点数", "downloadTaskConcurrency" to "每站同时下载作品数",
         "downloadConcurrency" to "每个下载任务的并发页数")
     for ((key, name) in labels) {
-        val saved = prefs.downloadLimits.getValue(key)
-        var draft by remember(saved, enabled) { mutableIntStateOf(saved) }
-        Row(Modifier.fillMaxWidth().padding(top=12.dp),verticalAlignment=Alignment.CenterVertically) {
-            Text(prefs.tr(name),Modifier.weight(1f),style=MaterialTheme.typography.bodyLarge)
-            Text(draft.toString(),style=MaterialTheme.typography.bodyLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Slider(draft.toFloat(), { draft = kotlin.math.round(it).toInt() }, enabled = enabled,
-            valueRange = 1f..8f, steps = 6, onValueChangeFinished = { if (saved != draft) change(key, draft) })
+        DownloadLimitSlider(prefs.tr(name), prefs.downloadLimits.getValue(key), enabled) { change(key, it) }
     }
     Text(prefs.tr("站点与作品并发适用于漫画、视频、小说和游戏直链。并发页数仅用于漫画图片。调低上限不会中断正在下载的任务。"),
         style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun DownloadLimitSlider(label: String, saved: Int, enabled: Boolean, change: (Int) -> Unit) {
+    var draft by remember(saved, enabled) { mutableIntStateOf(saved) }
+    Row(Modifier.fillMaxWidth().padding(top=12.dp),verticalAlignment=Alignment.CenterVertically) {
+        Text(label,Modifier.weight(1f),style=MaterialTheme.typography.bodyLarge)
+        Text(draft.toString(),style=MaterialTheme.typography.bodyLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Slider(draft.toFloat(), { draft = kotlin.math.round(it).toInt() }, enabled = enabled,
+        valueRange = 1f..8f, steps = 6, onValueChangeFinished = { if (saved != draft) change(draft) })
 }
 
 @Composable
@@ -344,6 +398,7 @@ private fun SettingAction(title: String, subtitle: String? = null, open: () -> U
     ListItem(
         headlineContent = { Text(title) },
         supportingContent = subtitle?.let { { Text(it) } },
+        trailingContent = { SettingChevron() },
         modifier = Modifier.clickable(onClick = open),
     )
 }
@@ -380,6 +435,7 @@ private fun InterestSetting(prefs: ReaderPreferences, enabled: Boolean, save: (S
     ListItem(headlineContent = { Text(prefs.tr("发现页的分类")) },
         supportingContent = { Text(if (prefs.homeCategories.isEmpty()) prefs.tr("全部分类") else
             domains.filter { it in prefs.homeCategories }.joinToString(" · ") { prefs.tr(domainNames.getValue(it)) }) },
+        trailingContent = { SettingChevron() },
         modifier = Modifier.clickable(enabled=enabled) { open = true })
     if (open) ModalBottomSheet(onDismissRequest = { open = false },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -402,8 +458,9 @@ private fun ProxySetting(prefs: ReaderPreferences, enabled: Boolean, invalid: ()
     var address by remember { mutableStateOf("") }
     val proxy = proxyAddress(prefs.proxy)
     ListItem(headlineContent = { Text(prefs.tr("HTTP 代理")) }, supportingContent = {
-        Text(if (proxy?.host != null) "${proxy.host}:${proxy.port}" else prefs.tr("未设置（使用系统网络 / VPN）"))
-    }, modifier = Modifier.clickable(enabled = enabled) { address = prefs.proxy; open = true })
+        Text(if (proxy?.host != null) "${proxy.host}:${proxy.proxyPort}" else prefs.tr("未设置（使用系统网络 / VPN）"))
+    }, trailingContent = { SettingChevron() },
+        modifier = Modifier.clickable(enabled = enabled) { address = prefs.proxy; open = true })
     if (open) AlertDialog(onDismissRequest = { if (enabled) open = false }, title = { Text(prefs.tr("HTTP 代理")) },
         text = { OutlinedTextField(address, { address = it }, singleLine = true, enabled = enabled,
             label = { Text(prefs.tr("填写代理主机:端口，留空表示不使用")) }) },
@@ -411,21 +468,19 @@ private fun ProxySetting(prefs: ReaderPreferences, enabled: Boolean, invalid: ()
         confirmButton = { TextButton(enabled = enabled, onClick = {
             val trimmed = address.trim()
             val uri = proxyAddress(trimmed)
-            if (trimmed.isNotEmpty() && (uri?.scheme?.lowercase() !in setOf("http", "https") || uri?.host == null || uri.port !in 1..65535)) {
+            if (trimmed.isNotEmpty() && (uri == null || uri.port == -1 && "://" !in trimmed)) {
                 open = false
                 invalid()
             } else save(trimmed) { open = false }
         }) { Text(prefs.tr("保存")) } })
 }
 
-private fun proxyAddress(value: String): java.net.URI? = if(value.isBlank()) null else
-    runCatching { java.net.URI(if ("://" in value) value else "http://$value") }.getOrNull()
-
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
 internal fun <T> SettingChoice(title: String, value: T, options: Map<T,String>, enabled: Boolean, summary: String? = null, change: (T) -> Unit) {
     var expanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     ListItem(headlineContent = { Text(title) }, supportingContent = { Text(summary ?: options[value] ?: value.toString()) },
+        trailingContent = { SettingChevron() },
         modifier = Modifier.clickable(enabled = enabled) { expanded = true })
     if (expanded) ModalBottomSheet(onDismissRequest = { expanded = false },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {

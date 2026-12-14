@@ -44,8 +44,15 @@ internal fun CaptureButton(source:String,work:String,title:String,prefs:ReaderPr
 internal fun LivePlayer(source:String,work:String,title:String,manifest:JSONObject,prefs:ReaderPreferences){
     val context=LocalContext.current.applicationContext
     val lifecycle=LocalLifecycleOwner.current.lifecycle
-    val player=remember{createParkPlayer(context)}
+    val player=remember(source,work){createParkPlayer(context)}
     var failed by remember{mutableStateOf(false)}
+    var original by remember(source,work){mutableStateOf<PlaybackConfirmation?>(null)}
+    DisposableEffect(original) {
+        val ticket = original
+        onDispose { ticket?.session?.close() }
+    }
+    var problem by remember(source,work){mutableStateOf<SourceFailure?>(null)}
+    var activeRoute by remember(source,work){mutableStateOf<PlaybackSession?>(null)}
     var ready by remember{mutableStateOf(false)}
     var wanted by rememberSaveable{mutableStateOf(true)}
     var retry by remember{mutableIntStateOf(0)}
@@ -53,11 +60,11 @@ internal fun LivePlayer(source:String,work:String,title:String,manifest:JSONObje
     var line by rememberSaveable{mutableIntStateOf(-1)}
     var chat by rememberSaveable{mutableStateOf(false)}
     val hasChat=manifest.optJSONObject("capabilities")?.optBoolean("liveChat")==true
-    DisposableEffect(player,lifecycle){
+    DisposableEffect(player,lifecycle,source,work){
         val observer=LifecycleEventObserver{_,event->if(event==Lifecycle.Event.ON_STOP){wanted=false;player.pause()}}
         val listener=object:Player.Listener{
             override fun onPlaybackStateChanged(state:Int){if(state==Player.STATE_READY)ready=true}
-            override fun onPlayerError(error:PlaybackException){failed=true}
+            override fun onPlayerError(error:PlaybackException){problem=streamFailure(activeRoute);failed=true}
         }
         player.addListener(listener);lifecycle.addObserver(observer)
         onDispose{player.removeListener(listener);lifecycle.removeObserver(observer);player.release()}
@@ -68,7 +75,7 @@ internal fun LivePlayer(source:String,work:String,title:String,manifest:JSONObje
         val request=Request()
         val cancel=launch(start=CoroutineStart.UNDISPATCHED){try{awaitCancellation()}finally{request.cancel()}}
         try{
-            failed=false;ready=false
+            original=null;problem=null;failed=false;ready=false
             val (choices,address)=withContext(Dispatchers.IO){
                 AndroidSources.get(context,prefs.proxy).videoLines(source,work,"_",request).use{media->
                     val choices=media.options();require(choices.isNotEmpty())
@@ -76,25 +83,32 @@ internal fun LivePlayer(source:String,work:String,title:String,manifest:JSONObje
                     choices to requireNotNull(route).localUrl()
                 }
             }
-            lines=choices;player.setMediaItem(MediaItem.fromUri(address));player.prepare();player.playWhenReady=wanted
+            player.awaitVideoSurface()
+            activeRoute=route;lines=choices;player.setMediaItem(MediaItem.fromUri(address));player.prepare();player.playWhenReady=wanted
             awaitCancellation()
-        }catch(e:CancellationException){throw e}catch(_:Exception){failed=true}
-        finally{request.cancel();withContext(NonCancellable+Dispatchers.IO){cancel.cancelAndJoin();route?.revoke();route?.close();request.close()}}
+        }catch(e:CancellationException){throw e}catch(e:Exception){
+            if(e is SourceFailure.ConfirmationRequired) original=request.takePlaybackConfirmation()
+            problem=e as? SourceFailure
+            failed=true
+        }
+        finally{if(activeRoute===route)activeRoute=null;request.cancel();withContext(NonCancellable+Dispatchers.IO){cancel.cancelAndJoin();route?.revoke();route?.close();request.close()}}
     }
     Column(Modifier.fillMaxSize().padding(horizontal=12.dp)){
-        if(failed)Failure("媒体播放失败",prefs::tr){retry++}
+        if(failed)SourceRetry(source,prefs,problem,"媒体播放失败",original){retry++}
         else Box(Modifier.fillMaxWidth().aspectRatio(16f/9f)){
             AndroidView(factory={PlayerView(it).apply{this.player=player;useController=false}},modifier=Modifier.fillMaxSize())
             if(chat && hasChat)LiveChat(source,work,prefs)
         }
-        Text(title,style=MaterialTheme.typography.titleLarge)
-        Row{
-            TextButton(enabled=ready,onClick={wanted=!wanted}){Text(prefs.tr(if(wanted)"暂停" else "播放"))}
+        Text(title,style=MaterialTheme.typography.titleLarge, fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(ParkGap.xs)) {
+            ParkTool(prefs.tr(if(wanted)"暂停" else "播放"),
+                if (wanted) R.drawable.pause_action else R.drawable.play_action, enabled = ready) { wanted = !wanted }
             CaptureButton(source,work,title,prefs)
             if(lines.size>1){
                 var menu by remember{mutableStateOf(false)}
                 Box{
-                    TextButton(onClick={menu=true}){Text(prefs.tr("画质"))}
+                    ParkTool(prefs.tr("画质"), R.drawable.tune) { menu = true }
                     DropdownMenu(menu,{menu=false}){lines.forEachIndexed{i,option->DropdownMenuItem(text={Text(option.label)},onClick={line=i;menu=false})}}
                 }
             }
@@ -129,7 +143,10 @@ internal fun RecordingLibrary(store:ProgressStore,prefs:ReaderPreferences, initi
     fun up(){if(selected!=null && initialId==null)selected=null else back()}
     BackHandler(onBack=::up)
     Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal=16.dp)){
-        TextButton(onClick=::up){Text(prefs.tr("返回"))}
+        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            ParkBackButton(prefs, onClick = ::up)
+            ParkBarTitle(prefs.tr("录制分卷"))
+        }
         if(selected!=null){
             var file by remember(selected,volume){mutableStateOf<BundleFile?>(null)}
             var loadError by remember(selected,volume){mutableStateOf(false)}
@@ -140,7 +157,6 @@ internal fun RecordingLibrary(store:ProgressStore,prefs:ReaderPreferences, initi
             if(loadError)Failure("无法读取录制文件",prefs::tr){retry++} else file?.let{BundlePlayback(it)} ?: CircularProgressIndicator()
             return@Column
         }
-        Text(prefs.tr("录制分卷"),style=MaterialTheme.typography.titleLarge)
         if(data?.isFailure == true)Failure("无法读取录制文件",prefs::tr){retry++}
         LazyColumn{items(data?.getOrNull().orEmpty(), key={it.getString("id")}){ row ->
             RecordingEntry(store, prefs, row, { retry++ }, showSingleVolume = true) { id, part -> volume=part; selected=id }

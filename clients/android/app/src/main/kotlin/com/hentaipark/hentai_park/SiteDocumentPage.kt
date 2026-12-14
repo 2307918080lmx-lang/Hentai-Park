@@ -212,8 +212,8 @@ internal fun SiteDocumentPage(source:String,site:JSONObject,address:String,login
         Surface(Modifier.fillMaxSize()){
             Column(Modifier.fillMaxSize().safeDrawingPadding()){
                 Row {
-                    TextButton(onClick=::navigateBack){Text(prefs.tr("返回"))}
-                    TextButton(enabled=!checking && supported,onClick={if(failure)attempt++ else (popup ?: main)?.reload()}){Text(prefs.tr("刷新"))}
+                    ParkBackButton(prefs, onClick = ::navigateBack)
+                    ParkTool(prefs.tr("刷新"), R.drawable.refresh_action, enabled = !checking && supported) { if(failure)attempt++ else (popup ?: main)?.reload() }
                     if(login)TextButton(enabled=loaded && !checking && !failure && siteUrl(page),onClick={checkLogin()}){Text(prefs.tr("完成"))}
                     else TextButton(enabled=loaded,onClick={external=page}){Text(prefs.tr("在浏览器中打开"))}
                 }

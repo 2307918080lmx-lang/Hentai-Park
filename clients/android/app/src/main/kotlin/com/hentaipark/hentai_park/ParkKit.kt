@@ -1,7 +1,6 @@
 package com.hentaipark.hentai_park
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -67,21 +66,31 @@ internal object ParkScrims {
 internal fun coverBorderStroke(colors: ColorScheme) =
     BorderStroke(0.5.dp, colors.onSurface.copy(alpha = 0.08f))
 
-internal fun itemCoverAspect(row: JSONObject, kind: String, category: String): Float {
-    val declared = row.optDouble("coverAspect")
-    if (declared.isFinite() && declared > 0.0) return declared.toFloat().coerceIn(0.45f, 2.4f)
-    return if (category == "live" || kind in setOf("video", "article")) 16f / 9f else 0.7f
+internal const val PORTRAIT_COVER_ASPECT = 0.7f
+
+// 骨架和没有比例的列表缩略图使用媒体默认值。
+internal fun coverFrameAspect(kind: String, category: String): Float = when {
+    category == "shortvideo" || category == "aiDrama" -> 9f / 16f
+    category == "live" || kind == "video" || kind == "article" -> 16f / 9f
+    else -> PORTRAIT_COVER_ASPECT
 }
 
-internal fun shelfGridAspect(rows: List<JSONObject>, kind: String, category: String): Float {
-    if (kind == "novel") return 0.7f
-    val aspects = rows.mapNotNull { row ->
-        row.optDouble("coverAspect").takeIf { it.isFinite() && it > 0.0 }?.toFloat()
+internal fun siteGridAspect(items: List<JSONObject>, kind: String): Float {
+    val first = items.firstOrNull()
+    if (kind == "novel" || first?.optString("mediaKind") == "novel" || first?.optString("contentDomain") == "novel") {
+        return PORTRAIT_COVER_ASPECT
+    }
+    val aspects = items.mapNotNull { item ->
+        item.optDouble("coverAspect").takeIf { it.isFinite() && it > 0.0 }
     }.sorted()
     if (aspects.isEmpty()) {
-        return if (category == "live" || kind in setOf("video", "article")) 16f / 9f else 0.7f
+        return when (kind) {
+            "video", "voice", "article" -> 16f / 9f
+            else -> PORTRAIT_COVER_ASPECT
+        }
     }
-    return aspects[aspects.size / 2].coerceIn(0.5f, 1.9f)
+    // 沿用 0.15.x 的取法，偶数个样本取中间偏大的一个，整组共用同一个画框。
+    return aspects[aspects.size / 2].coerceIn(0.5, 1.9).toFloat()
 }
 
 internal fun adaptiveGridColumns(
@@ -110,73 +119,33 @@ internal fun adaptiveGridColumns(
     }
 }
 
-internal fun workMetadataSummary(row: JSONObject, prefs: ReaderPreferences): String = buildList {
-    row.optString("language").takeIf(String::isNotBlank)?.let(::add)
-    row.optString("category").takeIf(String::isNotBlank)?.let(::add)
-    val pages = row.optInt("pages")
-    if (pages > 0) add(prefs.tr("{value0} 页", mapOf("value0" to pages.toString())))
-    val rating = row.optDouble("rating")
-    if (rating.isFinite() && rating > 0.0) {
-        add(prefs.tr("评分 {rating}", mapOf("rating" to "%.1f".format(java.util.Locale.ROOT, rating))))
-    }
-}.joinToString(" · ")
-
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun ParkCapsuleChip(
-    label: String,
+internal fun ParkFilterChip(
     selected: Boolean,
     onClick: () -> Unit,
-    onLongClick: (() -> Unit)? = null,
-    leadingIcon: Int? = null,
-    isTab: Boolean = true,
+    label: @Composable () -> Unit,
+    enabled: Boolean = true,
+    shape: androidx.compose.ui.graphics.Shape = FilterChipDefaults.shape,
 ) {
     val colors = MaterialTheme.colorScheme
-    val shape = CircleShape
-    Box(
-        modifier = Modifier
-            .heightIn(min = 48.dp)
-            .clip(shape)
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick,
-            )
-            .semantics {
-                if (isTab) role = Role.Tab else role = Role.Button
-                this.selected = selected
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Surface(
-            shape = shape,
-            color = if (selected) colors.secondaryContainer else colors.surfaceContainerLow,
-            contentColor = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant,
-            border = BorderStroke(
-                width = if (selected) 1.dp else 0.8.dp,
-                color = if (selected) colors.primary else colors.outlineVariant,
-            ),
-        ) {
-            Row(
-                modifier = Modifier
-                    .heightIn(min = 36.dp)
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (leadingIcon != null) {
-                    Icon(painterResource(leadingIcon), null, Modifier.size(16.dp))
-                }
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = {
+            // 为勾号预留等宽空间，未选中时文字仍居中。
+            Box(Modifier.padding(horizontal = if (selected) 0.dp else 8.dp)) { label() }
+        },
+        enabled = enabled,
+        shape = shape,
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = colors.secondaryContainer,
+            selectedLabelColor = colors.onSecondaryContainer,
+            selectedLeadingIconColor = colors.onSecondaryContainer,
+        ),
+        leadingIcon = if (selected) {
+            { Icon(painterResource(R.drawable.check_action), null, Modifier.size(16.dp)) }
+        } else null,
+    )
 }
 
 @Composable
@@ -197,24 +166,24 @@ internal fun ParkMenuChip(
     ) {
         Surface(
             shape = CircleShape,
-            color = if (active) colors.secondaryContainer else colors.surfaceContainerHigh,
-            contentColor = if (active) colors.onSecondaryContainer else colors.onSurface,
+            color = if (active) colors.secondaryContainer else colors.surface,
+            contentColor = if (active) colors.onSecondaryContainer else colors.onSurfaceVariant,
         ) {
             Row(
                 modifier = Modifier
-                    .heightIn(min = 36.dp)
-                    .padding(start = 14.dp, end = 8.dp),
+                    .heightIn(min = 32.dp)
+                    .padding(start = 6.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                Icon(painterResource(R.drawable.dropdown_arrow), null, Modifier.size(20.dp))
+                Icon(painterResource(if (active) R.drawable.check_action else R.drawable.dropdown_arrow), null, Modifier.size(20.dp))
             }
         }
     }
@@ -238,6 +207,7 @@ internal fun CoverTagPill(
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -256,16 +226,19 @@ internal fun WorkCoverBox(
     badge: String = "",
     overlayTitle: Boolean = false,
     translated: Boolean = false,
+    origin: CoverOrigin? = null,
+    progress: Float = 0f,
+    favorite: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(ParkRadii.small)
+    val shape = RoundedCornerShape(if (overlayTitle) ParkRadii.tiny else ParkRadii.small)
     Box(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(aspect.coerceIn(0.45f, 2.4f))
             .clip(shape)
-            .background(colors.surfaceContainerHigh)
+            .background(colors.surfaceContainer)
             .border(coverBorderStroke(colors), shape),
     ) {
         if (url.startsWith("https://")) {
@@ -276,18 +249,22 @@ internal fun WorkCoverBox(
                 prefs = prefs,
                 cover = true,
                 sourceBlurred = sourceBlurred,
+                origin = origin,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
             CoverPlaceholder(kind, if (live) title else null, Modifier.fillMaxSize(), subdued = true)
         }
-        if (!live && badge.isNotEmpty()) {
-            CoverTagPill(
-                text = badge,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(6.dp),
-            )
+        val marked = !live && favorite && prefs.favoriteOptions["badgeFavorite"] == true
+        if (!live && (marked || badge.isNotEmpty() || (overlayTitle && duration.isNotEmpty()))) {
+            Row(Modifier.fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (marked) FavoriteMark(prefs)
+                    if (badge.isNotEmpty()) CoverTagPill(badge)
+                }
+                if (overlayTitle && duration.isNotEmpty()) CoverTagPill(duration)
+            }
         }
         if (!live && overlayTitle) {
             Box(
@@ -297,39 +274,23 @@ internal fun WorkCoverBox(
                     .background(
                         Brush.verticalGradient(
                             0.0f to Color.Transparent,
-                            0.4f to Color(0x66000000),
-                            1.0f to Color(0xD9000000),
+                            0.32f to ParkScrims.strong.copy(alpha = 0.62f),
+                            1.0f to ParkScrims.strong.copy(alpha = 0.86f),
                         )
                     )
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(start = 7.dp, end = 7.dp, top = 14.dp, bottom = 5.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Box(Modifier.weight(1f)) {
-                        RemoteText(
-                            original = title,
-                            active = translated,
-                            prefs = prefs,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                color = ParkScrims.onScrim,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            maxLines = 1,
-                        )
-                    }
-                    if (duration.isNotEmpty()) {
-                        Text(
-                            text = duration,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ParkScrims.onScrim.copy(alpha = 0.9f),
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                }
+                RemoteText(
+                    original = title,
+                    active = translated,
+                    cardTitle = true,
+                    prefs = prefs,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        color = ParkScrims.onScrim,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    maxLines = 2,
+                )
             }
         } else if (!live && duration.isNotEmpty()) {
             CoverTagPill(
@@ -339,7 +300,15 @@ internal fun WorkCoverBox(
                     .padding(6.dp),
             )
         }
+        if (!live && progress > 0f) WorkCardProgressBar(progress, Modifier.align(Alignment.BottomCenter))
     }
+}
+
+@Composable
+internal fun FavoriteMark(prefs: ReaderPreferences) {
+    Icon(painterResource(R.drawable.favorites_selected), prefs.tr("已收藏"),
+        Modifier.size(20.dp).background(ParkScrims.medium, CircleShape).padding(3.dp),
+        tint = ParkScrims.onScrim)
 }
 
 @Composable
@@ -353,8 +322,8 @@ internal fun ShelfSkeletonRow(
     val shape = RoundedCornerShape(ParkRadii.small)
     LazyRow(
         userScrollEnabled = false,
-        contentPadding = PaddingValues(horizontal = ParkGap.page),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = ParkGap.page),
+        horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
     ) {
         items(count) {
             Column(Modifier.width(cardWidth)) {

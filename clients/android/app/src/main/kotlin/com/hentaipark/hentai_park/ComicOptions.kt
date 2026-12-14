@@ -1,5 +1,6 @@
 package com.hentaipark.hentai_park
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -93,7 +94,7 @@ internal fun ComicSettings(prefs:ReaderPreferences, mode:Int, overridden:Boolean
     @Composable fun choices(label:String,options:List<Pair<String,String>>,selected:String,available:Boolean=true,update:suspend(String)->Unit) {
         Text(prefs.tr(label),style=MaterialTheme.typography.titleMedium)
         FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-            for((key,text) in options) FilterChip(selected=selected==key,enabled=available && !writing,
+            for((key,text) in options) ParkFilterChip(selected=selected==key,enabled=available && !writing,
                 onClick={change{update(key)}},label={Text(prefs.tr(text))})
         }
     }
@@ -104,10 +105,16 @@ internal fun ComicSettings(prefs:ReaderPreferences, mode:Int, overridden:Boolean
             enabled=!writing,onValueChangeFinished={change{settings.set(key,value)}})
     }
     ModalBottomSheet(onDismissRequest=dismiss, sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
-        Text(prefs.tr("阅读设置"),Modifier.padding(horizontal=16.dp),style=MaterialTheme.typography.titleLarge)
-        PrimaryTabRow(selectedTabIndex=tab){ listOf("阅读模式","通用","滤镜").forEachIndexed { i,label ->
-            Tab(selected=tab==i,onClick={tab=i},text={Text(prefs.tr(label))})
-        } }
+        Column(Modifier.fillMaxWidth().padding(horizontal = ParkGap.page)) {
+            Row { ParkBarTitle(prefs.tr("阅读设置")) }
+            Row(Modifier.horizontalScroll(rememberScrollState()).selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(ParkGap.m)) {
+                listOf("阅读模式","通用","滤镜").forEachIndexed { i,label ->
+                    ParkTab(prefs.tr(label), selected = tab == i) { tab = i }
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             if(failure) Text(prefs.tr("保存失败，请重试"),color=MaterialTheme.colorScheme.error)
             when(tab){

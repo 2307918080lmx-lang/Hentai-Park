@@ -16,6 +16,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import org.json.JSONArray
@@ -36,6 +37,7 @@ internal fun UpdateInterval(prefs:ReaderPreferences,label:String,current:Int,cho
         }
     }
 }
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SubscriptionUpdates(store:ProgressStore,prefs:ReaderPreferences,eventsVisible:Boolean,showEvents:()->Unit,
                                  open:(SubscriptionRead)->Unit,back:()->Unit){
@@ -87,34 +89,17 @@ internal fun SubscriptionUpdates(store:ProgressStore,prefs:ReaderPreferences,eve
         return
     }
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
-        Row(verticalAlignment=Alignment.CenterVertically){
-            TextButton(onClick=back){Text(prefs.tr("返回"))}
-            Text(prefs.tr(if(eventsVisible) "订阅更新" else "订阅"),Modifier.weight(1f),style=MaterialTheme.typography.headlineSmall)
-        }
-        if(!eventsVisible){
-            ListItem(headlineContent={Text(prefs.tr("订阅更新"))},modifier=Modifier.clickable(onClick=showEvents))
-            ListItem(headlineContent={Text(prefs.tr("订阅设置"))},modifier=Modifier.clickable{options=!options})
-        }
-        if(options && !eventsVisible){
-            UpdateInterval(prefs,"自动检查订阅",prefs.subscriptionHours,listOf(0,1,3,6,12,24)){act{prefs.updateInterval(true,it)}}
-            Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically){
-                Text(prefs.tr("订阅系统通知"),Modifier.weight(1f))
-                Switch(prefs.subscriptionNotifications,{enabled->
-                    if(enabled && Build.VERSION.SDK_INT>=33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
-                        permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    else act{prefs.updateNotificationOption(false,enabled);if(enabled)deliverSubscriptionUpdates(context,store)}
-                })
-            }
-            if(prefs.subscriptionNotifications) Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically){
-                Text(prefs.tr("通知中显示内容标题"),Modifier.weight(1f))
-                Switch(prefs.subscriptionPreview,{act{prefs.updateNotificationOption(true,it)}},enabled=prefs.subscriptionNotifications)
+        Row(Modifier.fillMaxWidth().padding(end=4.dp), verticalAlignment=Alignment.CenterVertically){
+            ParkBackButton(prefs, onClick=back)
+            ParkBarTitle(prefs.tr(if(eventsVisible) "订阅更新" else "订阅"))
+            if (!eventsVisible) ParkTool(prefs.tr("添加订阅"), R.drawable.add_action) { editor="" }
+            IconButton(onClick={if(job==null)check() else job?.cancel()}) {
+                Icon(painterResource(if (job==null) R.drawable.refresh_action else R.drawable.close_action),
+                    prefs.tr(if(job==null)"检查订阅更新" else "取消"))
             }
         }
-        if(eventsVisible || options) Row(verticalAlignment=Alignment.CenterVertically){
-            if(job!=null)CircularProgressIndicator(Modifier.size(22.dp))
-            TextButton(onClick={if(job==null)check() else job?.cancel()}){Text(prefs.tr(if(job==null)"检查订阅更新" else "取消"))}
-        }
-        if(error) Text(prefs.tr("部分订阅检查失败，请查看订阅状态"),Modifier.padding(12.dp))
+        if(job!=null) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if(error) Text(prefs.tr("部分订阅检查失败，请查看订阅状态"),Modifier.padding(16.dp),color=MaterialTheme.colorScheme.error)
         if(eventsVisible){
             SubscriptionEvents(store,prefs,revision,open)
             return@Column
@@ -122,9 +107,31 @@ internal fun SubscriptionUpdates(store:ProgressStore,prefs:ReaderPreferences,eve
         if (targetLoadFailed) Failure("操作失败，请重试",prefs::tr){revision++}
         val rows=targets.orEmpty()
         LazyColumn(state=list) {
-            item{Text(prefs.tr("无需登录即可保存订阅；媒体访问取决于原站权限。"),Modifier.padding(16.dp))}
+            item {
+                FlowRow(Modifier.fillMaxWidth().padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    ParkTool(prefs.tr("订阅更新"), R.drawable.settings_notice, onClick=showEvents)
+                    ParkTool(prefs.tr("订阅设置"), R.drawable.tune) { options=!options }
+                }
+                HorizontalDivider(Modifier.padding(horizontal=16.dp), color=MaterialTheme.colorScheme.outlineVariant)
+            }
+            if(options) item {
+                UpdateInterval(prefs,"自动检查订阅",prefs.subscriptionHours,listOf(0,1,3,6,12,24)){act{prefs.updateInterval(true,it)}}
+                Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text(prefs.tr("订阅系统通知"),Modifier.weight(1f))
+                    Switch(prefs.subscriptionNotifications,{enabled->
+                        if(enabled && Build.VERSION.SDK_INT>=33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
+                            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        else act{prefs.updateNotificationOption(false,enabled);if(enabled)deliverSubscriptionUpdates(context,store)}
+                    })
+                }
+                if(prefs.subscriptionNotifications) Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text(prefs.tr("通知中显示内容标题"),Modifier.weight(1f))
+                    Switch(prefs.subscriptionPreview,{act{prefs.updateNotificationOption(true,it)}},enabled=prefs.subscriptionNotifications)
+                }
+            }
+            item{Text(prefs.tr("无需登录即可保存订阅；媒体访问取决于原站权限。"),
+                Modifier.padding(horizontal=16.dp,vertical=12.dp),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
             if(targets!=null && rows.isEmpty())item{Text(prefs.tr("还没有订阅"),Modifier.padding(16.dp))}
-            item { TextButton(onClick = { editor = "" }) { Text(prefs.tr("添加订阅")) } }
             items(rows,key={it.getString("id")}){row->
                 val id = row.getString("id")
                 var menu by remember { mutableStateOf(false) }
@@ -133,7 +140,7 @@ internal fun SubscriptionUpdates(store:ProgressStore,prefs:ReaderPreferences,eve
                     Text(if(code.isNotBlank())prefs.copy.text("检查失败：{code}",mapOf("code" to code)) else prefs.tr(if(row.optBoolean("enabled"))"检查已开启" else "检查已暂停"))
                 }, trailingContent = {
                     Box {
-                        TextButton(onClick = { menu = true }) { Text(prefs.tr("管理")) }
+                        IconButton(onClick = { menu = true }) { Icon(painterResource(R.drawable.more_action),prefs.tr("管理")) }
                         DropdownMenu(menu, { menu = false }) {
                             DropdownMenuItem(text = { Text(prefs.tr("编辑订阅")) }, onClick = { menu = false; editor = id })
                             DropdownMenuItem(text = { Text(prefs.tr("订阅状态")) }, onClick = { menu=false; revision++; status=id })
@@ -218,10 +225,12 @@ internal fun SubscriptionContent(store:ProgressStore,prefs:ReaderPreferences,tar
     fun back() { if (selected!=null) selected=null else close() }
     BackHandler(onBack=::back)
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            TextButton(onClick=::back){Text(prefs.tr("返回"))}
-            Text(target.getString("label"),Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-            if (dimension=="posts" && selected==null) TextButton(onClick={settings=true}){Text(prefs.tr("账号与站点设置"))}
+        Row(Modifier.fillMaxWidth().padding(end=4.dp),verticalAlignment=Alignment.CenterVertically) {
+            ParkBackButton(prefs, onClick=::back)
+            ParkBarTitle(target.getString("label"))
+            if (dimension=="posts" && selected==null) IconButton(onClick={settings=true}) {
+                Icon(painterResource(R.drawable.tune),prefs.tr("账号与站点设置"))
+            }
         }
         when {
             failure!=null -> Failure(failure!!,prefs::tr){attempt++}

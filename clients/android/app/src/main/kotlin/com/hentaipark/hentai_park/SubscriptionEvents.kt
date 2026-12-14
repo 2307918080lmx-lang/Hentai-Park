@@ -125,8 +125,8 @@ internal fun SubscriptionEvents(store: ProgressStore, prefs: ReaderPreferences, 
             finally { editing = false }
         }
     }
-    Box {
-        TextButton(onClick = { menu = true }, enabled = rows.isNotEmpty() && !editing && !loading) { Text(prefs.tr("管理")) }
+    Box(Modifier.padding(horizontal=16.dp)) {
+        ParkTool(prefs.tr("管理"), R.drawable.more_action, enabled = rows.isNotEmpty() && !editing && !loading) { menu=true }
         DropdownMenu(menu, { menu = false }) {
             DropdownMenuItem(text = { Text(prefs.tr("全部标为已读")) }, onClick = {
                 menu = false
@@ -135,7 +135,8 @@ internal fun SubscriptionEvents(store: ProgressStore, prefs: ReaderPreferences, 
             DropdownMenuItem(text = { Text(prefs.tr("清空订阅更新")) }, onClick = { menu = false; deletion = "" })
         }
     }
-    if (editFailed) Text(prefs.tr("操作失败，请重试"), Modifier.padding(12.dp))
+    HorizontalDivider(Modifier.padding(horizontal=16.dp), color=MaterialTheme.colorScheme.outlineVariant)
+    if (editFailed) Text(prefs.tr("操作失败，请重试"), Modifier.padding(16.dp))
     failedTarget?.let { target ->
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Text(prefs.tr("操作失败，请重试"), Modifier.weight(1f).padding(12.dp))

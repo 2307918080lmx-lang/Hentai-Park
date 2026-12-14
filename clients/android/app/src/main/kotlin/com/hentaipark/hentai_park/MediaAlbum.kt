@@ -101,7 +101,7 @@ internal fun MediaAlbum(store: ProgressStore, prefs: ReaderPreferences, source: 
     if(id!=null) {
         val seed=selected ?: works.find { it.getString("id")==id }
         Column {
-            TextButton(onClick={workId=null;selected=null}) { Text(prefs.tr("返回")) }
+            ParkBackButton(prefs) { workId = null; selected = null }
             key(id) { SiteBrowser(store,prefs,source,id,seed) { selected=it;workId=it.getString("id") } }
         }
         return
@@ -121,16 +121,18 @@ internal fun MediaAlbum(store: ProgressStore, prefs: ReaderPreferences, source: 
     } }
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment=Alignment.CenterVertically) {
-            TextButton(onClick=back) { Text(prefs.tr("返回")) }
-            Text(title+" · "+prefs.tr("相册"),Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-            TextButton(onClick=::refresh) { Text(prefs.tr("刷新")) }
+            ParkBackButton(prefs, onClick = back)
+            ParkBarTitle(title + " · " + prefs.tr("相册"))
+            IconButton(onClick = ::refresh) {
+                Icon(androidx.compose.ui.res.painterResource(R.drawable.refresh_action), prefs.tr("刷新"))
+            }
         }
-        LazyVerticalGrid(GridCells.Fixed(prefs.albumColumns),state=position,contentPadding=PaddingValues(12.dp),
+        LazyVerticalGrid(GridCells.Fixed(prefs.albumColumns),state=position,contentPadding=PaddingValues(horizontal = ParkGap.page, vertical = 4.dp),
             horizontalArrangement=Arrangement.spacedBy(4.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
             item(span={allColumns}) { Column {
                 FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     for((value,label) in listOf("all" to "全部","image" to "照片","video" to "视频")) {
-                        FilterChip(type==value,{type=value},{Text(prefs.tr(label))})
+                        ParkTab(prefs.tr(label), type == value) { type = value }
                     }
                     val formatter=remember { DateFormat.getDateInstance(DateFormat.SHORT).apply { timeZone=TimeZone.getTimeZone("UTC") } }
                     TextButton(onClick={dates=true}) {
@@ -139,12 +141,13 @@ internal fun MediaAlbum(store: ProgressStore, prefs: ReaderPreferences, source: 
                     if(start!=null) TextButton(onClick={start=null;end=null}) { Text(prefs.tr("清除日期")) }
                     Box {
                         fun count(n:Int)=prefs.tr("每行 {count} 个",mapOf("count" to n.toString()))
-                        TextButton(onClick={columnsMenu=true}) { Text(count(prefs.albumColumns)) }
+                        ParkMenuChip(count(prefs.albumColumns), false, { columnsMenu = true })
                         DropdownMenu(columnsMenu,{columnsMenu=false}) {
                             for(n in 1..6) DropdownMenuItem({Text(count(n))},{ columnsMenu=false;persist { prefs.changeAlbumColumns(n) } })
                         }
                     }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Row(Modifier.fillMaxWidth().toggleable(prefs.albumCollapsed,role=Role.Switch,
                     onValueChange={ value -> persist {prefs.changeAlbumCollapsed(value)} }).padding(vertical=8.dp),
                     verticalAlignment=Alignment.CenterVertically) {

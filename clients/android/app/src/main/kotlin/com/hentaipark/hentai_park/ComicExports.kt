@@ -116,8 +116,8 @@ internal fun ExportLibrary(prefs:ReaderPreferences, back:()->Unit) {
     }
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-            TextButton(onClick=back){Text(prefs.tr("返回"))}
-            Text(prefs.tr("导出文件"),style=MaterialTheme.typography.headlineSmall)
+            ParkBackButton(prefs, onClick = back)
+            ParkBarTitle(prefs.tr("导出文件"))
         }
         if(failed) Failure("操作失败，请重试",prefs::tr){revision++}
         if (rows==null && !failed) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -182,24 +182,25 @@ internal fun ComicExports(work: LibraryWork, prefs: ReaderPreferences, menuDone:
     if (menuDone != null) {
         ListItem(headlineContent={Text(prefs.tr("导出为 CBZ"))}, modifier=Modifier.clickable(enabled=jobs.none { it.key.format==ComicFormat.CBZ && it.value==null }) { run(ComicFormat.CBZ,0) })
         ListItem(headlineContent={Text(prefs.tr("导出为 PDF"))}, supportingContent={Text(prefs.tr("按已完成章节导出，动图仅保留第一帧"))}, modifier=Modifier.clickable(enabled=jobs.none { it.key.format==ComicFormat.PDF && it.value==null }) { choosePages=true })
-    } else
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-        Row {
-            TextButton(enabled = jobs.none { it.key.format==ComicFormat.CBZ && it.value==null },onClick = { run(ComicFormat.CBZ,0) }) { Text(prefs.tr("导出为 CBZ")) }
-            TextButton(enabled = jobs.none { it.key.format==ComicFormat.PDF && it.value==null },onClick = { choosePages=true }) { Text(prefs.tr("导出为 PDF")) }
-        }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        for (result in jobs.values.filterNotNull()) {
-            if (result.failed) Text(prefs.tr("导出失败，请重试"))
-            for (file in result.files) TextButton(onClick = {
-                val uri = ExportFileProvider.grant(context,file)
-                val mime = if (file.extension == "pdf") "application/pdf" else "application/vnd.comicbook+zip"
-                val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri,mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                val share = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                try { context.startActivity(view) } catch (_: android.content.ActivityNotFoundException) {
-                    context.startActivity(Intent.createChooser(share,prefs.tr("分享")))
-                }
-            }) { Text(file.name) }
+    } else {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+            Row {
+                TextButton(enabled = jobs.none { it.key.format==ComicFormat.CBZ && it.value==null },onClick = { run(ComicFormat.CBZ,0) }) { Text(prefs.tr("导出为 CBZ")) }
+                TextButton(enabled = jobs.none { it.key.format==ComicFormat.PDF && it.value==null },onClick = { choosePages=true }) { Text(prefs.tr("导出为 PDF")) }
+            }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            for (result in jobs.values.filterNotNull()) {
+                if (result.failed) Text(prefs.tr("导出失败，请重试"))
+                for (file in result.files) TextButton(onClick = {
+                    val uri = ExportFileProvider.grant(context,file)
+                    val mime = if (file.extension == "pdf") "application/pdf" else "application/vnd.comicbook+zip"
+                    val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri,mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    val share = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    try { context.startActivity(view) } catch (_: android.content.ActivityNotFoundException) {
+                        context.startActivity(Intent.createChooser(share,prefs.tr("分享")))
+                    }
+                }) { Text(file.name) }
+            }
         }
     }
     fun cancelPdf() { choosePages=false; menuDone?.invoke() }
@@ -208,7 +209,7 @@ internal fun ComicExports(work: LibraryWork, prefs: ReaderPreferences, menuDone:
             Text(prefs.tr("每个文件最多页数"))
             FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 choices.forEach { pages ->
-                    FilterChip(selected=limit==pages, onClick={limit=pages;editError=false}, label={
+                    ParkFilterChip(selected=limit==pages, onClick={limit=pages;editError=false}, label={
                         Text(if(pages==0)prefs.tr("不限") else prefs.tr("{value0} 页",mapOf("value0" to pages.toString())))
                     })
                 }

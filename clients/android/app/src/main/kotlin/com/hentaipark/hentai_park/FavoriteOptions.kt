@@ -1,6 +1,10 @@
 package com.hentaipark.hentai_park
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
@@ -28,29 +32,45 @@ internal fun FavoriteBadges(prefs: ReaderPreferences, stats: JSONObject?) {
     Row(Modifier.padding(4.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
         if(unread) {
             val description=prefs.tr("未读数")+" "+count
-            Badge(modifier=Modifier.semantics { contentDescription=description }) { Text(count.toString()) }
+            Badge(modifier=Modifier.semantics { contentDescription=description },
+                containerColor=MaterialTheme.colorScheme.primary, contentColor=MaterialTheme.colorScheme.onPrimary) {
+                Text(count.toString())
+            }
         }
-        if(downloaded)Badge {
-            Icon(androidx.compose.ui.res.painterResource(R.drawable.nav_downloads),prefs.tr("已下载"),Modifier.size(14.dp))
+        if(downloaded) Surface(shape = CircleShape, color = ParkScrims.strong, contentColor = ParkScrims.onScrim) {
+            Icon(androidx.compose.ui.res.painterResource(R.drawable.nav_downloads),prefs.tr("已下载"),
+                Modifier.padding(3.dp).size(14.dp))
         }
     }
 }
 
+private class FavoriteSortKey(val row: LibraryWork, val time: Long, val title: String)
+
 internal fun ReaderPreferences.favoriteRows(rows: List<LibraryWork>, stats: JSONObject): List<LibraryWork> {
-    fun details(row: LibraryWork) = stats.optJSONObject(row.source + ":" + row.workId)
-    val kept = rows.filter { row ->
-        (favoriteKind == "all" || favoriteKind == row.media) &&
-            (favoriteSources.isEmpty() || row.source in favoriteSources) &&
-            (favoriteOptions["libraryFilterDownloaded"] != true || details(row)?.optBoolean("downloaded") == true) &&
-            (favoriteOptions["libraryFilterUnread"] != true || (details(row)?.optLong("unread") ?: 0L) > 0)
+    val kind = favoriteKind
+    val sources = favoriteSources
+    val downloaded = favoriteOptions["libraryFilterDownloaded"] == true
+    val unread = favoriteOptions["libraryFilterUnread"] == true
+    val sort = favoriteSort
+    val needsStats = downloaded || unread || (sort != "read" && sort != "title")
+    // 排序比较器会多次访问同一项，先按作品提取统计和排序键。
+    val kept = ArrayList<FavoriteSortKey>(rows.size)
+    for (row in rows) {
+        if (kind != "all" && kind != row.media || sources.isNotEmpty() && row.source !in sources) continue
+        val details = if (needsStats) stats.optJSONObject(row.source + ":" + row.workId) else null
+        if (downloaded && details?.optBoolean("downloaded") != true) continue
+        if (unread && (details?.optLong("unread") ?: 0L) <= 0) continue
+        val time = when (sort) {
+            "read" -> row.historyMs ?: 0L
+            "title" -> 0L
+            else -> details?.optLong(sort) ?: 0L
+        }
+        kept.add(FavoriteSortKey(row, time, row.title.lowercase()))
     }
-    val order: Comparator<LibraryWork> = when (favoriteSort) {
-        "title" -> compareBy { it.title.lowercase() }
-        "read" -> compareBy { it.historyMs ?: 0L }
-        else -> compareBy { details(it)?.optLong(favoriteSort) ?: 0L }
-    }
-    return kept.sortedWith((if (favoriteAscending) order else order.reversed())
-        .thenBy { it.title.lowercase() }.thenBy { it.source }.thenBy { it.workId })
+    val primary: Comparator<FavoriteSortKey> = if (sort == "title") compareBy { it.title } else compareBy { it.time }
+    val order = if (favoriteAscending) primary else primary.reversed()
+    kept.sortWith(order.thenBy { it.title }.thenBy { it.row.source }.thenBy { it.row.workId })
+    return kept.map { it.row }
 }
 
 internal fun ReaderPreferences.lastReadLabel(millis: Long?): String {
@@ -81,8 +101,11 @@ internal fun FavoriteOptions(prefs: ReaderPreferences, rows: List<LibraryWork>, 
     var sites by remember { mutableStateOf(emptyMap<String,String>()) }
     LaunchedEffect(retry) {
         try {
-            val data=JSONArray(sourceCall(context,prefs.proxy) { service,r->service.discoverySources(r) }).objects()
-            sites=data.associate { it.getString("key") to it.optString("name").ifBlank { it.getString("key") } }
+            sites=sourceCall(context,prefs.proxy) { service,r ->
+                JSONArray(service.discoverySources(r)).objects().associate {
+                    it.getString("key") to it.optString("name").ifBlank { it.getString("key") }
+                }
+            }
             siteFailure=false
         } catch (e:CancellationException){throw e}
         catch (_:Exception){siteFailure=true}
@@ -98,16 +121,17 @@ internal fun FavoriteOptions(prefs: ReaderPreferences, rows: List<LibraryWork>, 
         }
     }
     ModalBottomSheet(onDismissRequest={if(!busy)dismiss()}, sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
-        TabRow(tab) {
-            for ((i,label) in listOf("筛选","排序","徽标").withIndex()) Tab(tab==i,{tab=i},text={Text(prefs.tr(label))})
+        Row(Modifier.fillMaxWidth().padding(horizontal=16.dp).horizontalScroll(rememberScrollState()).selectableGroup()) {
+            for ((i,label) in listOf("筛选","排序","徽标").withIndex()) ParkTab(prefs.tr(label), tab==i) { tab=i }
         }
+        HorizontalDivider(Modifier.padding(horizontal=16.dp), color=MaterialTheme.colorScheme.outlineVariant)
         if(failed)Text(prefs.tr("保存失败，请重试"),Modifier.padding(horizontal=16.dp),color=MaterialTheme.colorScheme.error)
         key(tab) {
             LazyColumn(contentPadding=PaddingValues(16.dp)) {
                 if(tab==0) item {
                     val kinds=mapOf("all" to "全部","comic" to "漫画","video" to "视频","voice" to "音声","novel" to "小说","game" to "游戏","article" to "文章")
                     FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) { for((kind,label) in kinds)
-                        FilterChip(prefs.favoriteKind==kind,{save{prefs.setFavoriteKindFilter(kind)}},{Text(prefs.tr(label))},enabled=!busy) }
+                        ParkFilterChip(prefs.favoriteKind==kind,{save{prefs.setFavoriteKindFilter(kind)}},{Text(prefs.tr(label))},enabled=!busy) }
                 }
                 if(tab!=1) {
                     val flags = if(tab==0) listOf("libraryFilterDownloaded" to "已下载","libraryFilterUnread" to "有未读")
@@ -121,10 +145,12 @@ internal fun FavoriteOptions(prefs: ReaderPreferences, rows: List<LibraryWork>, 
                 if(tab==0)item {
                     Text(prefs.tr("站点"),style=MaterialTheme.typography.titleMedium)
                     if(siteFailure)Failure("站点加载失败，请重试",prefs::tr){retry++}
-                    val options=rows.associate { it.source to it.source } + sites + ("local" to prefs.tr("本地"))
+                    val options=remember(rows,sites,prefs) {
+                        rows.associate { it.source to it.source } + sites + ("local" to prefs.tr("本地"))
+                    }
                     FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) { for ((key,label) in options) {
                         val chosen=key in prefs.favoriteSources
-                        FilterChip(chosen,{save{prefs.setFavoriteSourceFilter(if(chosen)prefs.favoriteSources-key else prefs.favoriteSources+key)}},
+                        ParkFilterChip(chosen,{save{prefs.setFavoriteSourceFilter(if(chosen)prefs.favoriteSources-key else prefs.favoriteSources+key)}},
                             {Text(label)},enabled=!busy)
                     } }
                 }

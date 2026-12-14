@@ -152,6 +152,8 @@ private class ClipSlot {
     var playing by mutableStateOf(false)
     var ended by mutableStateOf(false)
     var failed by mutableStateOf(false)
+    var original by mutableStateOf<PlaybackConfirmation?>(null)
+    var problem by mutableStateOf<SourceFailure?>(null)
     var retry:()->Unit = {}
     var writer:PositionWriter? = null
     var visited = false
@@ -194,7 +196,7 @@ private suspend fun prepareClip(context:Context,source:String,clip:MovieClip,pre
                     slot.ended=state==Player.STATE_ENDED
                     if(state==Player.STATE_ENDED)slot.save()
                 }
-                override fun onPlayerError(error:PlaybackException){slot.failed=true}
+                override fun onPlayerError(error:PlaybackException){slot.problem=streamFailure(route);slot.failed=true}
             })
             p.setMediaItem(MediaItem.fromUri(address),resume)
             p.prepare()
@@ -204,7 +206,11 @@ private suspend fun prepareClip(context:Context,source:String,clip:MovieClip,pre
         if(preparing==null)open() else preparing.withPermit {open()}
         awaitCancellation()
     } catch(e:CancellationException){throw e}
-    catch(_:Exception){slot.failed=true}
+    catch(e:Exception){
+        if(e is SourceFailure.ConfirmationRequired) slot.original=request.takePlaybackConfirmation()
+        slot.problem=e as? SourceFailure
+        slot.failed=true
+    }
     finally {
         request.cancel()
         slot.save()
@@ -214,6 +220,30 @@ private suspend fun prepareClip(context:Context,source:String,clip:MovieClip,pre
         writer.close()
         withContext(NonCancellable+Dispatchers.IO){cancel.cancelAndJoin();route?.revoke();route?.close();post?.close();request.close()}
     }
+}
+
+// 播放时钟和拖动位置只更新进度条。播放窗口只需要知道是否正在拖动。
+@Composable
+private fun ClipTimeline(slot: ClipSlot, player: ExoPlayer, duration: Long, foreground: Boolean,
+                         scrubbing: MutableState<Float?>) {
+    var fraction by remember(player) { mutableFloatStateOf(0f) }
+    LaunchedEffect(player,duration,foreground,slot.playing) {
+        if (!foreground) return@LaunchedEffect
+        do {
+            fraction=(player.currentPosition.toFloat()/duration).coerceIn(0f,1f)
+            if (!slot.playing) break
+            delay(250)
+        } while (true)
+    }
+    Slider(value=scrubbing.value ?: fraction,onValueChange={scrubbing.value=it},onValueChangeFinished={
+        scrubbing.value?.let { value ->
+            fraction=value
+            player.seekTo((value*duration).toLong().coerceIn(0L,duration))
+            slot.save()
+        }
+        scrubbing.value=null
+    })
+    DisposableEffect(player,scrubbing) { onDispose { scrubbing.value=null } }
 }
 
 @Composable
@@ -250,8 +280,9 @@ internal fun VerticalMovies(store:ProgressStore, source:String, clips:List<Movie
     val preparing=remember { Semaphore(2) }
     val prior=recent.filter { it!=current.identity }.take(keep)
     var wantsPlay by rememberSaveable {mutableStateOf(true)}
-    var scrubbing by remember(current.identity) { mutableStateOf<Float?>(null) }
-    val playbackVisible = foreground && !pager.isScrollInProgress && scrubbing == null
+    val scrubbing = remember(current.identity) { mutableStateOf<Float?>(null) }
+    val dragging by remember(scrubbing) { derivedStateOf { scrubbing.value != null } }
+    val playbackVisible = foreground && !pager.isScrollInProgress && !dragging
     var expanded by rememberSaveable(current.identity) { mutableStateOf(false) }
     var clean by rememberSaveable {mutableStateOf(false)}
     var favorite by remember(current.identity){mutableStateOf(false)}
@@ -290,7 +321,7 @@ internal fun VerticalMovies(store:ProgressStore, source:String, clips:List<Movie
     for(clip in desired) key(clip.identity){
         var attempt by remember {mutableIntStateOf(0)}
         val slot=remember(attempt){ClipSlot()}
-        DisposableEffect(slot){slot.retry={attempt++};slots[clip.identity]=slot;onDispose{if(slots[clip.identity]===slot)slots.remove(clip.identity)}}
+        DisposableEffect(slot){slot.retry={attempt++};slots[clip.identity]=slot;onDispose{slot.original?.session?.close();if(slots[clip.identity]===slot)slots.remove(clip.identity)}}
         // 许可从发起解析一直持有到播放器与媒体路由全部释放；取消中的实例也计入额度。
         LaunchedEffect(slot){permits.withPermit {
             prepareClip(context,source,clip,prefs,slot,preparing.takeUnless {clip.identity==current.identity},!drama)
@@ -334,7 +365,11 @@ internal fun VerticalMovies(store:ProgressStore, source:String, clips:List<Movie
                 }
             }
             if(active?.failed==true) Surface(modifier=Modifier.align(Alignment.Center)){
-                Failure("媒体播放失败",prefs::tr){if(current.attachment!=null && refresh!=null) refresh() else active.retry()}
+                key(current.identity) {
+                    SourceRetry(source,prefs,active.problem,"媒体播放失败",active.original){
+                        if(current.attachment!=null && refresh!=null) refresh() else active.retry()
+                    }
+                }
             }
             if(!clean) {
                 TextButton(onClick=back,modifier=Modifier.align(Alignment.TopStart).systemBarsPadding()){Text(prefs.tr("返回"),color=Color.White)}
@@ -358,23 +393,7 @@ internal fun VerticalMovies(store:ProgressStore, source:String, clips:List<Movie
                         TextButton(onClick={expanded=!expanded}) { Text(prefs.tr(if(expanded) "收起简介" else "展开简介"),color=Color.White) }
                         val player=active?.player
                         if (player!=null && active.ready && player.duration>0) {
-                            val duration=player.duration
-                            var fraction by remember(player) { mutableFloatStateOf(0f) }
-                            LaunchedEffect(player,duration,foreground) {
-                                if (foreground) while (true) {
-                                    fraction=(player.currentPosition.toFloat()/duration).coerceIn(0f,1f)
-                                    delay(250)
-                                }
-                            }
-                            Slider(value=scrubbing ?: fraction,onValueChange={scrubbing=it},onValueChangeFinished={
-                                scrubbing?.let { value ->
-                                    fraction=value
-                                    player.seekTo((value*duration).toLong().coerceIn(0L,duration))
-                                    active.save()
-                                }
-                                scrubbing=null
-                            })
-                            DisposableEffect(player) { onDispose { scrubbing=null } }
+                            ClipTimeline(active,player,player.duration,foreground,scrubbing)
                         }
                     }
                     if (pageAction != null) TextButton(onClick=pageClicked) { Text(prefs.tr(pageAction),color=Color.White) }

@@ -45,6 +45,19 @@ private fun JSONObject.acceptsNumber(value: Double) =
 private fun sameChoice(a:Any?,b:Any?):Boolean =
     if (a is Number && b is Number) a.toDouble()==b.toDouble() else a==b
 
+internal fun activeFilterCount(options: List<JSONObject>, selection: JSONObject): Int {
+    val values = selection.optJSONObject("options") ?: JSONObject()
+    val nonDefault = values.keys().asSequence().count { key ->
+        val value = values.opt(key)
+        val default = options.find { it.optString("key") == key }?.opt("default")
+        present(value) && !sameChoice(value, default) &&
+            !(value is JSONArray && default is JSONArray && value.toString() == default.toString())
+    }
+    val common = selection.optJSONObject("common")
+    val bounds = common?.keys()?.asSequence()?.count { (common.optJSONObject(it)?.length() ?: 0) > 0 } ?: 0
+    return nonDefault + bounds + if (selection.has("start") && selection.has("end")) 1 else 0
+}
+
 internal suspend fun restoreFilterValues(definitions:List<JSONObject>, saved:JSONObject,
                                          load:suspend (String,JSONObject)->List<JSONObject>): JSONObject {
     val result=JSONObject()
@@ -201,13 +214,13 @@ internal fun DiscoveryFilters(source:String,feed:String,keyword:String,options:L
                             OutlinedButton(onClick={menu=!menu},enabled=enabled){Text(listOf(label,selectedLabels.joinToString()).filter{it.isNotBlank()}.joinToString(" · "))}
                             if(menu){
                                 if(failure)Failure("站点加载失败，请重试",prefs::tr){reload++}
-                                if(choices.size>8)OutlinedTextField(search,{search=it},label={Text(prefs.tr("搜索"))},singleLine=true)
+                                if (choices.size > 8) ParkSearchInput(search, { search = it }, prefs.tr("搜索"))
                                 for(choice in choices){
                                     val value=choice.get("value")
                                     val name=copy.text(choice.optString("label",value.toString()),emptyMap())
                                     if(search.isNotEmpty() && !name.contains(search,true))continue
                                     val checked=value.toString() in selected
-                                    FilterChip(checked,{
+                                    ParkFilterChip(checked,{
                                         if(multi){
                                             val old=active as? JSONArray ?: JSONArray()
                                             val chosen=JSONArray()
@@ -238,7 +251,7 @@ internal fun DiscoveryFilters(source:String,feed:String,keyword:String,options:L
                     }
                     Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){for(order in listOf("asc","desc"))if(permitted(spec,"sort",order)){
                         val chosen=rules.optString("order")==order
-                        FilterChip(chosen,{bound(k,"order",if(chosen)null else order)},{Text(prefs.tr(if(order=="asc")"升序" else "降序"))})
+                        ParkFilterChip(chosen,{bound(k,"order",if(chosen)null else order)},{Text(prefs.tr(if(order=="asc")"升序" else "降序"))})
                     }}
                 }}
             }

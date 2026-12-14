@@ -1,13 +1,10 @@
 package com.hentaipark.hentai_park
 
 import android.content.Context
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -19,11 +16,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -139,7 +136,9 @@ internal object Dictionaries {
 internal fun SearchField(
     value: TextFieldValue, change: (TextFieldValue) -> Unit, sites: List<SuggestionSite>,
     prefs: ReaderPreferences, showSource: Boolean, focusOnEntry: FocusRequester?=null,
-    label: String = "搜索", translatedHint: String? = null, submit: (String, String?) -> Unit,
+    label: String = "搜索", translatedHint: String? = null,
+    multilingualSearch: ((List<String>) -> Unit)? = null,
+    submit: (String, String?) -> Unit,
 ) {
     val context = LocalContext.current
     val focus = LocalFocusManager.current
@@ -184,120 +183,74 @@ internal fun SearchField(
     }
     val colors = MaterialTheme.colorScheme
     val hintText = translatedHint ?: prefs.tr(label)
-    val largeFont = LocalConfiguration.current.fontScale > 1.3f
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = ParkGap.page, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
-    ) {
-        Surface(
+    ParkSearchSurface(focused, Modifier.fillMaxWidth().padding(horizontal = ParkGap.page, vertical = 4.dp)) {
+        BasicTextField(
+            value = value,
+            onValueChange = { clipboardError = null; change(it) },
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+            cursorBrush = SolidColor(colors.primary),
             modifier = Modifier
                 .weight(1f)
-                .heightIn(min = 48.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = colors.surfaceContainerHigh,
-            border = BorderStroke(
-                width = if (focused) 1.dp else 0.8.dp,
-                color = if (focused) colors.primary else colors.outlineVariant,
+                .semantics { if (value.text.isNotEmpty()) contentDescription = hintText }
+                .then(focusOnEntry?.let { Modifier.focusRequester(it) } ?: Modifier)
+                .onFocusChanged { focused = it.isFocused },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(
+                onSearch = { if (value.composition?.collapsed != false) search(value.text.trim(), null) },
             ),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 14.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            decorationBox = { field ->
+                Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.CenterStart) {
+                    if (value.text.isEmpty()) Text(
+                        text = hintText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant,
+                        maxLines = if (showSource) 2 else 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    field()
+                }
+            },
+        )
+        if (showSource && value.text.isEmpty()) {
+            IconButton(
+                onClick = {
+                    try {
+                        val clip = context.getSystemService(android.content.ClipboardManager::class.java).primaryClip
+                        val word = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()?.trim().orEmpty()
+                        if (word.isEmpty()) clipboardError = "剪贴板没有可粘贴的文字"
+                        else {
+                            change(TextFieldValue(word, androidx.compose.ui.text.TextRange(word.length)))
+                            search(word, null)
+                        }
+                    } catch (_: SecurityException) {
+                        clipboardError = "无法读取剪贴板，请重试或使用系统粘贴菜单"
+                    }
+                },
             ) {
-                if (!largeFont) {
-                    Icon(
-                        painter = painterResource(R.drawable.search_action),
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = colors.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(vertical = 10.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    if (value.text.isEmpty()) {
-                        Text(
-                            text = hintText,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    BasicTextField(
-                        value = value,
-                        onValueChange = { clipboardError = null; change(it) },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
-                        cursorBrush = SolidColor(colors.primary),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(focusOnEntry?.let { Modifier.focusRequester(it) } ?: Modifier)
-                            .onFocusChanged { focused = it.isFocused },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(
-                            onSearch = { if (value.composition?.collapsed != false) search(value.text.trim(), null) },
-                        ),
-                    )
-                }
-                if (showSource && value.text.isEmpty()) {
-                    TextButton(
-                        onClick = {
-                            try {
-                                val clip = context.getSystemService(android.content.ClipboardManager::class.java).primaryClip
-                                val word = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()?.trim().orEmpty()
-                                if (word.isEmpty()) clipboardError = "剪贴板没有可粘贴的文字"
-                                else {
-                                    change(TextFieldValue(word, androidx.compose.ui.text.TextRange(word.length)))
-                                    search(word, null)
-                                }
-                            } catch (_: SecurityException) {
-                                clipboardError = "无法读取剪贴板，请重试或使用系统粘贴菜单"
-                            }
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                    ) {
-                        Text(prefs.tr("粘贴"), style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
-                    }
-                } else if (value.text.isNotEmpty()) {
-                    IconButton(onClick = { change(TextFieldValue()); clipboardError = null }) {
-                        Icon(painterResource(R.drawable.close_action), prefs.tr("清空"), Modifier.size(18.dp))
-                    }
-                }
+                Icon(painterResource(R.drawable.paste_action), prefs.tr("粘贴"),
+                    Modifier.size(20.dp), tint = colors.onSurfaceVariant)
+            }
+        } else if (value.text.isNotEmpty()) {
+            IconButton(onClick = { change(TextFieldValue()); clipboardError = null }) {
+                Icon(painterResource(R.drawable.close_action), prefs.tr("清空"), Modifier.size(18.dp))
             }
         }
-        if (largeFont) {
-            FilledTonalIconButton(
-                onClick = { search(value.text.trim(), null) },
-                modifier = Modifier.size(48.dp),
-            ) {
-                Icon(painterResource(R.drawable.search_action), prefs.tr("搜索"), Modifier.size(20.dp))
+        if (multilingualSearch != null) {
+            KeywordTranslationButton(value.text.trim(), prefs) {
+                focus.clearFocus()
+                multilingualSearch(it)
             }
-        } else {
-            FilledTonalButton(
-                onClick = { search(value.text.trim(), null) },
-                modifier = Modifier.heightIn(min = 48.dp),
-                shape = CircleShape,
-                contentPadding = PaddingValues(horizontal = 14.dp),
-            ) {
-                Text(
-                    text = prefs.tr("搜索"),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
+        }
+        if (multilingualSearch != null || showSource || value.text.isNotEmpty()) {
+            VerticalDivider(Modifier.height(20.dp), color = colors.outlineVariant)
+        }
+        IconButton(
+            enabled = value.composition?.collapsed != false,
+            onClick = { search(value.text.trim(), null) },
+        ) {
+            Icon(painterResource(R.drawable.search_action), prefs.tr("搜索"),
+                Modifier.size(22.dp), tint = colors.primary)
         }
     }
     clipboardError?.let {
@@ -308,12 +261,15 @@ internal fun SearchField(
             color = colors.error,
         )
     }
-    val rows = buildList {
-        for (index in 0 until if (showSource) 10 else 20) for (site in sites) {
-            results[site.key]?.getOrNull(index)?.let { if (size < 20) add(it) }
+    if (term == null || results.isEmpty()) return
+    val rows = buildList<Suggestion> {
+        val pages = sites.mapNotNull { results[it.key]?.takeIf { page -> page.isNotEmpty() } }
+        for (index in 0 until if (showSource) 10 else 20) for (page in pages) {
+            page.getOrNull(index)?.let { add(it) }
+            if (size == 20) return@buildList
         }
     }
-    if (term != null && rows.isNotEmpty()) LazyColumn(Modifier.heightIn(max = 224.dp)) {
+    if (rows.isNotEmpty()) LazyColumn(Modifier.heightIn(max = 224.dp)) {
         items(rows) { item ->
             ListItem(headlineContent = { Text(item.label) },
                 supportingContent = item.subtitle.takeIf(String::isNotEmpty)?.let { { Text(it) } },

@@ -95,6 +95,8 @@ private fun magnetHash(address:String):String {
     }
 }
 
+internal fun validMagnetCount(raw: String) = readMagnets(raw).size
+
 private fun readMagnets(raw:String):List<MetadataMagnet> {
     val list=JSONArray(raw)
     require(list.length()<=500)
@@ -246,17 +248,14 @@ internal fun MetadataPage(store:ProgressStore,prefs:ReaderPreferences,initialSou
     val selected=id
     BackHandler(selected!=null && results!=null){id=null}
     Column(Modifier.fillMaxSize()){
-        Row {
-            OutlinedTextField(query,{query=it},Modifier.weight(1f),singleLine=true,label={Text(prefs.tr("搜索作品资料"))},
-                keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={submit(query)}))
-            if(query.isNotEmpty() || selected!=null) TextButton(onClick={submit("")}){Text(prefs.tr("清空"))}
-        }
-        Row {
-            TextButton(enabled=query.isNotBlank(),onClick={submit(query)}){Text(prefs.tr("搜索"))}
+        ParkSearchInput(query, { if (it.isEmpty()) submit("") else query = it },
+            prefs.tr("搜索作品资料"), Modifier.padding(horizontal = ParkGap.page, vertical = 4.dp)) { submit(query) }
+        Row(Modifier.padding(horizontal = ParkGap.page)) {
+            if (query.isEmpty() && selected != null) ParkTool(prefs.tr("清空"), R.drawable.close_action) { submit("") }
             val options=sites.filter { r->r.optBoolean("metadataDetail") && (r.optString("key")==initialSource || r.optBoolean("metadataSearch")) &&
                 (r.optString("category")==category || category in r.optJSONArray("rankingCategories").strings())}
             if(options.size>1) Box {
-                TextButton(onClick={menu=true}){Text(prefs.tr("资料来源"))}
+                ParkMenuChip(prefs.tr("资料来源"), source != initialSource, { menu = true })
                 DropdownMenu(menu,{menu=false}) {for(row in options) DropdownMenuItem(text={Text(row.optString("name"))},onClick={
                     menu=false
                     val key=row.getString("key")

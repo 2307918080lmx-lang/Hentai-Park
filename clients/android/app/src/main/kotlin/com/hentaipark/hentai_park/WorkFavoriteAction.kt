@@ -17,13 +17,21 @@ internal fun WorkFavoriteAction(store: ProgressStore, prefs: ReaderPreferences, 
     summary: JSONObject, favorite: Boolean, catalog: List<JSONObject>, changed: (Boolean) -> Unit,
     navigate: (JSONObject) -> Unit, cancelled: () -> Unit = {}, trigger: @Composable (Boolean, () -> Unit) -> Unit) {
     val scope = rememberCoroutineScope()
+    val undo = LocalWorkUndo.current
     var saving by remember {mutableStateOf(false)}
     var saveFailed by remember {mutableStateOf(false)}
     var choosingCategory by rememberSaveable(source,id) { mutableStateOf(false) }
     var similarWork by rememberSaveable(source,id) { mutableStateOf<String?>(null) }
-    if (choosingCategory) FavoriteCategories(store,prefs,source,id,{choosingCategory=false;cancelled()},"收藏到") { categories ->
+    suspend fun save(categories: List<Long>? = null) {
         val snapshot = summary.toString()
-        changed(withContext(Dispatchers.IO) { store.favoriteWithCategories(source,snapshot,categories) })
+        val change = withContext(Dispatchers.IO) {
+            store.changeFavoriteWithUndo(source, snapshot, !favorite, categories)
+        }
+        undo.favorite(change)
+        changed(change.favorite)
+    }
+    if (choosingCategory) FavoriteCategories(store,prefs,source,id,{choosingCategory=false;cancelled()},"收藏到") { categories ->
+        save(categories)
         choosingCategory = false
         saveFailed = false
     }
@@ -41,7 +49,7 @@ internal fun WorkFavoriteAction(store: ProgressStore, prefs: ReaderPreferences, 
                         .put("id",match.id).put("title",match.title).toString()
                     !favorite && prefs.askCategory && withContext(Dispatchers.IO) { store.libraryCategories(null,null).isNotEmpty() } ->
                         choosingCategory = true
-                    else -> changed(withContext(Dispatchers.IO) { store.saveWorkSummary(source,snapshot.toString(),!favorite) })
+                    else -> save()
                 }
                 saveFailed = false
             } catch (cancel: CancellationException) { throw cancel }

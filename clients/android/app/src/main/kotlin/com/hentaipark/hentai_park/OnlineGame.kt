@@ -237,15 +237,15 @@ private fun GameBrowser(source:String,game:OnlineGame,prefs:ReaderPreferences,le
             })},contentAlignment=Alignment.Center){Text(label)}
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())){
-            TextButton(onClick=leave){Text(prefs.tr("返回"))}
-            TextButton(onClick={fullscreen=!fullscreen}){Text(prefs.tr(if(fullscreen)"退出全屏" else "全屏"))}
-            TextButton(enabled=activity!=null,onClick={
+            ParkBackButton(prefs, onClick = leave)
+            ParkTool(prefs.tr(if (fullscreen) "退出全屏" else "全屏")) { fullscreen = !fullscreen }
+            ParkTool(prefs.tr(if (landscape) "竖屏" else "横屏"), enabled = activity != null) {
                 keys.release();fullscreen=true
                 activity?.requestedOrientation=if(landscape)android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            }){Text(prefs.tr(if(landscape)"竖屏" else "横屏"))}
-            TextButton(onClick={keys.release();controls=!controls}){Text(prefs.tr(if(controls)"隐藏虚拟按键" else "显示虚拟按键"))}
+            }
+            ParkTool(prefs.tr(if (controls) "隐藏虚拟按键" else "显示虚拟按键")) { keys.release(); controls = !controls }
             Box{
-                TextButton(enabled=ready && !busy,onClick={menu=true}){Text(prefs.tr("游戏存档"))}
+                ParkTool(prefs.tr("游戏存档"), enabled = ready && !busy) { menu = true }
                 DropdownMenu(menu,{menu=false}){
                     DropdownMenuItem(text={Text(prefs.tr("导出游戏存档（仅 localStorage）"))},onClick={menu=false;export.launch("hentaipark-game-save.json")})
                     DropdownMenuItem(text={Text(prefs.tr("导入游戏存档（仅 localStorage）"))},onClick={menu=false;importFile.launch(arrayOf("application/json","text/plain"))})

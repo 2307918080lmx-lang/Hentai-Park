@@ -7,8 +7,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -47,12 +49,14 @@ internal fun SubscriptionSource(store:ProgressStore,prefs:ReaderPreferences,sour
     if(settings) { SourceOptions(source,prefs) { settings=false };return }
     target?.let { SubscriptionContent(store,prefs,JSONObject(it)) { target=null;revision++ };return }
     if(close!=null) BackHandler { close() }
-    LazyColumn(Modifier.fillMaxSize().systemBarsPadding().imePadding(),contentPadding=PaddingValues(16.dp),
+    LazyColumn(Modifier.fillMaxSize().systemBarsPadding().imePadding(),contentPadding=PaddingValues(start=16.dp,end=16.dp,bottom=16.dp),
         verticalArrangement=Arrangement.spacedBy(8.dp)) {
         item {
-            if(close!=null) TextButton(onClick=close) { Text(prefs.tr("返回")) }
-            Text(if(communities) prefs.tr("社群") else site.optString("name",source),style=MaterialTheme.typography.titleLarge)
-            TextButton(onClick={settings=true}) {Text(prefs.tr("账号与站点设置"))}
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                if(close!=null) ParkBackButton(prefs, onClick=close)
+                ParkBarTitle(if(communities) prefs.tr("社群") else site.optString("name",source))
+                IconButton(onClick={settings=true}) { Icon(painterResource(R.drawable.tune),prefs.tr("账号与站点设置")) }
+            }
             OutlinedTextField(input,{input=it;error=""},Modifier.fillMaxWidth(),enabled=!resolving,
                 singleLine=true,label={ Text(prefs.tr("订阅目标")) },
                 supportingText={spec?.optString(if(communities) "communityHint" else "hint")?.takeIf(String::isNotBlank)?.let { Text(prefs.tr(it)) }})
@@ -135,8 +139,9 @@ private fun JoinedTargetPicker(source:String,prefs:ReaderPreferences,communities
     val visible=rows.filter { (applied && filter.equals(query,true)) || it.optString("id").contains(filter,true) || it.optString("label").contains(filter,true) }
     AlertDialog(onDismissRequest=close,title={Text(prefs.tr("已加入或已关注"))},text={
         Column {
-            OutlinedTextField(input,{input=it},Modifier.fillMaxWidth(),singleLine=true,label={Text(prefs.tr("搜索"))})
-            TextButton(onClick={query=filter;cursor=null;next=null;revision++}) {Text(prefs.tr("搜索"))}
+            ParkSearchInput(input,{input=it},prefs.tr("搜索"),Modifier.fillMaxWidth()) {
+                query=filter;cursor=null;next=null;revision++
+            }
             LazyColumn(Modifier.weight(1f,false)) {
                 items(visible,key={it.getString("id")}) { t ->
                     val id=t.getString("id");val label=t.optString("label",id)

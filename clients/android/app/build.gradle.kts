@@ -22,6 +22,7 @@ val signingFile = repo.resolve("android/key.properties")
 
 android {
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -53,6 +54,13 @@ android {
         buildTypes.getByName("release").signingConfig = official
     }
     buildFeatures { compose = true }
+    if (providers.gradleProperty("parkSiteTests").orNull == "true") {
+        buildTypes.getByName("debug").applicationIdSuffix = ".sitetests"
+        sourceSets["debug"].apply {
+            kotlin.directories.add(repo.resolve("tests/android/src").path)
+            manifest.srcFile(repo.resolve("tests/android/AndroidManifest.xml"))
+        }
+    }
     sourceSets["main"].apply {
         kotlin.directories.add(generated.get().dir("kotlin").asFile.path)
         java.srcDir(secureStorage.get().dir("java"))
@@ -144,6 +152,7 @@ val packageContentAssets = tasks.register<Sync>("packageContentAssets") {
 tasks.named("preBuild") { dependsOn(buildCore,buildSourceAssets,prepareSecureStorage,packageContentAssets) }
 
 dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
     implementation("com.google.crypto.tink:tink-android:1.21.0")
     implementation(platform("androidx.compose:compose-bom:2025.10.01"))
     implementation("androidx.activity:activity-compose:1.11.0")

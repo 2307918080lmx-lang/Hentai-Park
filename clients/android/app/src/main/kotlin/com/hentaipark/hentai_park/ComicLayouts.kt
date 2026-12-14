@@ -15,12 +15,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import uniffi.park_ffi.ChapterImages
 import uniffi.park_ffi.Request
 
 internal data class ComicSpread(val first:Int, val last:Int, val half:Int = 0)
@@ -40,9 +42,10 @@ internal fun comicSpreads(aspects: List<Double>, dual:Boolean, cover:Boolean, sp
 }
 
 @Composable
-internal fun ComicStrip(pages:ChapterImages, aspects:List<Double>, initial:Int, first:Bitmap, prefs:ReaderPreferences,
+internal fun ComicStrip(pages:ComicPages, aspects:List<Double>, initial:Int, first:Bitmap, prefs:ReaderPreferences,
                        filter:androidx.compose.ui.graphics.ColorFilter?, scroll:LazyListState, canScroll:Boolean, retry:Int, commit:suspend (Int)->Unit, failed:()->Unit, end:@Composable ()->Unit) {
-    val ready=remember(pages){mutableStateMapOf<Int,Bitmap>()}
+    // 列表只跟踪哪些页已就绪，位图由单个列表项持有，避免每次解码完成时重组所有可见图片。
+    val ready=remember(pages){mutableStateMapOf<Int,Unit>()}
     val firstPage=remember(pages){Triple(initial,first,prefs.crop)}
     val currentCommit by rememberUpdatedState(commit)
     var userScrolled by remember(pages){mutableStateOf(false)}
@@ -68,18 +71,21 @@ internal fun ComicStrip(pages:ChapterImages, aspects:List<Double>, initial:Int, 
         items(aspects.size,key={it}) { index ->
             val request=remember(pages,index,retry){Request()}
             DisposableEffect(request){onDispose{request.cancel();request.close();ready.remove(index)}}
+            var decoded by remember(request){mutableStateOf<Bitmap?>(null)}
             var failure by remember(index,retry){mutableStateOf(false)}
             var refresh by remember(index){mutableIntStateOf(0)}
             LaunchedEffect(request,refresh,prefs.crop) {
                 try {
                     failure=false
-                    ready[index]=if (index==firstPage.first && firstPage.third==prefs.crop && refresh==0) firstPage.second else withContext(Dispatchers.IO) { decode(pages,index,prefs.crop,request) }
+                    val crop = prefs.crop
+                    decoded=if (index==firstPage.first && firstPage.third==crop && refresh==0) firstPage.second else withContext(Dispatchers.IO) { pages.read(index,crop,request) }
+                    ready[index]=Unit
                 } catch(e:CancellationException){throw e}
                 catch(_:Exception){failure=true}
             }
-            val image=ready[index]
+            val image=decoded
             if (image!=null) {
-                Image(image.asImageBitmap(),"${index+1} / ${aspects.size}",Modifier.fillMaxWidth().aspectRatio(image.width.toFloat()/image.height),contentScale=ContentScale.FillWidth,colorFilter=filter)
+                Image(remember(image){image.asImageBitmap()},"${index+1} / ${aspects.size}",Modifier.fillMaxWidth().aspectRatio(image.width.toFloat()/image.height),contentScale=ContentScale.FillWidth,colorFilter=filter)
             } else Box(Modifier.fillMaxWidth().aspectRatio(aspects[index].takeIf{it>0}?.toFloat() ?: .72f),contentAlignment=Alignment.Center) {
                 if(failure) Button(onClick={refresh++}){Text(prefs.tr("重试"))} else CircularProgressIndicator()
             }
@@ -112,14 +118,15 @@ internal fun ComicPagedImage(frame:ComicFrame,filter:ColorFilter?,animate:Boolea
                 }
             }
         }else{
-            val image=remember(f.image,spread.half){
-                val bitmap=f.image
-                if(spread.half==0 || bitmap.width<2)bitmap else {
-                    val mid=bitmap.width/2
-                    Bitmap.createBitmap(bitmap,if(spread.half<0)0 else mid,0,if(spread.half<0)mid else bitmap.width-mid,bitmap.height)
-                }
+            // 两个半页共用原图纹理，保留奇数宽度右侧的额外像素。
+            val painter=remember(f.image,spread.half){
+                val image=f.image.asImageBitmap()
+                val mid=image.width/2
+                val left=if(spread.half>0)mid else 0
+                val right=if(spread.half<0 && mid>0)mid else image.width
+                BitmapPainter(image,IntOffset(left,0),IntSize(right-left,image.height))
             }
-            Image(image.asImageBitmap(),"${f.page+1} / ${f.count}",Modifier.fillMaxSize(),contentScale=ContentScale.Fit,colorFilter=filter)
+            Image(painter,"${f.page+1} / ${f.count}",Modifier.fillMaxSize(),contentScale=ContentScale.Fit,colorFilter=filter)
         }
     }
 }

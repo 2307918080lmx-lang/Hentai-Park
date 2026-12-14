@@ -23,17 +23,31 @@ internal fun JSONObject.gameKey(): DownloadKey {
     return DownloadKey(item.getString("source"), item.getString("id"), getString("resourceId"), getString("channelId"))
 }
 
+internal fun JSONObject.isActiveDownload() = when (optString("status")) {
+    "queued", "running" -> true
+    else -> false
+}
+
 @Composable
 internal fun rememberGameQueue(store:ProgressStore,refresh:Int,observeTransfers:Boolean):State<Result<List<JSONObject>>?> {
     val stage by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
-    return produceState(null as Result<List<JSONObject>>?,store,refresh,DownloadChanges.revision,observeTransfers,stage) {
-        if (!stage.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return@produceState
+    val started = stage.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+    return produceState(null as Result<List<JSONObject>>?,store,refresh,DownloadChanges.revision,observeTransfers,started) {
+        if (!started) return@produceState
+        var previous: String? = null
         do {
-            val snapshot = try { Result.success(withContext(Dispatchers.IO) { JSONArray(store.gameDownloads()).objects() }) }
-                catch(e:CancellationException){throw e} catch(e:Exception){Result.failure(e)}
-            value=snapshot
-            val active=snapshot.getOrNull().orEmpty().any { it.optString("status") in setOf("queued","running") }
-            if (!observeTransfers || !active) break
+            // JSONObject 按引用比较。相同进度无需重新解析整份队列或触发书库重组。
+            val rows = try {
+                withContext(Dispatchers.IO) {
+                    val raw = store.gameDownloads()
+                    if (raw == previous) null else JSONArray(raw).objects().also { previous = raw }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { value = Result.failure(e); break }
+            if (rows != null) {
+                value = Result.success(rows)
+                if (!observeTransfers || rows.none { it.isActiveDownload() }) break
+            }
             delay(600)
         } while (true)
     }

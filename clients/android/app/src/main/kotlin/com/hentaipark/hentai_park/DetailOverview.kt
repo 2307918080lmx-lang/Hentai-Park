@@ -7,6 +7,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -17,13 +18,14 @@ import uniffi.park_ffi.SourceImages
 
 @Composable
 internal fun DetailOverview(item: JSONObject, preview: JSONObject?, site: JSONObject, images: SourceImages?,
-    prefs: ReaderPreferences, translating: Boolean, openSite: () -> Unit, actions: @Composable () -> Unit) {
+    prefs: ReaderPreferences, translating: Boolean, openSite: () -> Unit, origin: CoverOrigin? = null,
+    actions: @Composable () -> Unit) {
     val phone = LocalConfiguration.current.smallestScreenWidthDp < 600
     val title=item.optString("title")
     val address=item.optString("cover").ifBlank { preview?.optString("cover").orEmpty() }
     val kind=site.optString("type")
-    val aspect=item.optDouble("coverAspect",preview?.optDouble("coverAspect") ?: Double.NaN)
-        .takeIf { it.isFinite() && it>0 }?.toFloat() ?: if(kind=="video")16f/9 else .7f
+    val aspect = item.optDouble("coverAspect", preview?.optDouble("coverAspect") ?: Double.NaN)
+        .takeIf { it.isFinite() && it > 0 }?.toFloat() ?: if (kind == "video") 16f / 9f else .7f
     val metadata=buildList {
         item.optInt("pages").takeIf{it>0}?.let { add(prefs.tr("{count} 页", mapOf("count" to it.toString()))) }
         if (!phone) item.optString("workCode").takeIf(String::isNotBlank)?.let(::add)
@@ -36,10 +38,12 @@ internal fun DetailOverview(item: JSONObject, preview: JSONObject?, site: JSONOb
             val subtitle=item.optString("subtitle").ifBlank { preview?.optString("subtitle").orEmpty() }
             if(subtitle.isNotBlank() && subtitle!=title) RemoteText(subtitle,translating,prefs,MaterialTheme.typography.bodyMedium)
             val name=site.optString("name")
-            if(name.isNotBlank()) FilledTonalButton(onClick=openSite,contentPadding=PaddingValues(horizontal=12.dp,vertical=4.dp)) {
+            if(name.isNotBlank()) TextButton(onClick = openSite, contentPadding = PaddingValues(0.dp),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) {
                 SiteMark(site.optString("key"),site,prefs,18.dp)
                 Spacer(Modifier.width(6.dp))
-                Text(name,style=MaterialTheme.typography.labelMedium)
+                Text(name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge)
+                Icon(painterResource(R.drawable.settings_next), null, Modifier.size(18.dp))
             }
             val editions=item.optJSONArray("editions")?.let { rows ->
                 (0 until rows.length()).mapNotNull { i -> when(val value=rows.opt(i)) {
@@ -48,14 +52,18 @@ internal fun DetailOverview(item: JSONObject, preview: JSONObject?, site: JSONOb
                     else -> null
                 } }.filter(String::isNotBlank)
             }.orEmpty()
-            if(editions.isNotEmpty())Text(editions.joinToString(" · "),style=MaterialTheme.typography.bodySmall)
-            if(metadata.isNotEmpty())Text(metadata.joinToString(" · "),style=MaterialTheme.typography.bodySmall)
+            if(editions.isNotEmpty())Text(editions.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if(metadata.isNotEmpty())Text(metadata.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     val cover: @Composable (Modifier)->Unit = { modifier->
         val frame = modifier.aspectRatio(aspect).clip(MaterialTheme.shapes.small)
         if (address.isBlank()) CoverPlaceholder(kind, null, frame)
-        else OnlinePicture(images,address,title,prefs,cover=true,sourceBlurred=item.optBoolean("coverBlurred"),modifier=frame)
+        else OnlinePicture(images,address,title,prefs,cover=true,
+            sourceBlurred=item.optBoolean("coverBlurred") || preview?.optBoolean("coverBlurred") == true,
+            modifier=frame,origin=origin)
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val available=maxWidth

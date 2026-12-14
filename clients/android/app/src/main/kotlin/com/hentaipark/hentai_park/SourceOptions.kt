@@ -1,6 +1,7 @@
 package com.hentaipark.hentai_park
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -24,7 +25,8 @@ import uniffi.park_ffi.SiteAccount
 private fun JSONObject.settingChoices() = (optJSONArray("values") ?: optJSONArray("options")).objects()
 
 @Composable
-internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()->Unit)?=null,promptManaged:Boolean=false,openLogin:Boolean=false,disabled:Boolean=false,leave:()->Unit){
+internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()->Unit)?=null,promptManaged:Boolean=false,
+    openLogin:Boolean=false,disabled:Boolean=false,onSourceChanged:()->Unit={},leave:()->Unit){
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
     var manifest by remember {mutableStateOf<JSONObject?>(null)}
@@ -63,13 +65,17 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
             val result=sourceCall(context,prefs.proxy){s,r->
                 if(disabled) s.setPluginOption(source,key,encoded,r) else s.setSourceOption(source,key,encoded,r)
             }
+            onSourceChanged()
             options=JSONObject(result)
         }
     }
     fun changeManaged(enabled:Boolean){
         confirmManaged=false
         perform {
-            try { sourceCall(context,prefs.proxy){s,r->s.setManagedAccount(source,enabled,r)} }
+            try {
+                sourceCall(context,prefs.proxy){s,r->s.setManagedAccount(source,enabled,r)}
+                onSourceChanged()
+            }
             finally { refreshAccount() }
         }
     }
@@ -114,25 +120,27 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
     DisposableEffect(copy){onDispose{copy.close()}}
     fun label(s:String)=copy.text(s,emptyMap())
     BackHandler(onBack=leave)
-    Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement=Arrangement.spacedBy(8.dp)){
-        TextButton(onClick=leave){Text(prefs.tr("返回"))}
-        Text(manifest?.optString("name") ?: source,style=MaterialTheme.typography.headlineSmall)
+    SettingsScrollPage(prefs, manifest?.optString("name") ?: source, leave) {
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let{Failure(it,prefs::tr){if(!busy)retry++}}
         manifest?.let { site->
             val homepage=site.optString("homepage")
             if(runCatching {allowedSiteDocument(java.net.URI(homepage),site)}.getOrDefault(false)) {
-                TextButton(enabled=!busy,onClick={
-                    try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(homepage))) }
-                    catch (_:android.content.ActivityNotFoundException) { error="无法打开原站，请稍后重试" }
-                    catch (_:SecurityException) { error="无法打开原站，请稍后重试" }
-                }) { Text(prefs.tr("打开原站")) }
-                if(!disabled) TextButton(enabled=!busy,onClick={webLogin=false;document=homepage}){Text(prefs.tr("站点主页"))}
-                if(!disabled && site.optJSONObject("account")==null) TextButton(onClick={
-                    try{context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(homepage)))}
-                    catch(_:android.content.ActivityNotFoundException){error="无法打开链接"}
-                }){Text(prefs.tr("登录"))}
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ParkTool(prefs.tr("打开原站"), R.drawable.open_external, !busy) {
+                        try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(homepage))) }
+                        catch (_:android.content.ActivityNotFoundException) { error="无法打开原站，请稍后重试" }
+                        catch (_:SecurityException) { error="无法打开原站，请稍后重试" }
+                    }
+                    if (!disabled) ParkTool(prefs.tr("站点主页"), R.drawable.nav_discovery, !busy) {
+                        webLogin = false
+                        document = homepage
+                    }
+                    if (!disabled && site.optJSONObject("account") == null) ParkTool(prefs.tr("登录"), R.drawable.nav_account) {
+                        try{context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(homepage)))}
+                        catch(_:android.content.ActivityNotFoundException){error="无法打开链接"}
+                    }
+                }
             }
         }
         if(!disabled) manifest?.optJSONObject("account")?.let{account->
@@ -143,6 +151,7 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
                 Text(state?.name?.takeIf{it.isNotBlank()} ?: prefs.tr("已登录"))
                 OutlinedButton(enabled=!busy,onClick={perform{
                     sourceCall(context,prefs.proxy){s,r->s.signOut(source,r)}
+                    onSourceChanged()
                     state=null
                     refreshAccount()
                 }}){Text(prefs.tr("退出"))}
@@ -154,8 +163,13 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
             }else if(fields.isNotEmpty() || account.optString("loginUrl").isNotBlank()){
                 val loginUrl=account.optString("loginUrl")
                 Text(prefs.tr("登录信息会发送给原站，登录会话会保存在本机。"))
-                if(loginUrl.isNotBlank()) OutlinedButton(enabled=!busy,onClick={webLogin=true;document=loginUrl}){Text(prefs.tr("网页登录"))}
-                if(fields.isNotEmpty()) OutlinedButton(enabled=!busy,onClick={signing=true}){Text(prefs.tr("登录"))}
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if(loginUrl.isNotBlank()) ParkTool(prefs.tr("网页登录"), R.drawable.settings_network, !busy) {
+                        webLogin=true
+                        document=loginUrl
+                    }
+                    if(fields.isNotEmpty()) ParkTool(prefs.tr("登录"), R.drawable.nav_account, !busy) { signing = true }
+                }
             }
         }
         val specs=manifest?.optJSONArray("settings").objects()
@@ -177,7 +191,10 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
                     type=="select"->spec.settingChoices().find{it.opt("value")==value}?.optString("label")?.let(::label).orEmpty()
                     else->value?.takeUnless{it==JSONObject.NULL}?.toString().orEmpty()
                 }
-                OutlinedButton(enabled=!busy,onClick={edit=spec}){Text(listOf(title,current).filter{it.isNotBlank()}.joinToString(" · "))}
+                ListItem(headlineContent = { Text(title) },
+                    supportingContent = current.takeIf(String::isNotBlank)?.let { { Text(it) } },
+                    trailingContent = { SettingChevron() },
+                    modifier = Modifier.clickable(enabled = !busy) { edit = spec })
             }
         }
         PluginMaintenance(source,prefs,leave){retry++}

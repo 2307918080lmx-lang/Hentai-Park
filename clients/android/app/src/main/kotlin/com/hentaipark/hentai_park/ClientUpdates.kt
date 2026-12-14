@@ -91,7 +91,7 @@ internal fun ClientUpdates(prefs:ReaderPreferences,manual:Int,check:AppUpdateChe
     LaunchedEffect(Unit) {
         if (prefs.incognito || !prefs.autoSourceUpdates) return@LaunchedEffect
         try {
-            sourceCall(context, prefs.proxy) { service, request -> service.checkPluginUpdates(request) }.use { changes ->
+            sourceCall(context, prefs.proxy) { service, request -> service.checkAllPluginUpdates(current,request) }.use { changes ->
                 clearPending()
                 pending = changes.items().filter { change ->
                     val entry = JSONObject(change.description()).optJSONObject("entry")
@@ -139,7 +139,7 @@ internal fun ClientUpdates(prefs:ReaderPreferences,manual:Int,check:AppUpdateChe
         var saveFailed by remember(pending) { mutableStateOf(false) }
         AlertDialog(onDismissRequest={if (!saving) clearPending()},title={Text(prefs.copy.text("发现 {count} 个插件更新",mapOf("count" to pending.size.toString())))},
             text={Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(prefs.tr("确认后下载并安装以下官方插件，保留登录状态与设置。"))
+                Text(prefs.tr("确认前请核对插件来源和版本。"))
                 if (updates.isNotEmpty()) TextButton(enabled=!saving,onClick={
                     saving = true
                     scope.launch {

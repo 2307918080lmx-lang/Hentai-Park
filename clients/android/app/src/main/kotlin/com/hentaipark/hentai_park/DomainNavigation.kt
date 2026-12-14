@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -24,6 +25,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -46,7 +48,6 @@ internal fun activeScopeFilterText(prefs: ReaderPreferences): String = buildList
     if (prefs.homeMedia != "all") add(prefs.tr(mediaLabels.getValue(prefs.homeMedia)))
 }.joinToString(" · ")
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun HomeBar(
     prefs: ReaderPreferences,
@@ -55,7 +56,9 @@ internal fun HomeBar(
     onReverseSearch: () -> Unit,
     onSearch: () -> Unit,
     onOpenScope: () -> Unit,
-    onAllSites: () -> Unit,
+    onSubscriptions: () -> Unit,
+    onAllSites: (() -> Unit)?,
+    onHistory: () -> Unit,
     onTranslate: () -> Unit,
     showBlocked: Boolean,
     onToggleBlocked: () -> Unit,
@@ -65,26 +68,24 @@ internal fun HomeBar(
     var menuExpanded by remember { mutableStateOf(false) }
     val activeScope = activeScopeFilterText(prefs)
     val density = LocalDensity.current
-    val compactTop = density.fontScale <= 1.25f
+    val measure = rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.labelLarge
+    val subscriptions = prefs.tr("订阅")
+    val brandWidth = with(density) { measure.measure("HentaiPark", labelStyle).size.width.toDp() } + 16.dp
+    val subscriptionWidth = with(density) { measure.measure(subscriptions, labelStyle).size.width.toDp() } + 40.dp
 
-    Surface(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = ParkGap.page, vertical = ParkGap.xs),
-        shape = RoundedCornerShape(24.dp),
-        color = colors.surfaceContainerLow,
-        border = BorderStroke(0.8.dp, colors.outlineVariant),
+            .padding(start = ParkGap.page, end = 8.dp),
     ) {
-        FlowRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.Center,
-        ) {
+        val showShortcuts = maxWidth >= brandWidth + 240.dp
+        val showSubscriptionLabel = maxWidth >= brandWidth + subscriptionWidth + (if (showShortcuts) 192.dp else 96.dp)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
-                    .heightIn(min = if (compactTop) 44.dp else 48.dp)
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .clickable(
                         role = Role.Button,
@@ -96,100 +97,128 @@ internal fun HomeBar(
             ) {
                 Text(
                     text = "HentaiPark",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontFamily = FontFamily.Serif,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     softWrap = false,
-                    color = colors.onSurface,
+                    overflow = TextOverflow.Ellipsis,
+                    color = colors.onSurfaceVariant,
                 )
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(0.dp),
-            ) {
-                IconButton(onClick = onRankings) {
+            if (showSubscriptionLabel) {
+                TextButton(
+                    onClick = onSubscriptions,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    contentPadding = PaddingValues(horizontal = ParkGap.s),
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurfaceVariant),
+                ) {
+                    Icon(painterResource(R.drawable.subscription_alert), null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(ParkGap.xs))
+                    Text(subscriptions, style = labelStyle, maxLines = 1)
+                }
+            } else {
+                IconButton(onClick = onSubscriptions) {
+                    Icon(painterResource(R.drawable.subscription_alert), subscriptions, Modifier.size(20.dp),
+                        tint = colors.onSurfaceVariant)
+                }
+            }
+            if (showShortcuts) IconButton(onClick = onRankings) {
+                Icon(
+                    painterResource(R.drawable.ranking_action),
+                    contentDescription = prefs.tr("排行"),
+                    modifier = Modifier.size(20.dp),
+                    tint = colors.onSurfaceVariant,
+                )
+            }
+            if (showShortcuts) IconButton(onClick = onReverseSearch) {
+                Icon(
+                    painterResource(R.drawable.image_search_action),
+                    contentDescription = prefs.tr("搜图"),
+                    modifier = Modifier.size(20.dp),
+                    tint = colors.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = onSearch) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .background(colors.surfaceContainer, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Icon(
-                        painterResource(R.drawable.ranking_action),
-                        contentDescription = prefs.tr("排行"),
+                        painterResource(R.drawable.search_action),
+                        contentDescription = prefs.tr("搜索"),
+                        modifier = Modifier.size(18.dp),
+                        tint = colors.onSurface,
+                    )
+                }
+            }
+            Box {
+                IconButton(onClick = { menuExpanded = true }) {
+                    Icon(
+                        painterResource(R.drawable.more_action),
+                        contentDescription = prefs.tr("更多"),
                         modifier = Modifier.size(20.dp),
                         tint = colors.onSurfaceVariant,
                     )
                 }
-                IconButton(onClick = onReverseSearch) {
-                    Icon(
-                        painterResource(R.drawable.image_search_action),
-                        contentDescription = prefs.tr("搜图"),
-                        modifier = Modifier.size(20.dp),
-                        tint = colors.onSurfaceVariant,
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    if (!showShortcuts) {
+                        DropdownMenuItem(
+                            text = { Text(prefs.tr("排行")) },
+                            leadingIcon = { Icon(painterResource(R.drawable.ranking_action), null) },
+                            onClick = { menuExpanded = false; onRankings() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(prefs.tr("搜图")) },
+                            leadingIcon = { Icon(painterResource(R.drawable.image_search_action), null) },
+                            onClick = { menuExpanded = false; onReverseSearch() },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (activeScope.isEmpty()) prefs.tr("筛选")
+                                else "${prefs.tr("筛选")} · $activeScope",
+                            )
+                        },
+                        leadingIcon = { Icon(painterResource(R.drawable.tune), null, Modifier.size(20.dp)) },
+                        onClick = { menuExpanded = false; onOpenScope() },
                     )
-                }
-                IconButton(onClick = onSearch) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .background(colors.secondaryContainer, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painterResource(R.drawable.search_action),
-                            contentDescription = prefs.tr("搜索"),
-                            modifier = Modifier.size(18.dp),
-                            tint = colors.onSecondaryContainer,
-                        )
-                    }
-                }
-                Box {
-                    IconButton(onClick = { menuExpanded = true }) {
-                        Icon(
-                            painterResource(R.drawable.more_action),
-                            contentDescription = prefs.tr("更多"),
-                            modifier = Modifier.size(20.dp),
-                            tint = colors.onSurfaceVariant,
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false },
-                    ) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (activeScope.isEmpty()) prefs.tr("筛选")
-                                    else "${prefs.tr("筛选")} · $activeScope",
-                                )
-                            },
-                            leadingIcon = { Icon(painterResource(R.drawable.tune), null, Modifier.size(20.dp)) },
-                            onClick = { menuExpanded = false; onOpenScope() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(prefs.tr("全部站点")) },
-                            leadingIcon = { Icon(painterResource(R.drawable.nav_discovery), null, Modifier.size(20.dp)) },
-                            onClick = { menuExpanded = false; onAllSites() },
-                        )
-                        HorizontalDivider(color = colors.outlineVariant)
-                        DropdownMenuItem(
-                            text = { Text(prefs.tr("内容翻译")) },
-                            leadingIcon = { Icon(painterResource(R.drawable.translate_action), null, Modifier.size(20.dp)) },
-                            onClick = { menuExpanded = false; onTranslate() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(prefs.tr(if (showBlocked) "隐藏已屏蔽内容" else "显示已屏蔽内容")) },
-                            leadingIcon = {
-                                Icon(
-                                    painterResource(if (showBlocked) R.drawable.visibility_off else R.drawable.visibility),
-                                    null,
-                                    Modifier.size(20.dp),
-                                )
-                            },
-                            onClick = { menuExpanded = false; onToggleBlocked() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(prefs.tr("酒馆")) },
-                            leadingIcon = { Icon(painterResource(R.drawable.settings_read), null, Modifier.size(20.dp)) },
-                            onClick = { menuExpanded = false; onTavern() },
-                        )
-                    }
+                    if (onAllSites != null) DropdownMenuItem(
+                        text = { Text(prefs.tr("全部站点")) },
+                        leadingIcon = { Icon(painterResource(R.drawable.nav_discovery), null, Modifier.size(20.dp)) },
+                        onClick = { menuExpanded = false; onAllSites() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(prefs.tr("浏览历史")) },
+                        leadingIcon = { Icon(painterResource(R.drawable.restore_order), null, Modifier.size(20.dp)) },
+                        onClick = { menuExpanded = false; onHistory() },
+                    )
+                    HorizontalDivider(color = colors.outlineVariant)
+                    DropdownMenuItem(
+                        text = { Text(prefs.tr("内容翻译")) },
+                        leadingIcon = { Icon(painterResource(R.drawable.translate_action), null, Modifier.size(20.dp)) },
+                        onClick = { menuExpanded = false; onTranslate() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(prefs.tr(if (showBlocked) "隐藏已屏蔽内容" else "显示已屏蔽内容")) },
+                        leadingIcon = {
+                            Icon(
+                                painterResource(if (showBlocked) R.drawable.visibility_off else R.drawable.visibility),
+                                null,
+                                Modifier.size(20.dp),
+                            )
+                        },
+                        onClick = { menuExpanded = false; onToggleBlocked() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(prefs.tr("酒馆")) },
+                        leadingIcon = { Icon(painterResource(R.drawable.settings_read), null, Modifier.size(20.dp)) },
+                        onClick = { menuExpanded = false; onTavern() },
+                    )
                 }
             }
         }
@@ -200,63 +229,71 @@ internal fun HomeBar(
 internal fun DomainLinks(
     prefs: ReaderPreferences,
     current: String,
-    subscriptions: () -> Unit,
-    allSites: () -> Unit,
+    openScope: () -> Unit,
+    openAllSites: () -> Unit,
+    select: (String) -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val maxLinkWidth = maxWidth * 0.4f
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            DomainTabs(prefs, current, openScope, select, Modifier.weight(1f))
+            if (current.isEmpty()) {
+                VerticalDivider(Modifier.height(20.dp))
+                TextButton(
+                    onClick = openAllSites,
+                    modifier = Modifier.heightIn(min = 48.dp).widthIn(max = maxLinkWidth),
+                    contentPadding = PaddingValues(start = 10.dp, end = ParkGap.m),
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+                ) {
+                    Text(prefs.tr("全部站点"), Modifier.weight(1f, fill = false),
+                        style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Icon(painterResource(R.drawable.settings_next), null, Modifier.size(16.dp))
+                }
+            }
+        }
+    }
+    HorizontalDivider(Modifier.padding(horizontal = ParkGap.page), color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+@Composable
+private fun DomainTabs(
+    prefs: ReaderPreferences,
+    current: String,
     openScope: () -> Unit,
     select: (String) -> Unit,
+    modifier: Modifier,
 ) {
     val domains = prefs.homeDomains
     val row = rememberLazyListState()
     LaunchedEffect(current, domains) {
-        val index = if (current.isEmpty()) 3 else domains.indexOf(current).let { if (it >= 0) it + 4 else 3 }
-        if (row.layoutInfo.visibleItemsInfo.none { it.index == index }) row.scrollToItem(index)
+        val index = if (current.isEmpty()) 0 else domains.indexOf(current) + 1
+        val layout = row.layoutInfo
+        val selected = layout.visibleItemsInfo.firstOrNull { it.index == index }
+        if (selected == null || selected.offset < layout.viewportStartOffset ||
+            selected.offset + selected.size > layout.viewportEndOffset) {
+            row.scrollToItem(index)
+        }
     }
     LazyRow(
         state = row,
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = ParkGap.page, vertical = 2.dp),
+        modifier = modifier.selectableGroup().padding(start = ParkGap.page, end = if (current.isEmpty()) ParkGap.s else ParkGap.page),
         horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        item(key = "subscriptions") {
-            ParkCapsuleChip(
-                label = prefs.tr("订阅"),
-                selected = false,
-                onClick = subscriptions,
-                isTab = false,
-            )
-        }
-        item(key = "all-sites") {
-            ParkCapsuleChip(
-                label = prefs.tr("全部站点"),
-                selected = false,
-                onClick = allSites,
-                isTab = false,
-            )
-        }
-        item(key = "links-divider") {
-            VerticalDivider(
-                modifier = Modifier.height(18.dp),
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant,
-            )
-        }
         item(key = "overview-all") {
-            ParkCapsuleChip(
+            ParkTab(
                 label = prefs.tr("全部"),
                 selected = current.isEmpty(),
                 onClick = { select("") },
                 onLongClick = openScope,
-                isTab = true,
             )
         }
         items(domains, key = { it }) { id ->
-            ParkCapsuleChip(
+            ParkTab(
                 label = prefs.tr(domainNames[id] ?: id),
                 selected = current == id,
                 onClick = { select(id) },
                 onLongClick = openScope,
-                isTab = true,
             )
         }
     }

@@ -1,6 +1,7 @@
 package com.hentaipark.hentai_park
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -24,62 +25,88 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import uniffi.park_ffi.LibraryWork
 import uniffi.park_ffi.ProgressStore
-import uniffi.park_ffi.SourceImages
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.TextButton
 import uniffi.park_ffi.ChapterKey
-import uniffi.park_ffi.Request
 
 @Composable
 internal fun LibraryCover(store: ProgressStore, row: LibraryWork, prefs: ReaderPreferences, modifier: Modifier, description: String? = null,
                           subduedPlaceholder: Boolean = false) {
     val context = LocalContext.current
-    var images by remember(row.source, row.workId) { mutableStateOf<SourceImages?>(null) }
-    var url by remember(row.source, row.workId) { mutableStateOf("") }
-    var blurred by remember(row.source, row.workId) { mutableStateOf(false) }
-    var localCover by remember(row.source,row.workId,row.downloaded) { mutableStateOf<android.graphics.Bitmap?>(null) }
-    LaunchedEffect(store, row.source, row.workId, row.downloaded, prefs.proxy, prefs.dataSaver) {
-        if (prefs.dataSaver && row.source!="local") return@LaunchedEffect
-        var owned: SourceImages? = null
+    val memory = LocalDecodedCovers.current
+    val proxy = prefs.proxy
+    val saving = prefs.dataSaver
+    val source = row.source
+    val id = row.workId
+    var attempt by remember(source, id) { mutableIntStateOf(0) }
+    var pending by remember(source, id, attempt) { mutableStateOf(false) }
+    var failed by remember(source, id, attempt) { mutableStateOf(false) }
+    var image by remember(source, id, row.downloaded, proxy, saving, attempt) {
+        mutableStateOf<Pair<CoverLoad, Boolean>?>(null)
+    }
+    LaunchedEffect(store, source, id, row.downloaded, proxy, saving, attempt) {
+        failed = false
+        pending = false
+        if (saving && source != "local") return@LaunchedEffect
         try {
-            val work = withContext(Dispatchers.IO) { store.storedWork(row.source, row.workId)?.let(::JSONObject) }
+            val work = withContext(Dispatchers.IO) { store.storedWork(source, id)?.let(::JSONObject) }
             val cover = work?.optString("cover").orEmpty()
-            blurred = work?.optBoolean("coverBlurred") == true
-            if (row.source=="local" && row.downloaded && cover.startsWith("file:") && row.media=="comic") {
-                val chapter=row.chapters.firstOrNull() ?: return@LaunchedEffect
-                localCover=withContext(Dispatchers.IO) {
-                    store.chapterImages(ChapterKey(row.source,row.workId,chapter.id),context.cacheDir.path).use { pages ->
-                        Request().use { request -> pages.image(0,false,false,request).use { asset -> readBitmap(asset.path(),400_000L) } }
+            val blurred = work?.optBoolean("coverBlurred") == true
+            if (source == "local" && row.downloaded && cover.startsWith("file:") && row.media == "comic") {
+                val chapter = row.chapters.firstOrNull() ?: return@LaunchedEffect
+                val bitmap = nativeRequest { request ->
+                    store.chapterImages(ChapterKey(source,id,chapter.id),context.cacheDir.path).use { pages ->
+                        pages.image(0,false,false,request).use { asset -> readBitmap(asset.path(),400_000L) }
                     }
                 }
+                if (bitmap != null) image = CoverLoad(bitmap, true) to blurred
                 return@LaunchedEffect
             }
-            if (prefs.dataSaver || !cover.startsWith("https://")) return@LaunchedEffect
-            receiveHandle(context, prefs.proxy, { service, request -> service.sourceImages(row.source, store, request) }) {
-                owned = it
-                url = cover
-                images = it
+            if (saving || !cover.startsWith("https://")) return@LaunchedEffect
+            // 每次先按当前站点授权。网络与解码在同一个请求内完成，无需保留每行的原生加载器。
+            pending = true
+            val loaded = sourceCall(context, proxy) { service, request ->
+                service.sourceImages(source, store, request).use { loader ->
+                    try {
+                        loader.load(cover, request).use { asset ->
+                            val path = asset.path()
+                            fun decode() = readBitmap(path) ?: run { asset.invalidate(); throw java.io.IOException() }
+                            memory?.load(CoverKey(source, "", cover), null, loader, path, ::decode)
+                                ?: CoverLoad(decode(), false)
+                        }
+                    } catch (cancel: CancellationException) { throw cancel }
+                    catch (_: Exception) { null }
+                }
             }
-            awaitCancellation()
+            if (loaded == null) failed = true else image = loaded to blurred
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             // 未安装或已停用的源仍保留书库条目与详情入口。
         } finally {
-            if (images === owned) images = null
-            owned?.close()
+            pending = false
         }
     }
-    Box(modifier.clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.surfaceContainerHighest),
+    val shape = RoundedCornerShape(ParkRadii.small)
+    Box(modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceContainer)
+        .border(coverBorderStroke(MaterialTheme.colorScheme), shape),
         contentAlignment = Alignment.Center) {
-        val local=localCover
-        if (local!=null) CoverPicture(local,description ?: row.title,when { prefs.blurCovers->14.dp; blurred->6.dp; else->0.dp })
-        else if (images != null) OnlinePicture(images, url, description ?: row.title, prefs, cover = true, sourceBlurred = blurred,
-            modifier = Modifier.fillMaxSize())
-        else CoverPlaceholder(row.media, description, Modifier.fillMaxSize(), subduedPlaceholder)
+        val loaded = image
+        when {
+            loaded != null -> LoadedCover(loaded.first.bitmap, description ?: row.title, prefs, loaded.second, loaded.first.reused)
+            failed -> TextButton(onClick = { attempt++ }) { Text(prefs.tr("重试")) }
+            pending -> {
+                val show by produceState(false) { delay(150); value = true }
+                if (show) CircularProgressIndicator(Modifier.size(24.dp))
+                else CoverPlaceholder(row.media, description, Modifier.fillMaxSize(), subduedPlaceholder)
+            }
+            else -> CoverPlaceholder(row.media, description, Modifier.fillMaxSize(), subduedPlaceholder)
+        }
     }
 }
 

@@ -81,12 +81,13 @@ internal fun DownloadChapterPicker(store: ProgressStore, work: LibraryWork, pref
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(prefs.tr(if (work.media == "video") "下载的分集" else "下载的章节"),
-                    Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = { confirm = true }, enabled = selection.isNotEmpty() && !deleting && pending == null) {
-                    Text(prefs.tr("删除 {value0}", mapOf("value0" to selection.size.toString())))
+                ParkBarTitle(prefs.tr(if (work.media == "video") "下载的分集" else "下载的章节"))
+                ParkTool(prefs.tr("删除 {value0}", mapOf("value0" to selection.size.toString())), R.drawable.delete_action,
+                    enabled = selection.isNotEmpty() && !deleting && pending == null) {
+                    confirm = true
                 }
             }
+            HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
             failure?.let { message ->
                 Text(prefs.tr(message), color = MaterialTheme.colorScheme.error)
                 if (chapters == null) TextButton(onClick = { attempt++ }) { Text(prefs.tr("重试")) }
@@ -147,25 +148,29 @@ internal fun DownloadActions(store: ProgressStore, work: LibraryWork, prefs: Rea
     val pending = work.pendingDeletion
     if (pending == null && work.downloadStatus in listOf(0,1,2,4)) {
         val running = work.downloadStatus in listOf(0,1)
-        Row(Modifier.padding(horizontal = 12.dp)) {
+        Row(Modifier.padding(horizontal = 16.dp),verticalAlignment = Alignment.CenterVertically) {
             Text(prefs.tr(when(work.downloadStatus) { 1 -> "正在下载"; 2 -> "已暂停"; 4 -> "下载失败"; else -> "等待下载" }), Modifier.weight(1f))
-            TextButton(onClick = {
+            ParkTool(prefs.tr(if (running) "暂停" else "继续"), if (running) R.drawable.pause_action else R.drawable.play_action) {
                 busy = true
                 scope.launch {
                     try { withContext(Dispatchers.IO) { store.setDownloadQueued(work.source,work.workId,!running) }; changed(false) }
                     catch (_: StorageException) { changed(false) }
                     finally { busy = false }
                 }
-            }) { Text(prefs.tr(if (running) "暂停" else "继续")) }
+            }
         }
     }
     if (pending != null || failed) {
-        Row(Modifier.padding(horizontal = 12.dp)) {
-            Text(prefs.tr("删除失败，请重试"), Modifier.weight(1f))
+        Row(Modifier.padding(horizontal = 16.dp),verticalAlignment = Alignment.CenterVertically) {
+            Text(prefs.tr("删除失败，请重试"), Modifier.weight(1f), color=MaterialTheme.colorScheme.error)
             TextButton(onClick = { if (pending != null) remove(pending) else choosing = true }) { Text(prefs.tr("重试")) }
         }
     } else {
-        TextButton(onClick = { if (work.chapters.size > 1) choosing = true else confirming = emptyList() }) { Text(prefs.tr("删除")) }
+        Box(Modifier.padding(horizontal=16.dp)) {
+            ParkTool(prefs.tr("删除"), R.drawable.delete_action) {
+                if (work.chapters.size > 1) choosing = true else confirming = emptyList()
+            }
+        }
     }
     if (choosing) AlertDialog(onDismissRequest = { choosing = false }, title = { Text(prefs.tr("删除下载？")) },
         text = { LazyColumn {

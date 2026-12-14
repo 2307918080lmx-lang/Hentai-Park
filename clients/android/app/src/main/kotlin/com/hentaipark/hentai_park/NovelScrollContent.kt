@@ -23,8 +23,11 @@ private fun scrollSegments(text: String): List<Int> = buildList {
     add(0)
     while (last() + 1500 < text.length) {
         val limit = text.safeOffset(last() + 1500)
-        val paragraph = text.lastIndexOf("\n\n", limit - 2)
-        add(if (paragraph >= last() + 500) paragraph + 2 else limit)
+        // 每段只在自己的候选范围内回查，无空行的长章也无需反复扫描到章首。
+        val earliest = last() + 500
+        var paragraph = limit - 2
+        while (paragraph >= earliest && (text[paragraph] != '\n' || text[paragraph + 1] != '\n')) paragraph--
+        add(if (paragraph >= earliest) paragraph + 2 else limit)
     }
 }
 

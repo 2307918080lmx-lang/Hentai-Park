@@ -704,6 +704,8 @@ mod browser_tests {
                 }))
             }
         }
+        // 写入演示 Cookie 前独立初始化测试密钥，避免依赖其他测试的执行顺序。
+        park_storage::privacy::install(vec![7; 32]).unwrap();
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("settings.json"), json!({"adultConfirmed": true}).to_string()).unwrap();
         let sessions = Sessions::new(root.path());

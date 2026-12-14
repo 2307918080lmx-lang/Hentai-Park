@@ -643,8 +643,8 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
       return JSON.stringify({status, url:location.href, confirmationRequired, _hiddenGate,
         headers:{'content-type':'text/html; charset=utf-8'},bodyBase64:btoa(chunks.join(''))});
       """#
-    webView.callAsyncJavaScript(script, arguments: ["status": status, "payload": job.payload],
-                                in: nil, in: .defaultClient) { [weak self] result in
+    view.callAsyncJavaScript(script, arguments: ["status": status, "payload": job.payload],
+                             in: nil, in: .defaultClient) { [weak self] result in
       guard let self, !self.closed, self.generation == version, self.queue.first?.id == job.id else { return }
       if let raw = try? result.get() as? String {
         let loading = raw == "LOADING"

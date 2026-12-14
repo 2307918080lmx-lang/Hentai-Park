@@ -16,8 +16,76 @@ import {GameTransfers,type GameFileTicket} from './game-transfers.js';
 import {GameSessions} from './game-sessions.js';
 import {join,resolve} from 'node:path';
 import {once} from 'node:events';
+import {fromRandomAccessReaderPromise,RandomAccessReader} from 'yauzl';
+import {mkdtemp,open,rm,writeFile,type FileHandle} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {crc32} from 'node:zlib';
 type Row=Record<string,unknown>;
 const LIMIT=12*1024*1024;
+const CHARX_LIMIT = 192 * 1024 * 1024;
+// CHARX can start with a JPEG cover. ZIP offsets then count from the
+// first local file header, while the directory ends just before the footer.
+async function zipOffset(file: FileHandle, size: number) {
+  const tail = Buffer.alloc(Math.min(size, 65535 + 22));
+  const start = size - tail.length;
+  if ((await file.read(tail, 0, tail.length, start)).bytesRead !== tail.length) throw contentError();
+  for (let i = tail.length - 22; i >= 0; i--) {
+    if (tail.readUInt32LE(i) !== 0x06054b50 || i + 22 + tail.readUInt16LE(i + 20) !== tail.length) continue;
+    const offset = start + i - tail.readUInt32LE(i + 12) - tail.readUInt32LE(i + 16);
+    if (offset <= 0) return 0;
+    const header = Buffer.alloc(4);
+    await file.read(header, 0, 4, offset);
+    if (header.readUInt32LE() !== 0x04034b50) throw contentError();
+    return offset;
+  }
+  throw contentError();
+}
+class CardReader extends RandomAccessReader {
+  constructor(private readonly file: FileHandle, private readonly base: number) { super(); }
+  override _readStreamForRange(start: number, end: number) {
+    return this.file.createReadStream({start: this.base + start, end: this.base + end - 1, autoClose: false});
+  }
+  override read(buffer: Buffer, offset: number, length: number, position: number, done: (err: Error | null) => void) {
+    this.file.read(buffer, offset, length, this.base + position).then(
+      result => done(result.bytesRead === length ? null : contentError()), done);
+  }
+}
+async function readCharx(path: string, signal?: AbortSignal): Promise<unknown> {
+  const file = await open(path, 'r');
+  try {
+    const {size} = await file.stat();
+    const base = await zipOffset(file, size);
+    const archive = await fromRandomAccessReaderPromise(new CardReader(file, base), size - base, {validateEntrySizes: true});
+    try {
+      return await readCardEntry(archive, signal);
+    } finally {
+      archive.close();
+    }
+  } finally {
+    await file.close();
+  }
+}
+async function readCardEntry(archive: import('yauzl').ZipFile, signal?: AbortSignal) {
+    for await (const entry of archive.eachEntry()) {
+      signal?.throwIfAborted();
+      if (entry.fileName !== 'card.json') continue;
+      if (entry.isEncrypted()) throw contentError();
+      if (entry.uncompressedSize > LIMIT) throw contentError('RESOURCE_LIMIT', 422);
+      const stream = await archive.openReadStreamPromise(entry);
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of stream) {
+        signal?.throwIfAborted();
+        size += chunk.length;
+        if (size > LIMIT) throw contentError('RESOURCE_LIMIT', 422);
+        chunks.push(chunk);
+      }
+      const card = Buffer.concat(chunks);
+      if (crc32(card) !== entry.crc32) throw contentError();
+      return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(card));
+    }
+  throw contentError();
+}
 function boundedJson(value:unknown):Row{const text=JSON.stringify(value);if(Buffer.byteLength(text)>LIMIT)throw contentError();let nodes=0;const visit=(v:unknown,depth=0)=>{if(depth>32||++nodes>100000)throw contentError();if(v&&typeof v==='object'){if(Array.isArray(v))v.forEach(x=>visit(x,depth+1));else for(const [key,item]of Object.entries(v)){if(['__proto__','constructor','prototype'].includes(key))throw contentError();visit(item,depth+1);}}else if(typeof v==='string')contentText(v,LIMIT,true);else if(v!==null&&typeof v!=='boolean'&&typeof v!=='number')throw contentError();};visit(value);return contentObject(value);}
 export function parseTavernAsset(input:unknown,png?:Uint8Array):{kind:string;format:string;data:Row}{const asset=contentObject(input);if(!['character','lorebook'].includes(String(asset.kind))||!['json','png'].includes(String(asset.format)))throw contentError();if(asset.format==='png'&&(asset.kind!=='character'||!png))throw contentError();const data=boundedJson(asset.format==='json'?asset.data:readTavernPng(png!));
  if(asset.kind==='character'){const card=contentObject(data.data??data),greetings=[card.first_mes,...(Array.isArray(card.alternate_greetings)?card.alternate_greetings:[])];if(typeof card.name!=='string'||!card.name.trim()||card.name.length>256||!['description','personality'].some(key=>typeof card[key]==='string'&&card[key].trim())&&!greetings.some(value=>typeof value==='string'&&value.trim()))throw contentError();}
@@ -27,7 +95,29 @@ export class TavernLibrary {
  constructor(private readonly db:DatabaseSync,private readonly catalog:SourceCatalog,private readonly allowLoopbackAi=false,private readonly terms?:WorldbookTerms,private readonly connections?:TavernConnections){}
  list(){return this.db.prepare('SELECT asset_id,source,work_id,kind,format,updated_at,version,data_json FROM tavern_assets ORDER BY updated_at DESC').all().map(row=>{const data=JSON.parse(String(row.data_json));return {assetId:row.asset_id,source:row.source,workId:row.work_id,kind:row.kind,format:row.format,updatedAt:row.updated_at,version:row.version,name:data.data?.name??data.name??row.work_id,tags:Array.isArray((data.data??data).tags)?(data.data??data).tags.filter((tag:unknown)=>typeof tag==='string'):[]};});}
  get(id:string){const row=this.db.prepare('SELECT * FROM tavern_assets WHERE asset_id=?').get(id);if(!row)throw contentError('NOT_FOUND',404);const stored=JSON.parse(String(row.data_json)),originalPng=stored.originalPng;delete stored.originalPng;return {assetId:row.asset_id,source:row.source,workId:row.work_id,kind:row.kind,format:row.format,data:stored,originalPng,updatedAt:row.updated_at,version:row.version};}
- async acquire(source:string,workId:string,signal?:AbortSignal){const raw=contentObject(await this.catalog.invoke(source,'tavernAsset',{id:workId},signal));let bytes:Uint8Array|undefined;if(raw.format==='png')bytes=await this.catalog.readAsset(source,contentUrl(raw.url),LIMIT,signal);return {...parseTavernAsset(raw,bytes),...(bytes?{originalPng:Buffer.from(bytes).toString('base64')}:{})};}
+ async acquire(source:string,workId:string,signal?:AbortSignal){
+   const raw = contentObject(await this.catalog.invoke(source,'tavernAsset',{id:workId},signal));
+   if (raw.format === 'charx' && raw.kind === 'character') {
+     const dir = await mkdtemp(join(tmpdir(), 'park-charx-'));
+     const path = join(dir, 'asset');
+     try {
+       const chunks = this.catalog.assetChunks(source, contentUrl(raw.url), CHARX_LIMIT, signal);
+       await writeFile(path, chunks, {mode: 0o600, flag: 'wx', signal});
+       signal?.throwIfAborted();
+       try {
+         return parseTavernAsset({kind: raw.kind, format: 'json', data: await readCharx(path,signal)});
+       } catch (error) {
+         signal?.throwIfAborted();
+         if (error instanceof Error && 'code' in error && error.code === 'RESOURCE_LIMIT') throw error;
+         throw contentError();
+       }
+     } finally {
+       await rm(dir, {recursive:true, force:true, maxRetries:3});
+     }
+   }
+   const bytes = raw.format === 'png' ? await this.catalog.readAsset(source,contentUrl(raw.url),LIMIT,signal) : undefined;
+   return {...parseTavernAsset(raw,bytes),...(bytes?{originalPng:Buffer.from(bytes).toString('base64')}:{})};
+ }
  save(source:string,workId:string,asset:{kind:string;format:string;data:Row;originalPng?:string},version?:number){const prior=this.db.prepare('SELECT asset_id,version FROM tavern_assets WHERE source=? AND work_id=?').get(source,workId);if(prior&&version!==undefined&&Number(prior.version)!==version)throw contentError('CONFLICT',409);const id=String(prior?.asset_id??randomUUID()),now=new Date().toISOString();const data=boundedJson(asset.data);if(asset.originalPng){if(!/^[A-Za-z0-9+/]+={0,2}$/.test(asset.originalPng)||Buffer.from(asset.originalPng,'base64').length>LIMIT)throw contentError();data.originalPng=asset.originalPng;}this.db.prepare('INSERT INTO tavern_assets(asset_id,source,work_id,kind,format,data_json,updated_at,version) VALUES(?,?,?,?,?,?,?,1) ON CONFLICT(source,work_id) DO UPDATE SET kind=excluded.kind,format=excluded.format,data_json=excluded.data_json,updated_at=excluded.updated_at,version=tavern_assets.version+1').run(id,source,workId,asset.kind,asset.format,JSON.stringify(data),now);return this.get(id);}
  update(assetId:string, data:Row, version:number,copy=false,portrait?:unknown){
   const prior=this.get(assetId);

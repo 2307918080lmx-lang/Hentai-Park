@@ -622,7 +622,36 @@ export class SourceCatalog {
     return {thumbnails:this.presentThumbnails(source,workId,this.detailThumbnails.get(JSON.stringify([source,workId]))??[],sessionId),images:(this.detailImages.get(JSON.stringify([source,workId]))??[]).map((image,index)=>({mediaAuthorization:this.authorization(source,'detail-image:'+JSON.stringify([source,workId,index]),image.url,sessionId,undefined,undefined,true),thumbnailAuthorization:this.authorization(source,'detail-thumbnail:'+JSON.stringify([source,workId,index]),image.thumbnail??image.url,sessionId,undefined,undefined,true)}))};
   }
   async fetchAsset(source:string,url:string,signal?:AbortSignal){this.registered(source);if(!this.host.fetchResource)throw fail('UNSUPPORTED',422);let controller=this.sourceControllers.get(source);if(!controller){controller=new AbortController();this.sourceControllers.set(source,controller);}const active=signal?AbortSignal.any([signal,controller.signal]):controller.signal,response=await this.host.fetchResource(source,contentUrl(url),{signal:active});if(active.aborted){await response.body?.cancel();active.throwIfAborted();}return response;}
-  async readAsset(source:string,url:string,maxBytes:number,signal?:AbortSignal){const manifest=this.manifest(source),target=new URL(contentUrl(url));if(!manifest.domains.some(domain=>target.hostname===domain||target.hostname.endsWith('.'+domain)))throw fail('BLOCKED',403);const response=await this.fetchAsset(source,url,signal);if(!response.ok)throw fail('HTTP');const reader=response.body?.getReader(),chunks:Uint8Array[]=[];let size=0;try{if(reader)for(;;){const next=await reader.read();if(next.done)break;size+=next.value.length;if(size>maxBytes)throw fail('PARSE');chunks.push(next.value);}return Buffer.concat(chunks);}finally{await reader?.cancel().catch(()=>{});}}
+  async *assetChunks(source: string, url: string, maxBytes: number, signal?: AbortSignal) {
+    const manifest = this.manifest(source), target = new URL(contentUrl(url));
+    if (!manifest.domains.some(domain => target.hostname === domain || target.hostname.endsWith('.' + domain))) {
+      throw fail('BLOCKED', 403);
+    }
+    signal?.throwIfAborted();
+    const response = await this.fetchAsset(source, url, signal);
+    const reader = response.body?.getReader();
+    let size = 0;
+    try {
+      signal?.throwIfAborted();
+      if (!response.ok) throw fail('HTTP');
+      if (!reader) throw fail('PARSE');
+      for (;;) {
+        const next = await reader.read();
+        signal?.throwIfAborted();
+        if (next.done) break;
+        size += next.value.length;
+        if (size > maxBytes) throw fail('RESOURCE_LIMIT', 422);
+        yield next.value;
+      }
+    } finally {
+      await reader?.cancel().catch(() => {});
+    }
+  }
+  async readAsset(source: string, url: string, maxBytes: number, signal?: AbortSignal) {
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of this.assetChunks(source, url, maxBytes, signal)) chunks.push(chunk);
+    return Buffer.concat(chunks);
+  }
   async gameResources(source: string, workId: string, signal?: AbortSignal) {
     const artifact = this.registered(source).packagePath;
     const raw = await this.invoke(source, 'gameResources', { id: workId }, signal);

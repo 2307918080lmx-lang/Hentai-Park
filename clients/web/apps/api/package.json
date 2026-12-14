@@ -7,13 +7,15 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "fastify": "^5.12.8",
+    "@hentai-park/browser-worker": "workspace:*",
+    "@hentai-park/domain-model": "workspace:*",
     "@hentai-park/source-contract": "workspace:*",
     "@hentai-park/source-host": "workspace:*",
-    "@hentai-park/browser-worker": "workspace:*",
-    "@hentai-park/domain-model": "workspace:*"
+    "fastify": "^5.12.8",
+    "yauzl": "^3.4.0"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6"
+    "@types/node": "^26.6.6",
+    "@types/yauzl": "^3.4.0"
   }
 }

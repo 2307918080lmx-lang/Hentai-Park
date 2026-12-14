@@ -6,6 +6,8 @@ publish = false
 
 [dependencies]
 park-storage = { path = "../park-storage" }
+base64 = "0.22"
+percent-encoding = "2"
 bytes = "1"
 flate2 = "1"
 cookie = "0.18"

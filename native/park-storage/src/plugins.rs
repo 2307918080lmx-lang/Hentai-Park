@@ -130,7 +130,8 @@ pub fn seed(
             return Err(Error::InvalidJournal);
         }
         match read(&dir.join(&name))? {
-            Some(old) if old != bytes => return Err(Error::InvalidJournal),
+            // 首次写入中断后可能跨版本重试。保留未登记的异版脚本，继续安装其它站点。
+            Some(old) if old != bytes => continue,
             None => put(&dir, &name, Some(&bytes))?,
             _ => (),
         }

@@ -261,7 +261,7 @@ impl SourceService {
         }
         let trace = Arc::new(park_net::ReadScope::observe());
         let (manifest, response, digest) = self.catalog.invoke_identified(&source, method, &args,
-            plugins::budget(&request).with_read_scope(trace.clone()), None)?;
+            plugins::browse_budget(method, &request).with_read_scope(trace.clone()), None)?;
         if response["ok"] == false && matches!(response["error"]["code"].as_str(),
             Some("CONFIRM_REQUIRED" | "VERIFICATION_REQUIRED" | "CLOUDFLARE")) {
             if let Some(page) = manual_read::confirmation_page(&manifest, &response["error"]["url"]) {

@@ -597,6 +597,9 @@
   "网络": "Network",
   "网络设置": "Network settings",
   "网络连接失败": "Couldn't connect",
+  "无法解析站点域名": "Couldn’t resolve the site’s domain name",
+  "响应大小超出限制": "Response size exceeds the limit",
+  "请求参数无效": "Invalid request parameters",
   "网络连接失败，请检查网络或代理设置\n{error}": "Couldn't connect. Check your network or proxy settings.\n{error}",
   "网页登录": "Sign in on the web",
   "翻译失败：{error}": "Couldn't translate: {error}",
@@ -1174,6 +1177,7 @@
   "继续看": "Continue",
   "暂时没有内容": "Nothing here yet",
   "搜索作品、标签，或粘贴链接 / 车号": "Search works and tags, or paste a link / code",
+  "作品、标签、链接或车号": "Title, tag, link or code",
   "在{category}中搜索": "Search in {category}",
   "站点加载失败": "Couldn't load sites",
   "还没有启用的站点": "No sites enabled yet",
@@ -2195,5 +2199,12 @@
   "更新列表": "Update playlist",
   "保存失败": "Could not save",
   "内容分类": "Content classification",
-  "已读章节": "Read chapters"
+  "已读章节": "Read chapters",
+  "显示已收藏标记": "Show favorite markers",
+  "撤销": "Undo",
+  "已取消收藏": "Removed from favorites",
+  "清除筛选": "Clear filters",
+  "已加载 {count} 部": "Loaded {count}",
+  "共 {count} 部": "Total {count}",
+  "已隐藏 {count} 部": "Hidden {count}"
 }

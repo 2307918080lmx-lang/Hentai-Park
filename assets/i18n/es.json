@@ -597,6 +597,9 @@
   "网络": "Red",
   "网络设置": "Configuraciones de red",
   "网络连接失败": "No se pudo conectar",
+  "无法解析站点域名": "No se pudo resolver el dominio del sitio",
+  "响应大小超出限制": "La respuesta supera el tamaño máximo",
+  "请求参数无效": "Parámetros de solicitud no válidos",
   "网络连接失败，请检查网络或代理设置\n{error}": "No se pudo conectar. Revisa la red o el proxy.\n{error}",
   "网页登录": "Iniciar sesión en la web",
   "翻译失败：{error}": "No se pudo traducir: {error}",
@@ -1174,6 +1177,7 @@
   "继续看": "Continuar",
   "暂时没有内容": "Aún no hay nada",
   "搜索作品、标签，或粘贴链接 / 车号": "Busca obras y etiquetas, o pega un enlace / código",
+  "作品、标签、链接或车号": "Título, etiqueta, enlace o código",
   "在{category}中搜索": "Buscar en {category}",
   "站点加载失败": "No se pudieron cargar los sitios",
   "还没有启用的站点": "Aún no hay sitios activados",
@@ -2195,5 +2199,12 @@
   "更新列表": "Actualizar lista",
   "保存失败": "No se pudo guardar",
   "内容分类": "Clasificación de contenidos",
-  "已读章节": "Capítulos leídos"
+  "已读章节": "Capítulos leídos",
+  "显示已收藏标记": "Mostrar marcas de favoritos",
+  "撤销": "Deshacer",
+  "已取消收藏": "Se quitó de favoritos",
+  "清除筛选": "Borrar filtros",
+  "已加载 {count} 部": "Cargados {count}",
+  "共 {count} 部": "Total {count}",
+  "已隐藏 {count} 部": "Ocultos {count}"
 }

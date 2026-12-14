@@ -79,7 +79,7 @@ fn checked_rows(rows: &[Value]) -> Result<String> {
             || !score(&r["from"], 864000.0)
             || !score(&r["to"], 864000.0)
             || !(r["uncertain"].is_null() || r["uncertain"].is_boolean())
-            || !(r["episode"].is_null() || r["episode"].is_number() || r["episode"].is_string())
+            || !(string(&r["episode"]) || r["episode"].is_number())
             || !(r["details"].is_null()
                 || r["details"].is_object() && bounded_tree(&r["details"], 0, &mut 4096))
         {
@@ -402,5 +402,25 @@ impl ProgressStore {
         rows.retain(|row| !ids.iter().any(|id| row["id"].as_str() == Some(id.as_str())));
         if rows.len() != before { self.persist_reverse_rows(&rows)?; }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checked_rows_accepts_normalized_episode_and_rejects_raw_array() {
+        let valid = vec![
+            json!({"title": "Demo A", "url": "https://anilist.co/anime/1", "episode": "1-3", "similarity": 95.5}),
+            json!({"title": "Demo B", "url": "https://anilist.co/anime/2", "episode": 4, "similarity": 80.0}),
+            json!({"title": "Demo C", "url": "https://anilist.co/anime/3", "episode": null, "similarity": 10.0}),
+        ];
+        assert!(checked_rows(&valid).is_ok());
+
+        let invalid_array = vec![
+            json!({"title": "Demo D", "url": "https://anilist.co/anime/4", "episode": [1, 3], "similarity": 50.0}),
+        ];
+        assert!(matches!(checked_rows(&invalid_array), Err(SourceFailure::Unsupported)));
     }
 }

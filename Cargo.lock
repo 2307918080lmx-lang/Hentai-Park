@@ -2126,6 +2126,7 @@ dependencies = [
 name = "park-net"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bytes",
  "cookie",
  "cookie_store",
@@ -2136,6 +2137,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "park-storage",
+ "percent-encoding",
  "psl",
  "rustls",
  "rustls-platform-verifier",

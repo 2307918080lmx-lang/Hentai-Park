@@ -102,7 +102,7 @@ impl SourceService {
         let lines = if let Some(url) = attachment["url"].as_str().filter(|url| !url.is_empty()) {
             let entries = json!([{"url":url,"format":attachment["format"],"headers":attachment["headers"],
                                   "preferred":true}]);
-            self.routes.lines(source, &manifest, &entries, false, Some((work,episode)), &request)?
+            self.routes.lines(source, &manifest, &entries, false, Some((work,episode)), &request, None)?
         } else if let Some(id) = attachment["episodeId"].as_str().filter(|id| !id.is_empty()) {
             self.video_lines(source,work,id.to_owned(),request.clone())?
         } else { return Err(SourceFailure::Unsupported); };

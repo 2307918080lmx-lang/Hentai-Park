@@ -45,6 +45,7 @@ def main(ndk, output, abis):
         lib = dest / "libpark_ffi.so"
         shutil.copyfile(build / target / "release" / lib.name, lib)
     subprocess.run(["cargo", "run", "--locked", "-p", "park-bindgen", "--", "generate", str(lib),
+                    "--config", ROOT / "native/park-ffi/uniffi.toml",
                     "--language", "kotlin", "--out-dir", str(output / "kotlin"), "--no-format"],
                    cwd=ROOT, env=base_env, check=True)
 

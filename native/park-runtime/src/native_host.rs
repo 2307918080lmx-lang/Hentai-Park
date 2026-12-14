@@ -83,9 +83,8 @@ impl From<park_net::Error> for Error {
             park_net::Error::Storage => Self::Storage,
             park_net::Error::Connection => Self::Connection,
             park_net::Error::Dns => Self::Dns,
-            park_net::Error::Tls | park_net::Error::Network | park_net::Error::Limit => {
-                Self::Network
-            }
+            park_net::Error::Limit => Self::Limit,
+            park_net::Error::Tls | park_net::Error::Network => Self::Network,
         }
     }
 }
@@ -223,9 +222,19 @@ impl NativeHost {
             headers,
             body,
         };
+        if matches!(req.method, Method::GET | Method::HEAD) && req.body.is_some() {
+            return Err(Error::Config);
+        }
+        if req.method == Method::POST && args["readOnly"] == true
+            && req.body.as_ref().is_some_and(|body| body.len() > 2_097_152)
+        {
+            return Err(Error::Config);
+        }
         let timeout =
             Duration::from_millis(args["timeout"].as_u64().unwrap_or(30_000)).min(call.remaining());
-        let response = self.io.block_on(self.transport.execute_plugin(
+        let read_only_text = args["readOnly"] == true && args["body"].is_string()
+            && args["bodyBase64"].is_null();
+        let response = self.io.block_on(self.transport.execute_plugin_query(
             &self.session,
             &self.domains,
             req,
@@ -233,6 +242,7 @@ impl NativeHost {
             timeout,
             &call.cancelled,
             call.read_scope.as_deref(),
+            read_only_text,
         ))?;
         let body = if args["responseType"].as_str() == Some("base64") {
             BASE64_STANDARD.encode(response.body)
@@ -290,6 +300,9 @@ impl NativeHost {
         )
         .map_err(|_| Error::Config)?;
         let body = args["body"].as_str();
+        if matches!(method, Method::GET | Method::HEAD) && !args["body"].is_null() {
+            return Err(Error::Config);
+        }
         if args["connectAddress"].is_string()
             || args["bodyBase64"].is_string()
             || (!matches!(method, Method::GET | Method::HEAD)
@@ -300,10 +313,14 @@ impl NativeHost {
             return Err(Error::Blocked);
         }
         if body.is_some_and(|v| v.len() > 2 * 1024 * 1024) {
-            return Err(Error::Network);
+            return Err(Error::Config);
         }
         if let Some(scope) = &call.read_scope {
-            scope.browser_read(&url, &method, body.is_some(), &self.session)?;
+            if method == Method::POST && args["readOnly"] == true {
+                scope.browser_query(&url, body.ok_or(Error::Config)?, &self.session)?;
+            } else {
+                scope.browser_read(&url, &method, body.is_some(), &self.session)?;
+            }
         }
         let mut headers = serde_json::Map::new();
         if let Some(map) = args["headers"].as_object() {
@@ -365,9 +382,11 @@ impl NativeHost {
         call.check()?;
         let replayable = (matches!(method, Method::GET | Method::HEAD) && body.is_none())
             || (method == Method::POST && args["readOnly"] == true && body.is_some());
-        let max_attempts = if replayable { 3 } else { 1 };
+        let single_refresh = replay && call.read_scope.as_ref().is_some_and(|scope| scope.is_single_get());
+        let max_attempts = if replayable && !single_refresh && !(replay && method == Method::POST) { 3 } else { 1 };
         let mut response = None;
         let mut reset_context = false;
+        let mut cleared_stale_cookies = false;
         for attempt in 0..max_attempts {
             call.check()?;
             if attempt > 0 {
@@ -378,12 +397,36 @@ impl NativeHost {
                     call.check()?;
                 }
                 payload["resetContext"] = json!(reset_context);
+                payload["timeoutMs"] = json!(timeout.min(call.remaining()).as_millis());
             }
+            // Only the first ordinary read may recover once after crossing the app lifecycle.
+            payload["foregroundRecovery"] = json!(attempt == 0 && replayable && !replay && !has_site_headers);
             match browser.request(&self.owner, payload.clone(), call) {
                 Ok(value) if attempt + 1 < max_attempts
                     && value["confirmationRequired"] != true
+                    && value["firewallBlocked"] != true
+                    && value["headers"]["cf-mitigated"] != "challenge"
+                    && value["recoveryAttempted"] != true
                     && matches!(value["status"].as_u64(), Some(408 | 500 | 502 | 503 | 504)) => {
                     reset_context = false;
+                }
+                // 声明了无感确认的站点在携带旧会话 Cookie 遇到非防火墙 403 时，重建干净上下文重试一次，避免失效会话锁死。
+                Ok(value) if attempt + 1 < max_attempts
+                    && !cleared_stale_cookies
+                    && !replay
+                    && !has_site_headers
+                    && method == Method::GET
+                    && body.is_none()
+                    && !cookies.is_empty()
+                    && self.confirmation.is_object()
+                    && value["confirmationRequired"] != true
+                    && value["firewallBlocked"] != true
+                    && value["headers"]["cf-mitigated"] != "challenge"
+                    && value["recoveryAttempted"] != true
+                    && value["status"].as_u64() == Some(403) => {
+                    cleared_stale_cookies = true;
+                    reset_context = true;
+                    payload["cookies"] = json!([]);
                 }
                 Ok(value) => { response = Some(value); break; }
                 Err(Error::Network | Error::Connection) if attempt + 1 < max_attempts => {
@@ -405,8 +448,10 @@ impl NativeHost {
         {
             return Err(Error::Blocked);
         }
-        if let Some(scope) = &call.read_scope {
-            scope.browser_read(&final_url, &method, body.is_some(), &self.session)?;
+        if let Some(scope) = call.read_scope.as_ref().filter(|scope| !scope.is_single_get() || final_url != url) {
+            if method != Method::POST || final_url != url {
+                scope.browser_read(&final_url, &method, body.is_some(), &self.session)?;
+            }
         }
         let returned_cookies: Vec<String> = response["cookies"]
             .as_array()
@@ -417,20 +462,20 @@ impl NativeHost {
             .collect();
         let returned_ua = response["userAgent"].as_str().unwrap_or("");
         if !returned_cookies.is_empty() || !returned_ua.is_empty() {
-            let _ = self.session.sync_browser_verification(
+            self.session.sync_browser_verification(
                 &final_url,
                 &self.domains,
                 &returned_cookies,
                 returned_ua,
-            );
+            )?;
         }
         let encoded = response["bodyBase64"].as_str().ok_or(Error::Network)?;
         if encoded.len() > 22_369_624 {
-            return Err(Error::Network);
+            return Err(Error::Limit);
         }
         let bytes = BASE64_STANDARD.decode(encoded).map_err(|_| Error::Network)?;
         if bytes.len() > 16 * 1024 * 1024 {
-            return Err(Error::Network);
+            return Err(Error::Limit);
         }
         let body = if args["responseType"].as_str() == Some("base64") {
             encoded.to_owned()
@@ -555,6 +600,63 @@ mod browser_tests {
     }
 
     #[test]
+    fn browser_retry_budget_and_terminal_errors() {
+        struct Sequence(Mutex<Vec<Value>>);
+        impl BrowserTransport for Sequence {
+            fn request(&self, _: &str, input: Value, call: &Invocation) -> Result<Value, Error> {
+                let mut calls = self.0.lock().unwrap();
+                calls.push(input.clone());
+                let status = match input["body"].as_str().unwrap() {
+                    "recover" => match calls.len() {
+                        1 => 502,
+                        2 => return Err(Error::Connection),
+                        _ => 200,
+                    },
+                    "cancel" => {
+                        call.cancel();
+                        502
+                    }
+                    "timeout" => return Err(Error::ReceiveTimeout),
+                    "fail" => 500,
+                    _ => 503,
+                };
+                Ok(json!({"status": status, "url":input["url"], "bodyBase64":"T0s=",
+                    "recoveryAttempted":input["body"]=="recovered",
+                    "confirmationRequired":input["body"]=="confirm"}))
+            }
+        }
+        let root = tempfile::tempdir().unwrap();
+        let sessions = Sessions::new(root.path());
+        let transport = Arc::new(Transport::new(None, Transport::public_roots()).unwrap());
+        let browser = Arc::new(Sequence(Mutex::new(Vec::new())));
+        let host = NativeHost::registered_with_browser(root.path(), "demo", vec!["example.com".into()],
+            Value::Null, &sessions, transport, None, Some(browser.clone())).unwrap();
+        let request = |body: &str| {
+            browser.0.lock().unwrap().clear();
+            host.browser_request(json!({"url":"https://example.com/item","origin":"https://example.com/",
+                "method":"POST","readOnly":true,"body":body}), &Invocation::new(Duration::from_secs(6)))
+        };
+        assert_eq!(request("recover").unwrap()["status"], 200);
+        {
+            let calls = browser.0.lock().unwrap();
+            assert_eq!(calls.len(), 3);
+            assert_eq!(calls[1]["resetContext"], false);
+            assert_eq!(calls[2]["resetContext"], true);
+            assert!(calls[2]["timeoutMs"].as_u64() < calls[1]["timeoutMs"].as_u64());
+        }
+        assert_eq!(request("fail").unwrap()["status"], 500);
+        assert_eq!(browser.0.lock().unwrap().len(), 3);
+        for body in ["confirm", "recovered"] {
+            assert_eq!(request(body).unwrap()["status"], 503);
+            assert_eq!(browser.0.lock().unwrap().len(), 1);
+        }
+        assert!(matches!(request("timeout"), Err(Error::ReceiveTimeout)));
+        assert_eq!(browser.0.lock().unwrap().len(), 1);
+        assert!(matches!(request("cancel"), Err(Error::Cancelled)));
+        assert_eq!(browser.0.lock().unwrap().len(), 1);
+    }
+
+    #[test]
     fn browser_manual_replay_disables_document_navigation_and_redirects() {
         let root = tempfile::tempdir().unwrap();
         let sessions = Sessions::new(root.path());
@@ -571,5 +673,68 @@ mod browser_tests {
         host.browser_request(json!({"url":page.as_str(),"origin":"https://example.com/","method":"GET"}), &invocation).unwrap();
         let calls = browser.0.lock().unwrap();
         assert!(calls.iter().all(|call| call["redirect"] == "error" && call["allowDocument"] == false && call["allowChallenge"] == false));
+    }
+
+    #[test]
+    fn browser_recovers_once_from_stale_cookie_403_with_fresh_context() {
+        struct StaleBrowser {
+            firewall: bool,
+            calls: Mutex<Vec<Value>>,
+        }
+        impl BrowserTransport for StaleBrowser {
+            fn request(&self, _: &str, input: Value, _: &Invocation) -> Result<Value, Error> {
+                let mut calls = self.calls.lock().unwrap();
+                calls.push(input.clone());
+                let empty_cookies = input["cookies"].as_array().is_some_and(Vec::is_empty);
+                if !empty_cookies {
+                    return Ok(json!({
+                        "status": 403,
+                        "url": input["url"],
+                        "headers": {},
+                        "bodyBase64": "",
+                        "firewallBlocked": self.firewall,
+                    }));
+                }
+                Ok(json!({
+                    "status": 200,
+                    "url": input["url"],
+                    "headers": {"content-type": "text/html"},
+                    "bodyBase64": "T0s=",
+                    "recoveryAttempted": true,
+                }))
+            }
+        }
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("settings.json"), json!({"adultConfirmed": true}).to_string()).unwrap();
+        let sessions = Sessions::new(root.path());
+        let session = sessions.partition("demo", Purpose::Source).unwrap();
+        let page = Url::parse("https://example.com/").unwrap();
+        session.sync_browser_verification(&page, &["example.com".into()], &["stale=1; Path=/; Secure".into()], "UA").unwrap();
+        let transport = Arc::new(Transport::new(None, Transport::public_roots()).unwrap());
+        let conf = json!({"selector": "#gate", "auto": {"clickSelector": "#yes"}});
+
+        // Non-firewall 403 with seeded cookies retries once with resetContext=true and empty cookies
+        let browser = Arc::new(StaleBrowser { firewall: false, calls: Mutex::new(Vec::new()) });
+        let mut host = NativeHost::registered_with_browser(root.path(), "demo", vec!["example.com".into()],
+            Value::Null, &sessions, transport.clone(), None, Some(browser.clone())).unwrap();
+        host.confirmation = conf.clone();
+        let res = host.browser_request(json!({"url":"https://example.com/","origin":"https://example.com/","method":"GET"}),
+            &Invocation::new(Duration::from_secs(6))).unwrap();
+        assert_eq!(res["status"], 200);
+        let calls = browser.calls.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0]["cookies"].as_array().unwrap().len(), 1);
+        assert_eq!(calls[1]["resetContext"], true);
+        assert_eq!(calls[1]["cookies"].as_array().unwrap().len(), 0);
+
+        // FirewallBlocked 403 NEVER retries
+        let fw_browser = Arc::new(StaleBrowser { firewall: true, calls: Mutex::new(Vec::new()) });
+        let mut fw_host = NativeHost::registered_with_browser(root.path(), "demo", vec!["example.com".into()],
+            Value::Null, &sessions, transport, None, Some(fw_browser.clone())).unwrap();
+        fw_host.confirmation = conf;
+        let fw_res = fw_host.browser_request(json!({"url":"https://example.com/","origin":"https://example.com/","method":"GET"}),
+            &Invocation::new(Duration::from_secs(6))).unwrap();
+        assert_eq!(fw_res["status"], 403);
+        assert_eq!(fw_browser.calls.lock().unwrap().len(), 1);
     }
 }

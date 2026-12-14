@@ -233,7 +233,7 @@ impl ProgressStore {
         if !values.iter().all(|(name, value)| {
             matches!(name.as_str(), "librarySort" | "librarySortAsc" | "libraryFilterUnread"
                 | "libraryFilterDownloaded" | "libraryFilterKind" | "libraryFilterSources"
-                | "gridColumns" | "badgeSource" | "badgeUnread" | "badgeDownloaded")
+                | "gridColumns" | "badgeSource" | "badgeUnread" | "badgeDownloaded" | "badgeFavorite")
                 && park_domain::settings::valid(name, value)
         }) {
             return Err(StorageError::InvalidBackup);

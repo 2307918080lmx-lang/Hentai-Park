@@ -8,7 +8,7 @@ use park_net::{Purpose, Request, Session, Transport};
 use std::{
     collections::HashMap,
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     },
     time::Duration,
@@ -21,7 +21,9 @@ pub struct HlsClient {
     browser: Option<Arc<dyn crate::BrowserFetcher>>,
     source: String,
     browser_session: String,
-    access_failure: Mutex<Option<Error>>,
+    read_id: AtomicUsize,
+    missing_first_playlist: AtomicBool,
+    access_failure: Mutex<(usize, Option<Error>)>,
     session: Session,
     grant: VideoSource,
     keys: Mutex<HashMap<Url, [u8; 16]>>,
@@ -59,6 +61,8 @@ impl HlsClient {
             browser,
             source,
             browser_session: NEXT_BROWSER_SESSION.fetch_add(1, Ordering::Relaxed).to_string(),
+            read_id: AtomicUsize::new(1),
+            missing_first_playlist: AtomicBool::new(false),
             access_failure: Mutex::default(),
             session,
             grant,
@@ -77,7 +81,7 @@ impl HlsClient {
                 }))
     }
     pub fn check_stream(&self) -> Result<()> {
-        match *self.access_failure.lock().map_err(|_| Error::Unavailable)? {
+        match self.access_failure.lock().map_err(|_| Error::Unavailable)?.1 {
             Some(error) => Err(error),
             None => Ok(()),
         }
@@ -98,7 +102,11 @@ impl HlsClient {
                 headers.insert(k.clone(), v.clone());
             }
         }
-        MediaReadRetries::default()
+        let id = self.read_id.fetch_add(1, Ordering::Relaxed);
+        // Blocked also covers locally rejected URLs and unsupported encodings.
+        // Report a server denial only when the response actually carried 403.
+        let forbidden = AtomicBool::new(false);
+        let result = MediaReadRetries::default()
             .read(token, || async {
                 if let Some(origin) = &self.grant.browser_origin {
                     let browser = self.browser.clone().ok_or(park_net::Error::Blocked)?;
@@ -127,6 +135,9 @@ impl HlsClient {
                     if transient_status(status) {
                         return Err(park_net::Error::Network);
                     }
+                    if status == http::StatusCode::FORBIDDEN {
+                        forbidden.store(true, Ordering::Relaxed);
+                    }
                     if !status.is_success() || !self.authorized(&fetched.url) {
                         return Err(park_net::Error::Blocked);
                     }
@@ -154,6 +165,12 @@ impl HlsClient {
                         self.grant.session_scope,
                     )
                     .await?;
+                if id == 1 && response.status == http::StatusCode::NOT_FOUND && url == &self.grant.url {
+                    self.missing_first_playlist.store(true, Ordering::Relaxed);
+                }
+                if response.status == http::StatusCode::FORBIDDEN {
+                    forbidden.store(true, Ordering::Relaxed);
+                }
                 if transient_status(response.status) {
                     return Err(park_net::Error::Network);
                 }
@@ -178,17 +195,23 @@ impl HlsClient {
             .map_err(|error| match error {
                 park_net::Error::Cancelled => Error::Cancelled,
                 park_net::Error::FirewallBlocked => Error::FirewallBlocked,
+                park_net::Error::Blocked if forbidden.load(Ordering::Relaxed) => Error::AccessDenied,
                 park_net::Error::ConfirmationRequired => Error::ConfirmationRequired,
                 park_net::Error::Limit => Error::Limit,
                 _ => Error::Unavailable,
-            })
-            .inspect_err(|error| {
-                if matches!(error, Error::FirewallBlocked | Error::ConfirmationRequired) {
-                    if let Ok(mut failure) = self.access_failure.lock() {
-                        *failure = Some(*error);
-                    }
-                }
-            })
+            });
+        // Completion order can differ from request order during prefetch and seeks.
+        if !matches!(result, Err(Error::Cancelled)) {
+            let mut latest = self.access_failure.lock().map_err(|_| Error::Unavailable)?;
+            if id > latest.0 {
+                let access = match result {
+                    Err(error @ (Error::FirewallBlocked | Error::ConfirmationRequired | Error::AccessDenied)) => Some(error),
+                    _ => None,
+                };
+                *latest = (id, access);
+            }
+        }
+        result
     }
     async fn playlist(&self, url: &Url, live: bool, token: &CancellationToken) -> Result<Playlist> {
         if token.is_cancelled() {
@@ -218,6 +241,15 @@ impl HlsClient {
             Err(Error::Unavailable)
         }
     }
+    pub fn missing_first_playlist(&self) -> bool {
+        self.missing_first_playlist.load(Ordering::Relaxed)
+    }
+
+    pub fn accepts_refresh(&self, replacement: &VideoSource) -> bool {
+        replacement.hls && replacement.browser_origin.is_none() && replacement.prepared.is_none()
+            && replacement.url[..url::Position::AfterQuery] != self.grant.url[..url::Position::AfterQuery]
+    }
+
     pub async fn variants(
         &self,
         live: bool,
@@ -408,6 +440,10 @@ mod browser_session_tests {
                 0 => Ok(BrowserResponse { status: 503, url: url.clone(), body: vec![] }),
                 1 => Ok(BrowserResponse { status: 200, url: url.clone(), body: b"demo".to_vec() }),
                 2 => Err(park_net::Error::ConfirmationRequired),
+                4 => Ok(BrowserResponse { status: 200, url: url.clone(), body: b"demo".to_vec() }),
+                5 => Err(park_net::Error::Blocked),
+                6 => Ok(BrowserResponse { status: 403, url: url.clone(), body: vec![] }),
+                7 => Ok(BrowserResponse { status: 200, url: url.clone(), body: b"demo".to_vec() }),
                 _ => Err(park_net::Error::FirewallBlocked),
             }
         }
@@ -441,9 +477,20 @@ mod browser_session_tests {
         assert_eq!(second.check_stream(), Ok(()));
         assert_eq!(read(), Err(Error::FirewallBlocked));
         assert_eq!(first.check_stream(), Err(Error::FirewallBlocked));
+        assert_eq!(browser.1.load(Ordering::SeqCst), 4);
+        assert_eq!(read().unwrap().1, b"demo");
+        assert_eq!(first.check_stream(), Ok(()));
+        assert_eq!(read(), Err(Error::Unavailable));
+        assert_eq!(first.check_stream(), Ok(()));
+        assert_eq!(browser.1.load(Ordering::SeqCst), 6);
+        assert_eq!(read(), Err(Error::AccessDenied));
+        assert_eq!(first.check_stream(), Err(Error::AccessDenied));
+        assert_eq!(second.check_stream(), Ok(()));
+        assert_eq!(read().unwrap().1, b"demo");
+        assert_eq!(first.check_stream(), Ok(()));
         token.cancel();
         assert_eq!(read(), Err(Error::Cancelled));
-        assert_eq!(browser.1.load(Ordering::SeqCst), 4);
+        assert_eq!(browser.1.load(Ordering::SeqCst), 8);
         drop(first);
         assert_eq!(browser.0.lock().unwrap().len(), 1);
         drop(second);

@@ -75,11 +75,19 @@ impl RemoteChapter {
             }
             let chapter = (key.chapter_id != "_").then_some(&key.chapter_id);
             let args = json!({"id":key.work_id,"chapterId":chapter,"index":index,"token":page["token"],"retry":retry});
-            let (_, reply) = catalog.invoke_installed(&key.source, "resolveImage", &[args],
-                Invocation::child(Duration::from_secs(45),token), Some(&digest)).map_err(|_| park_media::Error::Unavailable)?;
-            if reply["ok"] != true { return Err(park_media::Error::Unavailable); }
-            let resolved = &reply["value"];
-            ResolvedImage::from_page(resolved, &[&headers, &page["headers"], &resolved["headers"]])
+            let resolved = catalog.invoke_installed(&key.source, "resolveImage", &[args],
+                Invocation::child(Duration::from_secs(45),token), Some(&digest))
+                .map_err(SourceFailure::from)
+                .and_then(|(_, reply)| downloads::checked(reply))
+                .map_err(|failure| match failure {
+                    SourceFailure::Cancelled => park_media::Error::Cancelled,
+                    SourceFailure::ConfirmationRequired => park_media::Error::ConfirmationRequired,
+                    SourceFailure::FirewallBlocked => park_media::Error::FirewallBlocked,
+                    SourceFailure::Limit => park_media::Error::Limit,
+                    SourceFailure::Storage => park_media::Error::Storage,
+                    _ => park_media::Error::Unavailable,
+                })?;
+            ResolvedImage::from_page(&resolved, &[&headers, &page["headers"], &resolved["headers"]])
         })
     }
 }

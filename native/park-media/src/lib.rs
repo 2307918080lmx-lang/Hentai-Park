@@ -77,6 +77,7 @@ pub trait BrowserFetcher: Send + Sync {
 pub enum Error {
     Cancelled,
     FirewallBlocked,
+    AccessDenied,
     ConfirmationRequired,
     InvalidImage,
     Unavailable,

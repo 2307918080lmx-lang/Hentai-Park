@@ -28,6 +28,15 @@ pub(super) fn official_rest(raw: &str) -> Option<&str> {
 fn value<'a>(row: &'a Value, field: &str) -> Result<&'a str> {
     row[field].as_str().ok_or(SourceFailure::Unsupported)
 }
+// Metadata searches can aggregate several full catalogues in one invocation.
+pub(super) fn browse_budget(method: &str, request: &Request) -> Invocation {
+    if method == "metadataSearch" {
+        Invocation::child(Duration::from_secs(75), &request.cancelled)
+    } else {
+        budget(request)
+    }
+}
+
 pub(super) fn budget(request: &Request) -> Invocation {
     Invocation::child(Duration::from_secs(45), &request.cancelled)
 }

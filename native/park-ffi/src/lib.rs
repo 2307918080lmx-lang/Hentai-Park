@@ -27,3 +27,9 @@ pub use tavern::*;
 pub use tavern_chat::*;
 
 uniffi::setup_scaffolding!();
+
+/// Both native WebViews evaluate the same declarative confirmation rules.
+#[uniffi::export]
+pub fn document_confirmation_script() -> String {
+    include_str!("confirmation.js").to_owned()
+}

@@ -93,7 +93,7 @@ impl ManualRead {
         )?)))
     }
 
-    /// 只对原来真实发过同源 GET/HEAD 的读取提供一次恢复。用户关闭页面不触发调用。
+    /// 只对原来真实发过同源 GET/HEAD 或已声明只读且内容相同的文本查询提供一次恢复。用户关闭页面不触发调用。
     pub fn read_again(&self, request: Arc<Request>) -> Result<String> {
         let scope = self.scope.as_ref().ok_or(SourceFailure::Unsupported)?;
         if !scope.active() || self.consumed.swap(true, Ordering::AcqRel) {
@@ -103,7 +103,7 @@ impl ManualRead {
             &self.source,
             self.method,
             &self.args,
-            plugins::budget(&request).with_read_scope(scope.clone()),
+            plugins::browse_budget(self.method, &request).with_read_scope(scope.clone()),
             Some(&self.digest),
         )?;
         Ok(downloads::checked(output)?.to_string())

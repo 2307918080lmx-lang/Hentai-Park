@@ -1,3 +1,6 @@
+[bindings.kotlin]
+android_cleaner = true
+
 [bindings.csharp]
 namespace = "Park.Native.Bindings"
 access_modifier = "public"

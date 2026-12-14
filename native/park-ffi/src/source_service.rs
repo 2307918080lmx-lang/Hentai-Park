@@ -150,6 +150,7 @@ impl From<park_media::Error> for SourceFailure {
         match error {
             park_media::Error::Cancelled => Self::Cancelled,
             park_media::Error::FirewallBlocked => Self::FirewallBlocked,
+            park_media::Error::AccessDenied => Self::AccessDenied,
             park_media::Error::ConfirmationRequired => Self::ConfirmationRequired,
             park_media::Error::Storage => Self::Storage,
             park_media::Error::Limit => Self::Limit,
@@ -179,6 +180,7 @@ impl From<park_runtime::Error> for SourceFailure {
 pub struct SourceService {
     catalog: Arc<SourceCatalog>,
     routes: Arc<RouteHost>,
+    translations: std::sync::Mutex<translation::TranslationState>,
 }
 
 #[uniffi::export(callback_interface)]
@@ -523,6 +525,7 @@ fn open_source_service(
     Ok(Arc::new(SourceService {
         catalog: Arc::new(catalog),
         routes,
+        translations: Default::default(),
     }))
 }
 
@@ -565,9 +568,10 @@ impl SourceService {
     ) -> Result<Arc<VideoLines>> {
         let budget = Invocation::child(Duration::from_secs(45), &request.cancelled);
         let args = [work.as_str().into(), chapter.as_str().into()];
+        let trace = Arc::new(park_net::ReadScope::observe_single_get());
         let (manifest, result, digest) = self
             .catalog
-            .invoke_identified(&source, "videos", &args, budget.clone(), None)?;
+            .invoke_identified(&source, "videos", &args, budget.clone().with_read_scope(trace.clone()), None)?;
         let code = result["error"]["code"].as_str();
         let live = manifest["type"] == "video" && manifest["category"] == "live";
         if manifest["capabilities"]["webVideo"] == true
@@ -589,7 +593,21 @@ impl SourceService {
             }));
         }
         let lines = self.playback_value(&source, &manifest, &digest, result, &request)?;
-        self.routes.lines(source, &manifest, &lines, live, Some((work, chapter)), &request)
+        let refresh = || -> Result<VideoSource> {
+            budget.check()?;
+            let scope = [&manifest["network"]["origin"], &manifest["homepage"]]
+                .into_iter()
+                .filter_map(|raw| manual_read::confirmation_page(&manifest, raw))
+                .find_map(|page| trace.replay(&page))
+                .ok_or(SourceFailure::Unavailable)?;
+            let (_, output) = self.catalog.invoke_installed(
+                &source, "videos", &args, budget.clone().with_read_scope(Arc::new(scope)), Some(&digest),
+            )?;
+            let updated = self.playback_value(&source, &manifest, &digest, output, &request)?;
+            let rows = updated.as_array().filter(|rows| rows.len() == 1).ok_or(SourceFailure::Unavailable)?;
+            Ok(VideoSource::from_plugin(&manifest, &rows[0])?)
+        };
+        self.routes.lines(source.clone(), &manifest, &lines, live, Some((work, chapter)), &request, Some(&refresh))
     }
 }
 
@@ -685,37 +703,52 @@ impl RouteHost {
     }
 
     fn lines(self: &Arc<Self>, source: String, manifest: &serde_json::Value,
-             response: &serde_json::Value, live: bool, episode: Option<(String, String)>, request: &Request) -> Result<Arc<VideoLines>> {
+             response: &serde_json::Value, live: bool, episode: Option<(String, String)>, request: &Request,
+             refresh: Option<&dyn Fn() -> Result<VideoSource>>) -> Result<Arc<VideoLines>> {
         let values = response
             .as_array()
             .ok_or(SourceFailure::Unavailable)?;
         let mut grant = Vec::new();
+        let mut denied = false;
         for entry in values {
             let line = VideoSource::from_plugin(manifest, entry)
                 .map_err(|_| SourceFailure::Unsupported)?;
             if line.hls {
-                let session = self
-                    .sessions
-                    .partition(&source, Purpose::Media)
-                    .map_err(|_| SourceFailure::Storage)?;
-                let hls =
-                    park_media::hls::HlsClient::new_with_browser(
-                        self.transport.clone(),
-                        session,
-                        line,
-                        source.clone(),
-                        self.browser.clone(),
-                    )?;
-                grant.extend(
-                    self.runtime
-                        .block_on(hls.variants(live, &request.cancelled))?,
-                );
+                let client = |line| -> Result<_> {
+                    let session = self.sessions.partition(&source, Purpose::Media)
+                        .map_err(|_| SourceFailure::Storage)?;
+                    Ok(park_media::hls::HlsClient::new_with_browser(
+                        self.transport.clone(), session, line, source.clone(), self.browser.clone(),
+                    )?)
+                };
+                let hls = client(line)?;
+                let variants = self.runtime.block_on(hls.variants(live, &request.cancelled));
+                // 单线路点播的首次原生清单失效时，只允许一次受限的只读重取。
+                if matches!(variants, Err(park_media::Error::Unavailable))
+                    && !live && values.len() == 1 && hls.missing_first_playlist()
+                {
+                    let updated = refresh.ok_or(SourceFailure::Unavailable)?()?;
+                    if !hls.accepts_refresh(&updated) { return Err(SourceFailure::Unavailable); }
+                    grant.extend(self.runtime.block_on(client(updated)?.variants(false, &request.cancelled))?);
+                } else {
+                    // A missing mirror must not discard working variants from another line.
+                    // Keep checking independent mirrors, but preserve a 403 if none can play.
+                    match variants {
+                        Err(park_media::Error::Unavailable) if values.len() > 1 => continue,
+                        Err(park_media::Error::AccessDenied) if values.len() > 1 => {
+                            denied = true;
+                            continue;
+                        }
+                        other => grant.extend(other?),
+                    }
+                }
             } else {
                 grant.push(line);
             }
         }
         if grant.is_empty() {
-            return Err(SourceFailure::Unsupported);
+            if denied { return Err(SourceFailure::AccessDenied); }
+            return Err(if values.is_empty() { SourceFailure::Unsupported } else { SourceFailure::Unavailable });
         }
         Ok(Arc::new(VideoLines {
             live,

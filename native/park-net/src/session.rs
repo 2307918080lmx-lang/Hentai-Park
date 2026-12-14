@@ -254,11 +254,11 @@ impl Session {
                 changed = true;
             }
         }
-        if let Some(ua) = agent {
-            state.verified_agents.insert(url.origin(), ua);
-        }
         if changed {
             state.commit(next)?;
+        }
+        if let Some(ua) = agent {
+            state.verified_agents.insert(url.origin(), ua);
         }
         Ok(())
     }

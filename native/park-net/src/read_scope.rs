@@ -2,11 +2,11 @@ use crate::{public_https, Error, Request};
 use http::Method;
 use std::sync::Mutex;
 use tokio_util::sync::CancellationToken;
-use url::{Origin, Url};
+use url::Url;
 
 enum Observed {
     Empty,
-    One(Origin, CancellationToken),
+    One(Url, CancellationToken),
     Ineligible,
 }
 
@@ -19,6 +19,27 @@ mod tests {
     fn test_sessions(root: &std::path::Path) -> Sessions {
         park_storage::privacy::install(vec![7; 32]).unwrap();
         Sessions::new(root)
+    }
+
+    #[test]
+    fn read_only_query_is_bound_to_one_original_request() {
+        let root = tempfile::tempdir().unwrap();
+        let session = Sessions::new(root.path()).partition("demo", Purpose::Source).unwrap();
+        let page = Url::parse("https://demo.example.org/search").unwrap();
+        let scope = ReadScope::observe();
+        scope.browser_query(&page, "q=demo", &session).unwrap();
+        let replay = scope.replay(&page).unwrap();
+        replay.browser_query(&page, "q=demo", &session).unwrap();
+        assert!(replay.browser_query(&page, "q=demo", &session).is_err());
+        let replay = scope.replay(&page).unwrap();
+        assert!(replay.browser_query(&page, "q=changed", &session).is_err());
+        let replay = scope.replay(&page).unwrap();
+        assert!(replay.browser_query(&page.join("/other").unwrap(), "q=demo", &session).is_err());
+        let replay = scope.replay(&page).unwrap();
+        assert!(replay.browser_read(&page, &Method::POST, true, &session).is_err());
+        let refresh = ReadScope::observe_single_get();
+        refresh.browser_query(&page, "q=demo", &session).unwrap();
+        assert!(refresh.replay(&page).is_none());
     }
 
     #[test]
@@ -87,7 +108,11 @@ mod tests {
 /// 首次读取只记录网络操作的来源。手动确认后的读取在发出每一跳前执行同一约束。
 pub struct ReadScope {
     observed: Mutex<Observed>,
-    required: Option<(Origin, CancellationToken)>,
+    required: Option<(Url, CancellationToken)>,
+    single_get: bool,
+    // Only an explicitly read-only query may be resumed. Never retain its raw body.
+    query: Mutex<Option<[u8; 32]>>,
+    expected_query: Option<[u8; 32]>,
 }
 
 impl ReadScope {
@@ -95,20 +120,35 @@ impl ReadScope {
         Self {
             observed: Mutex::new(Observed::Empty),
             required: None,
+            single_get: false,
+            query: Mutex::new(None),
+            expected_query: None,
         }
+    }
+
+    /// 自动刷新播放地址只允许重新读取首次调用中唯一一次 GET 的原地址。
+    pub fn observe_single_get() -> Self {
+        Self { single_get: true, ..Self::observe() }
+    }
+
+    pub fn is_single_get(&self) -> bool {
+        self.single_get
     }
 
     pub fn replay(&self, page: &Url) -> Option<Self> {
         let state = self.observed.lock().ok()?;
-        let Observed::One(origin, generation) = &*state else {
+        let Observed::One(url, generation) = &*state else {
             return None;
         };
-        if origin != &page.origin() || generation.is_cancelled() {
+        if url.origin() != page.origin() || generation.is_cancelled() || self.is_replay() {
             return None;
         }
         Some(Self {
             observed: Mutex::new(Observed::Empty),
-            required: Some((origin.clone(), generation.clone())),
+            required: Some((if self.single_get { url } else { page }.clone(), generation.clone())),
+            single_get: self.single_get,
+            query: Mutex::new(None),
+            expected_query: *self.query.lock().ok()?,
         })
     }
 
@@ -135,6 +175,33 @@ impl ReadScope {
         self.hop(&request, &session.token()?)
     }
 
+    pub fn browser_query(&self, url: &Url, body: &str, session: &crate::Session) -> Result<(), Error> {
+        self.record_query(url, body.as_bytes(), &session.token()?)
+    }
+
+    pub(crate) fn record_query(&self, url: &Url, body: &[u8], epoch: &CancellationToken) -> Result<(), Error> {
+        use sha2::{Digest, Sha256};
+        if self.single_get || body.len() > 2_097_152 || !public_https(url) {
+            return self.side_effect();
+        }
+        let mut hash = Sha256::new();
+        hash.update(url.as_str().as_bytes());
+        hash.update([0]);
+        hash.update(body);
+        let fingerprint: [u8; 32] = hash.finalize().into();
+        {
+            let mut query = self.query.lock().map_err(|_| Error::Blocked)?;
+            if (self.is_replay() && (self.expected_query != Some(fingerprint) || query.is_some()))
+                || query.is_some_and(|previous| previous != fingerprint)
+            {
+                drop(query);
+                return self.side_effect();
+            }
+            *query = Some(fingerprint);
+        }
+        self.record_origin(url, epoch)
+    }
+
     pub fn side_effect(&self) -> Result<(), Error> {
         *self.observed.lock().map_err(|_| Error::Blocked)? = Observed::Ineligible;
         if self.required.is_some() {
@@ -153,24 +220,32 @@ impl ReadScope {
             return Err(Error::Cancelled);
         }
         if !matches!(request.method, Method::GET | Method::HEAD)
+            || (self.single_get && request.method != Method::GET)
             || request.body.is_some()
             || !public_https(&request.url)
         {
             return self.side_effect();
         }
-        let origin = request.url.origin();
+        self.record_origin(&request.url, generation)
+    }
+
+    fn record_origin(&self, url: &Url, generation: &CancellationToken) -> Result<(), Error> {
+        if !self.active() || generation.is_cancelled() { return Err(Error::Cancelled); }
         if self
             .required
             .as_ref()
-            .is_some_and(|(expected, _)| *expected != origin)
+            .is_some_and(|(expected, _)| {
+                if self.single_get { expected != url } else { expected.origin() != url.origin() }
+            })
         {
             return self.side_effect();
         }
         let mut state = self.observed.lock().map_err(|_| Error::Blocked)?;
         match &*state {
-            Observed::Empty => *state = Observed::One(origin, generation.clone()),
-            Observed::One(previous, token) if *previous != origin || token.is_cancelled() => {
-                *state = Observed::Ineligible
+            Observed::Empty => *state = Observed::One(url.clone(), generation.clone()),
+            Observed::One(previous, token) if self.single_get || previous.origin() != url.origin() || token.is_cancelled() => {
+                *state = Observed::Ineligible;
+                if self.is_replay() { return Err(Error::Blocked); }
             }
             _ => {}
         }

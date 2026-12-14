@@ -77,6 +77,73 @@ pub struct HistoryPosition {
     pub time_ms: i64,
 }
 
+impl HistoryPosition {
+    fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            source: row.get(0)?,
+            work: row.get(1)?,
+            chapter_title: row.get(2)?,
+            page_count: row.get(3)?,
+            position: row.get(4)?,
+            time_ms: row.get(5)?,
+        })
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct WorkCardHistory {
+    pub history: HistoryPosition,
+    pub fraction: f32,
+}
+
+impl WorkCardHistory {
+    fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        let history = HistoryPosition::from_row(row)?;
+        let page: Option<i64> = row.get(6)?;
+        let duration: Option<i64> = row.get(7)?;
+        let fraction = match (page, history.position, duration) {
+            (Some(index), _, _) if history.page_count > 0 => {
+                (index as f64 + 1.0) / history.page_count as f64
+            }
+            (_, Some(seconds), Some(length)) if history.page_count == 0 && length > 0 => {
+                seconds as f64 / length as f64
+            }
+            _ => 0.0,
+        };
+        Ok(Self {
+            history,
+            fraction: fraction.clamp(0.0, 1.0) as f32,
+        })
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct WorkCardStatus {
+    pub work: String,
+    pub favorite: bool,
+    pub progress: Option<WorkCardHistory>,
+}
+
+#[derive(uniffi::Record)]
+pub struct FavoriteUndo {
+    pub source: String,
+    pub work: String,
+    pub was_favorite: bool,
+    pub previous_time: Option<i64>,
+    pub previous_categories: Vec<i64>,
+    pub favorite: bool,
+    pub time: Option<i64>,
+    pub categories: Vec<i64>,
+}
+
+fn category_ids(db: &rusqlite::Connection, source: &str, work: &str) -> rusqlite::Result<Vec<i64>> {
+    let mut query = db.prepare(
+        "SELECT category_id FROM work_categories WHERE source=? AND work_id=? ORDER BY category_id",
+    )?;
+    let rows = query.query_map(params![source, work], |row| row.get(0))?;
+    rows.collect()
+}
+
 #[derive(Deserialize)]
 struct WorkIdentity {
     source: String,
@@ -151,10 +218,56 @@ impl ProgressStore {
     pub fn history_positions(&self) -> Result<Vec<HistoryPosition>, StorageError> {
         let db = self.lock()?;
         let mut query = db.prepare("SELECT source,work_id,chapter_title,page_count,position,time FROM history ORDER BY time DESC,source,work_id")?;
-        let rows = query.query_map([], |r| Ok(HistoryPosition {
-            source: r.get(0)?, work: r.get(1)?, chapter_title: r.get(2)?,
-            page_count: r.get(3)?, position: r.get(4)?, time_ms: r.get(5)?,
-        }))?;
+        let rows = query.query_map([], HistoryPosition::from_row)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// One snapshot for all visible shelves. Only the last visited chapter can supply
+    /// a playback duration; browsing a work without reading it has no progress.
+    pub fn work_card_history(&self) -> Result<Vec<WorkCardHistory>, StorageError> {
+        let db = self.lock()?;
+        let mut query = db.prepare(
+            "SELECT h.source,h.work_id,h.chapter_title,h.page_count,h.position,h.time,h.page,c.duration
+             FROM history h LEFT JOIN chapters c
+             ON c.source=h.source AND c.work_id=h.work_id AND c.chapter_id=h.chapter_id",
+        )?;
+        let rows = query.query_map([], WorkCardHistory::from_row)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// A site or search shelf requests only IDs present on its new page. Use indexed
+    /// joins starting from those IDs, including favorites with no reading history.
+    pub fn work_card_statuses(
+        &self,
+        source: String,
+        works: Vec<String>,
+        include_history: bool,
+    ) -> Result<Vec<WorkCardStatus>, StorageError> {
+        if works.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids = serde_json::to_string(&works).map_err(|_| StorageError::InvalidProgress)?;
+        let db = self.lock()?;
+        let mut query = db.prepare(
+            "SELECT h.source,h.work_id,h.chapter_title,h.page_count,h.position,h.time,h.page,c.duration,
+                    ids.value,COALESCE(w.favorite,0)
+             FROM json_each(?2) ids
+             LEFT JOIN works w ON w.source=?1 AND w.id=ids.value
+             LEFT JOIN history h ON ?3 AND h.source=?1 AND h.work_id=ids.value
+             LEFT JOIN chapters c ON c.source=h.source AND c.work_id=h.work_id AND c.chapter_id=h.chapter_id
+             WHERE w.favorite=1 OR h.time IS NOT NULL",
+        )?;
+        let rows = query.query_map(params![source, ids, include_history], |row| {
+            Ok(WorkCardStatus {
+                work: row.get(8)?,
+                favorite: row.get(9)?,
+                progress: if row.get_ref(5)? == rusqlite::types::ValueRef::Null {
+                    None
+                } else {
+                    Some(WorkCardHistory::from_row(row)?)
+                },
+            })
+        })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
@@ -195,6 +308,80 @@ impl ProgressStore {
     pub fn is_favorite(&self, source: String, work: String) -> Result<bool, StorageError> {
         Ok(self.lock()?.query_row("SELECT favorite FROM works WHERE source=? AND id=?",params![source,work],|r|r.get(0)).optional()?.unwrap_or(false))
     }
+
+    pub fn change_favorite_with_undo(
+        &self,
+        source: String,
+        summary: String,
+        favorite: bool,
+        categories: Option<Vec<i64>>,
+    ) -> Result<FavoriteUndo, StorageError> {
+        if summary.len() > 1024 * 1024 {
+            return Err(StorageError::InvalidProgress);
+        }
+        let item: serde_json::Value =
+            serde_json::from_str(&summary).map_err(|_| StorageError::InvalidProgress)?;
+        let work = item["id"].as_str().filter(|id| !id.is_empty()).ok_or(StorageError::InvalidProgress)?;
+        let mut db = self.lock()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let (was_favorite, previous_time): (bool, Option<i64>) = tx.query_row(
+            "SELECT favorite,favorited_at FROM works WHERE source=? AND id=?",
+            params![source, work], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional()?.unwrap_or_default();
+        let previous_categories = category_ids(&tx, &source, work)?;
+        let mut time = previous_time;
+        if was_favorite != favorite {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|_| StorageError::IoFailure)?
+                .as_millis().try_into().map_err(|_| StorageError::IoFailure)?;
+            park_storage::library::upsert_summary(&tx, &source, &item)?;
+            park_storage::library::set_existing_favorite(&tx, &source, work, favorite, now)?;
+            time = favorite.then_some(now);
+            if let Some(ids) = categories.filter(|_| favorite) {
+                park_storage::library::replace_categories(&tx, &source, work, &ids)?;
+            }
+        }
+        let categories = category_ids(&tx, &source, work)?;
+        tx.commit()?;
+        Ok(FavoriteUndo {
+            source, work: work.to_owned(), was_favorite, previous_time, previous_categories,
+            favorite, time, categories,
+        })
+    }
+
+    /// Restore membership only while all three post-change values still match.
+    /// Categories are shared with downloads, so a subsequent edit must win.
+    pub fn undo_favorite(&self, change: FavoriteUndo) -> Result<bool, StorageError> {
+        if change.was_favorite == change.favorite {
+            return Ok(false);
+        }
+        let mut db = self.lock()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if category_ids(&tx, &change.source, &change.work)? != change.categories {
+            return Ok(false);
+        }
+        if tx.execute(
+            "UPDATE works SET favorite=?,favorited_at=?
+             WHERE source=? AND id=? AND favorite=? AND favorited_at IS ?",
+            params![change.was_favorite, change.previous_time, change.source, change.work,
+                    change.favorite, change.time],
+        )? != 1 {
+            return Ok(false);
+        }
+        if change.previous_categories != change.categories {
+            match park_storage::library::replace_categories(
+                &tx, &change.source, &change.work, &change.previous_categories,
+            ) {
+                Ok(()) => {}
+                Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(false),
+                Err(error) => return Err(error.into()),
+            }
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
     pub fn save_work_summary(&self, source: String, summary: String, favorite: Option<bool>) -> Result<bool, StorageError> {
         if summary.len() > 1024*1024 { return Err(StorageError::InvalidProgress); }
         let summary=serde_json::from_str(&summary).map_err(|_|StorageError::InvalidProgress)?;

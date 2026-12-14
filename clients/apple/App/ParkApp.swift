@@ -11,6 +11,7 @@ import AppKit
 
 private struct PrivacyObscuredKey: EnvironmentKey { static let defaultValue = false }
 private struct CoverBlurKey: EnvironmentKey { static let defaultValue = false }
+private struct DataSavingModeKey: EnvironmentKey { static let defaultValue = DataSavingMode.off }
 #if os(iOS)
 private struct WindowSceneIdentifierKey: EnvironmentKey { static let defaultValue: String? = nil }
 private extension EnvironmentValues {
@@ -21,6 +22,10 @@ private extension EnvironmentValues {
 }
 #endif
 extension EnvironmentValues {
+    var dataSavingMode: DataSavingMode {
+        get { self[DataSavingModeKey.self] }
+        set { self[DataSavingModeKey.self] = newValue }
+    }
     var blurCovers: Bool {
         get { self[CoverBlurKey.self] }
         set { self[CoverBlurKey.self] = newValue }
@@ -315,6 +320,7 @@ struct ParkApp: App {
                     LibraryWindow(access: access, group: $group, destination: $destination)
                         .environment(\.blurCovers, settings.blurCovers == true)
                         .environment(\.autoTranslateContent, settings.autoTranslateContent == true)
+                        .environment(\.dataSavingMode, settings.savingMode)
                         .environment(\.privacyObscured,hide)
                         .opacity(hide ? 0 : 1).accessibilityHidden(hide).allowsHitTesting(!hide)
                 }
@@ -621,7 +627,9 @@ private enum LibraryDestination {
                     }
                 }
             }
-            .navigationBarHidden(true)
+            .navigationTitle(access.tr(labels[group]))
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarHidden(false)
         }.navigationViewStyle(.stack)
         #else
         if destination != nil { detail(showBack: true) }
@@ -629,16 +637,33 @@ private enum LibraryDestination {
         #endif
     }
 
+    private func discoveryAction(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: icon).font(.title3).foregroundColor(.accentColor)
+                Text(access.tr(title)).font(.subheadline).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
     @ViewBuilder private func section(_ index: Int) -> some View {
         if index == 3 {
             List {
-                Button(access.tr("应用设置")) { destination = .settings }
-                Button(access.tr("站点管理")) { destination = .manageSites }
-                Button(access.tr("角色卡与世界书")) { destination = .localTavern }
-                Toggle(access.tr("无痕模式"), isOn: Binding(get: { access.privacy?.incognito == true }, set: { enabled in
-                    Task { await access.setIncognito(enabled) }
-                })).disabled(access.busy)
-                if access.failed { Text(access.tr("保存失败，请重试")) }
+                Section {
+                    Button { destination = .settings } label: { Label(access.tr("应用设置"), systemImage: "gearshape") }
+                    Button { destination = .manageSites } label: { Label(access.tr("站点管理"), systemImage: "globe") }
+                    Button { destination = .localTavern } label: { Label(access.tr("角色卡与世界书"), systemImage: "person.text.rectangle") }
+                }
+                Section {
+                    Toggle(isOn: Binding(get: { access.privacy?.incognito == true }, set: { enabled in
+                        Task { await access.setIncognito(enabled) }
+                    })) { Label(access.tr("无痕模式"), systemImage: "eye.slash") }
+                    .disabled(access.busy)
+                    if access.failed { Text(access.tr("保存失败，请重试")) }
+                }
             }
         } else if model.failed {
             Text(access.tr("加载失败"))
@@ -682,15 +707,21 @@ private enum LibraryDestination {
                     Button(access.tr("重试")) { downloads.refresh(); retry += 1 }
                 }
                 if index == 0 {
-                    Button(access.tr("浏览历史")) { presentedHistory = .all }
-                    Button(access.tr("搜索")) { destination = .search }
-                    Button(access.tr("图片反搜")) { destination = .reverseImage }
-                        .accessibilityIdentifier("reverse-image")
-                    Button(access.tr("排行榜")) { destination = .rankings }
-                    Button(access.tr("全部站点")) { destination = .sites }
-                    Button(access.tr("订阅")) { destination = .subscriptions }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilityCategory ? 156 : 86))], spacing: 16) {
+                        discoveryAction("搜索", "magnifyingglass") { destination = .search }
+                        discoveryAction("图片反搜", "photo") { destination = .reverseImage }
+                            .accessibilityIdentifier("reverse-image")
+                        discoveryAction("浏览历史", "clock") { presentedHistory = .all }
+                        discoveryAction("排行榜", "chart.bar") { destination = .rankings }
+                        discoveryAction("全部站点", "square.grid.2x2") { destination = .sites }
+                        discoveryAction("订阅", "bell") { destination = .subscriptions }
+                    }.padding(.vertical, 8)
                 }
                 if index == 1 {
+                    if let session = model.session, let library = InstalledSources.library {
+                        SiteFavoritesEntry(session: session, library: library, locale: access.locale,
+                            incognito: access.privacy?.incognito == true, tr: access.tr)
+                    }
                     Button(access.tr("书库更新")) { destination = .updates(shelf.category) }
                     Button(access.tr("播放列表")) { destination = .authorPlaylists }
                         .accessibilityIdentifier("saved-author-playlists")
@@ -767,7 +798,7 @@ private enum LibraryDestination {
                     let cover = Button {
                         followDownloadAction(coverAction, work: work)
                     } label: {
-                        DownloadArtwork(session: session, work: work, allowRemote: access.privacy.map { ($0.dataSavingMode ?? "off") == "off" } ?? false)
+                        DownloadArtwork(session: session, work: work, allowRemote: access.privacy?.savingMode.showsHomeFeeds == true)
                             .frame(width: grid ? nil : 52, height: grid ? 114 : 62)
                             .frame(maxWidth: grid ? .infinity : nil).contentShape(Rectangle())
                     }.buttonStyle(.borderless).disabled(coverAction == .unavailable)
@@ -1767,7 +1798,8 @@ private struct HomeRefresh: ViewModifier {
     @State private var saving = false
     @State private var expanded = Set<String>()
     @State private var hidden = Set<String>()
-    @State private var dataSaver = false
+    @Environment(\.dataSavingMode) private var savingMode
+    private var dataSaver: Bool { !savingMode.showsHomeFeeds }
     @State private var feedRevision = 0
     @State private var optionsSite: InstalledSite?
     @StateObject private var translation = TranslationPage()
@@ -1794,6 +1826,12 @@ private struct HomeRefresh: ViewModifier {
 
     var body: some View {
         Section(header: Text(tr("首页兴趣"))) {
+            if dataSaver {
+                Text(tr(savingMode.searchOnlySources
+                    ? "主页和域页仅显示站点入口；站点页不自动加载作品，只响应搜索"
+                    : "主页和域页仅显示站点入口，进入站点后再加载作品"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             HStack {
                 TranslationControls(page: translation, tr: tr)
                 Spacer()
@@ -1845,22 +1883,26 @@ private struct HomeRefresh: ViewModifier {
                             }
                             .accessibilityIdentifier("choose-featured-site:" + option.id)
                         }
-                        ForEach(rows) { site in
-                            VStack(alignment: .leading) {
-                                Button(site.name ?? site.key) { open(site) }.contextMenu {
-                                    Button(tr("站点设置")) { optionsSite = site }
-                                    visibilityButton(site)
-                                }
-                                if !dataSaver && !hidden.contains(site.key) && site.entryFeed != nil {
-                                    HomeFeedPreview(session: session, library: library, site: site, locale: locale,
-                                                    incognito: incognito, tr: tr, translation: translation, revision: feedRevision)
-                                }
+                    } label: { Text(tr(option.label)).font(.headline) }
+                    ForEach(rows.prefix(expanded.contains(option.id) ? rows.count : 1)) { site in
+                        VStack(alignment: .leading, spacing: 10) {
+                            Button { open(site) } label: {
+                                HStack {
+                                    Text(site.name ?? site.key).font(.headline)
+                                    Spacer()
+                                    Image(systemName: "chevron.forward").font(.caption)
+                                }.contentShape(Rectangle())
+                            }.contextMenu {
+                                Button(tr("站点设置")) { optionsSite = site }
+                                visibilityButton(site)
                             }
-                            #if os(iOS)
-                            .buttonStyle(.borderless)
-                            #endif
+                            if !dataSaver && !hidden.contains(site.key) && site.entryFeed != nil {
+                                HomeFeedPreview(session: session, library: library, site: site, locale: locale,
+                                                incognito: incognito, tr: tr, translation: translation, revision: feedRevision)
+                            }
                         }
-                    } label: { Text(tr(option.label)) }
+                        .buttonStyle(.borderless)
+                    }
                 }
             }
         }.onChange(of: revision) { _ in
@@ -1880,7 +1922,6 @@ private struct HomeRefresh: ViewModifier {
                 order = settings.domainOrder ?? []
                 expanded = Set(settings.homeExpandedDomains ?? [])
                 hidden = Set(settings.homeHiddenSources ?? [])
-                dataSaver = (settings.dataSavingMode ?? "off") != "off"
                 sites = values
                 capabilities(values)
                 failed = false
@@ -1921,19 +1962,60 @@ private struct HomeRefresh: ViewModifier {
     @State private var selected: SiteWork?
     @State private var failed = false
     @State private var retry = 0
+    @State private var manualRetry = false
+    @State private var loading = true
+    @Environment(\.sizeCategory) private var textSize
+
+    private var placeholder: String {
+        switch site.mediaType {
+        case "voice": return "headphones"
+        case "video": return "film"
+        case "game": return "gamecontroller"
+        case "post", "article": return "doc.text"
+        default: return "book.closed"
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(works) { work in
-                Button { selected = work } label: {
-                    RemoteText(original: work.title, dictionary: nil, session: session, library: library, locale: locale, page: translation)
-                }.buttonStyle(.borderless).disabled(!site.detail)
+            if loading { ProgressView() }
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 12) {
+                    ForEach(works) { work in
+                        Button { selected = work } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ShelfCover(session: session, source: site.key, address: work.cover ?? "", placeholder: placeholder)
+                                    .frame(height: 140).background(Color.secondary.opacity(0.08))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                RemoteText(original: work.title, dictionary: nil, session: session, library: library, locale: locale, page: translation)
+                                    .font(.subheadline).lineLimit(3).multilineTextAlignment(.leading)
+                            }.frame(width: textSize.isAccessibilityCategory ? 188 : 108)
+                        }.buttonStyle(.plain).disabled(!site.detail)
+                    }
+                }
             }
-            if failed { Text(tr("加载失败")); Button(tr("重试")) { retry += 1 } }
+            if failed {
+                Text(tr("加载失败"))
+                Button(tr("重试")) {
+                    manualRetry = true
+                    retry += 1
+                }
+            }
         }.task(id: "\(revision)/\(retry)") {
             failed = false
+            loading = true
+            defer { if !Task.isCancelled { loading = false } }
             do {
-                let page = try await prompt.perform { ticket in
+                func fetch(_ ticket: ManualRead?) async throws -> SiteWorkPage {
                     try await session.sitePage(library, site: site, keyword: "", page: 1, cursor: nil, confirmation: ticket)
+                }
+                // Automatic previews should not open verification sheets while scrolling.
+                let page: SiteWorkPage
+                if manualRetry {
+                    manualRetry = false
+                    page = try await prompt.perform(fetch)
+                } else {
+                    page = try await fetch(nil)
                 }
                 try Task.checkCancellation()
                 works = Array(page.items.prefix(6))
@@ -2530,6 +2612,15 @@ private struct AppleSettingsForm<Content: View>: View {
                 }
             }
             Section(header: Text(access.tr("网络"))) {
+                Picker(access.tr("省流量模式"), selection: Binding(
+                    get: { access.privacy?.savingMode ?? .off },
+                    set: { (mode: DataSavingMode) in
+                        Task { await access.updatePreference("dataSavingMode", json: "\"\(mode.rawValue)\"") }
+                    })) {
+                    Text(access.tr("关闭")).tag(DataSavingMode.off)
+                    Text(access.tr("普通省流")).tag(DataSavingMode.standard)
+                    Text(access.tr("超级省流")).tag(DataSavingMode.searchOnly)
+                }.pickerStyle(.menu).disabled(access.busy)
                 Button(access.tr("HTTP 代理")) {
                     proxy = access.privacy?.proxy ?? ""
                     invalidProxy = false

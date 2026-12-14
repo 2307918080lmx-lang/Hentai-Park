@@ -51,6 +51,36 @@ extension ProgressSession {
         }
     }
 
+    public struct SiteFolder: Identifiable, Decodable, Sendable {
+        public let id: String
+        public let name: String
+    }
+
+    public func siteFavoriteFolders(_ library: SourceLibrary, site: InstalledSite) async throws -> [SiteFolder] {
+        guard site.favoriteFolders else { return [] }
+        let raw = try await siteRead(library, site: site.key, method: .favoriteFolders,
+                                     arguments: "[]", confirmation: nil)
+        let folders = try JSONDecoder().decode([SiteFolder].self, from: Data(raw.utf8))
+        var seen = Set<String>()
+        guard folders.allSatisfy({
+            !$0.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.id.utf8.count <= 512
+                && !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && seen.insert($0.id).inserted
+        }) else { throw SiteReadError.malformed }
+        return folders
+    }
+
+    public func siteFavorites(_ library: SourceLibrary, site: InstalledSite,
+                              folder: String?, page: Int, cursor: String?) async throws -> SiteWorkPage {
+        guard site.favorites else { throw SourceFailure.Unsupported }
+        var options: [String: Any] = ["page": page]
+        options["folder"] = folder
+        options["cursor"] = cursor
+        let arguments = try JSONSerialization.data(withJSONObject: [options])
+        let raw = try await siteRead(library, site: site.key, method: .favorites,
+                                     arguments: String(decoding: arguments, as: UTF8.self), confirmation: nil)
+        return try await decodeSitePage(raw, source: site.key, cursor: cursor, strictCursor: true)
+    }
+
     public struct Interaction: Identifiable, Decodable, Sendable {
         public let type: String
         public let value: PluginOptionValue?

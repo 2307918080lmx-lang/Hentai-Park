@@ -9,13 +9,17 @@ func siteMessage(_ error: Error) -> String {
   case VisitResult.dismissed: return "已取消"
   case VisitResult.reviewed: return "请核对原站操作结果"
   case SourceFailure.FirewallBlocked: return "站点拒绝了当前网络的访问，请更换网络或代理后重试"
+  case SourceFailure.AccessDenied: return "访问受限，请在原站检查权限"
   case SourceFailure.Timeout, SourceFailure.ReceiveTimeout: return "请求超时"
   case SourceFailure.Network, SourceFailure.Connection: return "网络连接失败"
+  case SourceFailure.Dns: return "无法解析站点域名"
+  case SourceFailure.Limit: return "响应大小超出限制"
+  case SourceFailure.Configuration: return "请求参数无效"
   case SourceFailure.LoginRequired: return "这个站点需要登录后才能浏览"
   case SourceFailure.ConfirmationRequired: return "站点需要在浏览器中确认后访问"
   case SourceFailure.Cancelled, is CancellationError: return "请求已取消"
   case SourceFailure.Storage: return "无法读取文件，请重试"
-  case SiteReadError.malformed, is DecodingError: return "站点返回了无效结果"
+  case SourceFailure.Parse, SiteReadError.malformed, is DecodingError: return "站点返回了无效结果"
   default: return "站点加载失败，请重试"
   }
 }
@@ -25,38 +29,102 @@ func siteMessage(_ error: Error) -> String {
     let id: UUID
     let read: ManualRead
   }
+  private struct Pending {
+    let id: UUID
+    let read: ManualRead
+    let origin: String?
+    let startedAt: Date
+    let response: CheckedContinuation<ManualRead, Error>
+  }
   @Published var visit: Visit?
-  private var continuation: CheckedContinuation<ManualRead, Error>?
+  private var active: Pending?
+  private var queue: [Pending] = []
+  private var verifiedAtByOrigin: [String: Date] = [:]
+  private var dismissedAtByOrigin: [String: Date] = [:]
+
+  private func originKey(_ raw: String) -> String? {
+    guard let url = URL(string: raw), let scheme = url.scheme?.lowercased(),
+          let host = url.host?.lowercased() else { return nil }
+    return "\(scheme)://\(host)"
+  }
+
   func perform<T>(_ call: (ManualRead?) async throws -> T) async throws -> T {
+    let startedAt = Date()
     do { return try await call(nil) } catch SiteReadError.confirmation(let read) {
       let id = UUID()
+      let origin = originKey(read.url())
       let choice: ManualRead = try await withTaskCancellationHandler {
         try Task.checkCancellation()
         return try await withCheckedThrowingContinuation { response in
-          // 每个窗口同时只展示一个确认框；不要用新请求覆盖仍在等待的调用。
-          guard continuation == nil else {
-            response.resume(throwing: VisitResult.dismissed)
-            return
-          }
-          continuation = response
-          visit = Visit(id: id, read: read)
+          let item = Pending(id: id, read: read, origin: origin, startedAt: startedAt, response: response)
+          enqueue(item)
         }
       } onCancel: {
-        Task { @MainActor in self.finish(id, replay: false) }
+        Task { @MainActor in self.cancel(id) }
       }
       try Task.checkCancellation()
       return try await call(choice)
     }
   }
-  func finish(_ id: UUID, replay: Bool, reviewed: Bool = false) {
-    guard let current = visit, current.id == id, let response = continuation else { return }
-    continuation = nil
-    visit = nil
-    if replay && current.read.canReadAgain() {
-      response.resume(returning: current.read)
-    } else {
-      response.resume(throwing: reviewed ? VisitResult.reviewed : VisitResult.dismissed)
+
+  private func enqueue(_ item: Pending) {
+    if active != nil {
+      queue.append(item)
+      return
     }
+    presentOrResolve(item)
+  }
+
+  private func presentOrResolve(_ item: Pending) {
+    if let origin = item.origin {
+      if let verifiedAt = verifiedAtByOrigin[origin], verifiedAt >= item.startedAt, item.read.canReadAgain() {
+        item.response.resume(returning: item.read)
+        advance()
+        return
+      }
+      if let dismissedAt = dismissedAtByOrigin[origin], dismissedAt >= item.startedAt {
+        item.response.resume(throwing: VisitResult.dismissed)
+        advance()
+        return
+      }
+    }
+    active = item
+    visit = Visit(id: item.id, read: item.read)
+  }
+
+  private func advance() {
+    guard active == nil, !queue.isEmpty else { return }
+    let next = queue.removeFirst()
+    presentOrResolve(next)
+  }
+
+  private func cancel(_ id: UUID) {
+    if let idx = queue.firstIndex(where: { $0.id == id }) {
+      let removed = queue.remove(at: idx)
+      removed.response.resume(throwing: VisitResult.dismissed)
+      return
+    }
+    finish(id, replay: false)
+  }
+
+  func finish(_ id: UUID, replay: Bool, reviewed: Bool = false) {
+    guard let current = active, current.id == id else { return }
+    active = nil
+    visit = nil
+    let now = Date()
+    if let origin = current.origin {
+      if replay && current.read.canReadAgain() {
+        verifiedAtByOrigin[origin] = now
+      } else if !reviewed {
+        dismissedAtByOrigin[origin] = now
+      }
+    }
+    if replay && current.read.canReadAgain() {
+      current.response.resume(returning: current.read)
+    } else {
+      current.response.resume(throwing: reviewed ? VisitResult.reviewed : VisitResult.dismissed)
+    }
+    advance()
   }
 }
 

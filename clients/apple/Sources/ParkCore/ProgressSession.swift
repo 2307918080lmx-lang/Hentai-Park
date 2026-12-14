@@ -75,6 +75,13 @@ public struct LibraryLockState: Sendable {
     public mutating func authenticated() { load(enabled: false) }
 }
 
+public enum DataSavingMode: String, Sendable {
+    case off, standard, searchOnly = "super"
+
+    public var showsHomeFeeds: Bool { self == .off }
+    public var searchOnlySources: Bool { self == .searchOnly }
+}
+
 public struct LibraryPrivacy: Decodable, Sendable {
     public let adultConfirmed: Bool?
     public let onboarded: Bool?
@@ -95,7 +102,9 @@ public struct LibraryPrivacy: Decodable, Sendable {
     public let homeMedia: String?
     public let homeExpandedDomains, homeHiddenSources: [String]?
     public let dataSavingMode: String?
+    public var savingMode: DataSavingMode { DataSavingMode(rawValue: dataSavingMode ?? "") ?? .off }
     public let domainOrder: [String]?
+    public let autoSourceUpdates: Bool?
     public let proxy: String?
 
     public var subscriptionHours: Int {
@@ -544,7 +553,7 @@ public actor ProgressSession {
     }
 
     public func setPrivacyPreference(_ name: String, enabled: Bool) async throws {
-        guard ["blurCovers", "secureScreen", "appLock", "subscriptionNotifications", "subscriptionNotificationPreview"].contains(name) else {
+        guard ["blurCovers", "secureScreen", "appLock", "subscriptionNotifications", "subscriptionNotificationPreview", "autoSourceUpdates"].contains(name) else {
             throw CocoaError(.coderInvalidValue)
         }
         try await run { store, _ in try store.savePreference(name: name, json: enabled ? "true" : "false") }
@@ -561,7 +570,7 @@ public actor ProgressSession {
     }
 
     public func setPreference(_ name: String, json: String) async throws {
-        guard ["language", "themeMode", "seedColor", "autoTranslateContent", "homeCategories", "domainOrder", "proxy", "appLockAfter", "subscriptionUpdateHours", "onboarded"].contains(name) else {
+        guard ["language", "themeMode", "seedColor", "autoTranslateContent", "homeCategories", "domainOrder", "proxy", "appLockAfter", "subscriptionUpdateHours", "onboarded", "dataSavingMode"].contains(name) else {
             throw CocoaError(.coderInvalidValue)
         }
         if name == "proxy" {

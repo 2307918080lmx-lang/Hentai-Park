@@ -95,6 +95,9 @@ public struct InstalledSite: Identifiable, Sendable {
   public let thumbnails: Bool
   public let album: Bool
   public let interaction: Bool
+  public let favorites: Bool
+  public let favoriteFolders: Bool
+  public let favoriteTarget: Bool
   public let random: Bool
   fileprivate let resolveLink: Bool
   public let subscriptionUpdates: Bool
@@ -134,6 +137,9 @@ public struct InstalledSite: Identifiable, Sendable {
     thumbnails = site["thumbnails"] as? Bool == true
     album = site["album"] as? Bool == true
     interaction = site["interaction"] as? Bool == true
+    favorites = site["favorites"] as? Bool == true
+    favoriteFolders = site["favoriteFolders"] as? Bool == true
+    favoriteTarget = site["favoriteTarget"] as? Bool == true
     random = site["random"] as? Bool == true
     resolveLink = site["resolveLink"] as? Bool == true
     subscriptionUpdates = site["subscriptionUpdates"] as? Bool == true
@@ -598,16 +604,17 @@ extension ProgressSession {
     public let id: String
     public let name: String
     public let enabled: Bool
+    public let thirdParty: Bool
+    fileprivate let record: String
   }
 
   public func managedSites(_ library: SourceLibrary) async throws -> [ManagedSite] {
     let root = directory
     return try await run { _, request in
-      struct Row: Decodable { let key: String; let order: Int; let enabled: Bool }
-      struct Registry: Decodable { let sources: [Row] }
       let service = try library.service(directory: root, request: request)
       let json = try service.pluginRegistry(request: request)
-      let rows = try JSONDecoder().decode(Registry.self, from: Data(json.utf8)).sources
+      guard let registry = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
+            let rows = registry["sources"] as? [[String: Any]] else { throw SiteReadError.malformed }
       var names = Dictionary(uniqueKeysWithValues: try library.bundledSites())
       let available = try service.discoverySources(request: request)
       if let items = try JSONSerialization.jsonObject(with: Data(available.utf8)) as? [[String: Any]] {
@@ -615,8 +622,13 @@ extension ProgressSession {
           if let key = item["key"] as? String, let name = item["name"] as? String { names[key] = name }
         }
       }
-      return rows.sorted { $0.order < $1.order }.map {
-        ManagedSite(id: $0.key, name: names[$0.key] ?? $0.key, enabled: $0.enabled)
+      return try rows.sorted { ($0["order"] as? Int ?? 0) < ($1["order"] as? Int ?? 0) }.map { row in
+        guard let key = row["key"] as? String else { throw SiteReadError.malformed }
+        let origin = row["origin"] as? String ?? "builtin"
+        let data = try JSONSerialization.data(withJSONObject: row)
+        return ManagedSite(id: key, name: names[key] ?? key, enabled: row["enabled"] as? Bool ?? true,
+                           thirdParty: origin != "official" && origin != "builtin",
+                           record: String(decoding: data, as: UTF8.self))
       }
     }
   }
@@ -636,6 +648,116 @@ extension ProgressSession {
   }
 
   #if os(macOS) || os(iOS)
+  public struct SiteUpdate: Identifiable, @unchecked Sendable {
+    public let id, name, version, host: String
+    public let thirdParty: Bool
+    fileprivate let change: PluginChange
+  }
+
+  public struct RepositorySite: Identifiable, Decodable, Sendable {
+    public var id: String { url }
+    public let name, url, repositoryUrl: String
+    public let key, version, sha256, linkVersion: String?
+  }
+
+  private var pluginClientVersion: String {
+    get throws {
+      guard let app = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        else { throw SiteReadError.malformed }
+      return app
+    }
+  }
+
+  public func siteUpdates(_ library: SourceLibrary) async throws -> ([SiteUpdate], Bool) {
+    let root = directory, app = try pluginClientVersion
+    return try await run { _, request in
+      let service = try library.service(directory: root, request: request)
+      let changes = try service.checkAllPluginUpdates(app: app, request: request)
+      let items = try changes.items().compactMap { change -> SiteUpdate? in
+        struct Entry: Decodable { let key, version, url: String; let name: String? }
+        struct Existing: Decodable { let origin: String? }
+        struct Change: Decodable { let entry: Entry?; let existing: Existing }
+        let info = try JSONDecoder().decode(Change.self, from: Data(change.description().utf8))
+        guard let entry = info.entry else { return nil }
+        return SiteUpdate(id: entry.key, name: entry.name ?? entry.key, version: entry.version,
+                          host: URL(string: entry.url)?.host ?? "", thirdParty: info.existing.origin == "url", change: change)
+      }
+      return (items, changes.incomplete())
+    }
+  }
+
+  public func installUpdate(_ library: SourceLibrary, update: SiteUpdate) async throws {
+    let root = directory, app = try pluginClientVersion
+    try await run { _, request in
+      let service = try library.service(directory: root, request: request)
+      let offer = try service.previewPluginChange(change: update.change, app: app, request: request)
+      try service.confirmPlugin(offer: offer, browser: SiteCookieRecovery(), request: request)
+    }
+  }
+
+  public func repositorySites(_ library: SourceLibrary, address: String) async throws -> [RepositorySite] {
+    let root = directory
+    return try await run { _, request in
+      let service = try library.service(directory: root, request: request)
+      let json = try service.pluginRepository(address: address, request: request)
+      return try JSONDecoder().decode([RepositorySite].self, from: Data(json.utf8))
+    }
+  }
+
+  public func linkSites(_ library: SourceLibrary, address: String, keys: [String]) async throws {
+    let root = directory
+    try await run { _, request in
+      let service = try library.service(directory: root, request: request)
+      try service.linkPluginRepository(address: address, keys: keys, request: request)
+    }
+  }
+
+  public struct SiteReview: Identifiable, @unchecked Sendable {
+    public let id, name, version, host: String
+    public let domains: [String]
+    fileprivate let offer: PluginOffer
+    fileprivate let root: URL
+  }
+
+  public func previewSite(_ library: SourceLibrary, site: RepositorySite) async throws -> SiteReview {
+    let root = directory, app = try pluginClientVersion
+    return try await run { _, request in
+      let service = try library.service(directory: root, request: request)
+      let offer = try service.previewRepositoryPlugin(url: site.url, expectedSha256: site.sha256,
+        repositoryUrl: site.repositoryUrl, expectedKey: site.key, app: app, request: request)
+      struct Manifest: Decodable { let key, name, version: String; let domains: [String]? }
+      struct Detail: Decodable { let manifest: Manifest }
+      let manifest = try JSONDecoder().decode(Detail.self, from: Data(offer.description().utf8)).manifest
+      guard site.version == nil || site.version == manifest.version else { throw SiteReadError.malformed }
+      return SiteReview(id: manifest.key, name: manifest.name, version: manifest.version,
+                        host: URL(string: site.url)?.host ?? "", domains: manifest.domains ?? [], offer: offer, root: root)
+    }
+  }
+
+  public func installSite(_ library: SourceLibrary, review: SiteReview) async throws {
+    let root = directory
+    guard review.root == root else { throw SiteReadError.malformed }
+    try await run { _, request in
+      let service = try library.service(directory: root, request: request)
+      try service.confirmPlugin(offer: review.offer, browser: SiteCookieRecovery(), request: request)
+    }
+  }
+
+  public func editSites(_ library: SourceLibrary, sites: [ManagedSite], action: String, category: String?) async throws {
+    let root = directory, app = try pluginClientVersion
+    try await run { _, request in
+      let service = try library.service(directory: root, request: request)
+      if action == "uninstall" {
+        for site in sites where site.thirdParty {
+          let offer = try service.previewInstalledPlugin(expected: site.record, action: action, bundled: nil, app: app, request: request)
+          try service.confirmPlugin(offer: offer, browser: SiteCookieRecovery(), request: request)
+        }
+      } else {
+        try service.editPlugins(keys: sites.map(\.id), action: action, category: category, request: request)
+      }
+    }
+  }
+
   public func clearCookies(_ library: SourceLibrary, source: String) async throws {
     let root = directory
     try await run { _, request in

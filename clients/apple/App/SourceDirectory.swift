@@ -400,6 +400,67 @@ enum InstalledSources {
   @State private var confirm = false
   @State private var categories = false
   @State private var measuring = false
+  @State private var selecting = false
+  @State private var selected = Set<String>()
+  @State private var removing = false
+  @State private var updates: [ProgressSession.SiteUpdate] = []
+  @State private var notice: String?
+  @State private var adding = false
+  @State private var address = ""
+  @State private var repository: [ProgressSession.RepositorySite] = []
+  @State private var review: ProgressSession.SiteReview?
+  @State private var applyingUpdates = false
+  @State private var autoCheck = false
+  @State private var pendingUpdate: ProgressSession.SiteUpdate?
+
+  private var chosen: [ProgressSession.ManagedSite] { rows.filter { selected.contains($0.id) } }
+  private var removable: [ProgressSession.ManagedSite] { chosen.filter(\.thirdParty) }
+  private var linkKeys: [String] { repository.filter { $0.linkVersion != nil }.compactMap(\.key) }
+
+  @ViewBuilder private var actions: some View {
+    if selecting {
+      HStack {
+        Button(tr("取消")) { selecting = false; selected.removeAll() }
+        Button(tr(selected.count == rows.count ? "取消全选" : "全选")) {
+          selected = selected.count == rows.count ? [] : Set(rows.map(\.id))
+        }
+        Menu(tr("批量操作") + " (\(selected.count))") {
+          Button(tr("启用")) { edit("enable") }
+          Button(tr("停用")) { edit("disable") }
+          Button(tr("置顶")) { edit("first") }
+          Button(tr("置底")) { edit("last") }
+          Menu(tr("选择分类")) {
+            Button(tr("默认")) { edit("category") }
+            ForEach(discoveryDomains(order: [], dimension: "all", media: "all"), id: \.self) { id in
+              Button(tr(appleCategoryOptions.first { $0.id == id }?.label ?? id)) { edit("category", id) }
+            }
+          }
+          Button(tr("卸载"), role: .destructive) { removing = true }.disabled(removable.isEmpty)
+        }.disabled(selected.isEmpty)
+      }
+    } else {
+      HStack {
+        Button(tr("批量操作")) { selecting = true }.disabled(rows.isEmpty)
+        Button(tr("添加站点")) { adding = true }
+        Button(tr("检查更新")) { Task { await checkUpdates() } }
+      }
+    }
+    if let notice { Text(tr(notice)).font(.caption) }
+    if !updates.isEmpty && !selecting {
+      Button(tr("更新全部") + " (\(updates.count))") { applyingUpdates = true }
+    }
+  }
+
+  @ViewBuilder private var updateList: some View {
+    ForEach(updates) { item in
+      Button { pendingUpdate = item } label: {
+        VStack(alignment: .leading) {
+          Text(item.name + " · " + item.version)
+          Text(tr(item.thirdParty ? "第三方站点" : "官方站点仓库") + " · " + item.host).font(.caption)
+        }
+      }
+    }
+  }
 
   var body: some View {
     VStack(alignment: .leading) {
@@ -409,17 +470,58 @@ enum InstalledSources {
         Spacer()
         Button(tr("恢复站点默认顺序")) { confirm = true }.disabled(measuring)
       }.padding()
-      Button(tr("分类顺序")) { categories = true }
-      if measuring {
-        Button(tr("取消探测")) { measuring = false }
-        ProgressView()
-      } else {
-        Button(tr("测速并自动排序")) { measuring = true }.disabled(rows.isEmpty)
-        if displayOrder.measured { Button(tr("恢复原显示顺序")) { displayOrder.clear() } }
+      actions.disabled(measuring).padding(.horizontal)
+      if !selecting {
+        Button(tr("分类顺序")) { categories = true }
+        if measuring {
+          Button(tr("取消探测")) { measuring = false }
+          ProgressView()
+        } else {
+          Button(tr("测速并自动排序")) { measuring = true }.disabled(rows.isEmpty)
+          if displayOrder.measured { Button(tr("恢复原显示顺序")) { displayOrder.clear() } }
+        }
       }
       if failed { Button(tr("重试")) { Task { await update {} } }.padding(.horizontal) }
       if busy { ProgressView() }
-      List(Array(rows.enumerated()), id: \.element.id) { index, row in
+      List {
+        if !selecting {
+          Toggle(tr("自动检查"), isOn: Binding(get: { autoCheck }, set: { value in
+            Task { await update {
+              try await session.setPrivacyPreference("autoSourceUpdates", enabled: value)
+              autoCheck = value
+            } }
+          }))
+          .disabled(measuring)
+          if !updates.isEmpty { Section(header: Text(tr("确认前请核对插件来源和版本。"))) { updateList } }
+          if !repository.isEmpty {
+            Section(header: Text(tr("添加站点"))) {
+              if !linkKeys.isEmpty, let url = repository.first?.repositoryUrl {
+                Text(linkKeys.joined(separator: " · ")).font(.caption)
+                Button(tr("关联已安装站点并检查更新")) {
+                  Task {
+                    await update {
+                      try await session.linkSites(library, address: url, keys: linkKeys)
+                      repository = []
+                    }
+                    if !failed { await checkUpdates() }
+                  }
+                }
+              }
+              ForEach(repository) { site in
+                Button(site.name + " " + (site.version ?? "")) {
+                  Task { await update { review = try await session.previewSite(library, site: site) } }
+                }
+              }
+              Button(tr("取消")) { repository = [] }
+            }
+          }
+        }
+        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+        if selecting {
+          Toggle(row.name, isOn: Binding(get: { selected.contains(row.id) }, set: { value in
+            if value { selected.insert(row.id) } else { selected.remove(row.id) }
+          }))
+        } else {
         HStack {
           Text(row.name)
           if let elapsed = displayOrder.elapsed[row.id] {
@@ -444,6 +546,8 @@ enum InstalledSources {
             .accessibilityLabel(Text(tr("下移") + " " + row.name)).disabled(index + 1 == rows.count)
             .accessibilityIdentifier("site-down:" + row.id)
         }.buttonStyle(.borderless).disabled(measuring)
+        }
+        }
       }
     }.disabled(busy)
     .sheet(item: $editingSite) { site in
@@ -453,7 +557,50 @@ enum InstalledSources {
     .sheet(isPresented: $categories) {
       CategoryOrderView(session: session, tr: tr) { categories = false }
     }
-    .task { await update {} }
+    .task {
+      await update {}
+      if let settings = try? await session.privacySettings() {
+        autoCheck = settings.autoSourceUpdates == true
+        if autoCheck { await checkUpdates() }
+      }
+    }
+    .alert(tr("添加站点"), isPresented: $adding) {
+      TextField("HTTPS URL", text: $address)
+      Button(tr("取消"), role: .cancel) {}
+      Button(tr("预览")) {
+        let url = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task { await update {
+          repository = try await session.repositorySites(library, address: url)
+          if repository.isEmpty { throw CocoaError(.fileReadCorruptFile) }
+        } }
+      }
+    }
+    .alert(tr("安装"), isPresented: Binding(get: { review != nil }, set: { if !$0 { review = nil } }),
+           presenting: review) { item in
+      Button(tr("取消"), role: .cancel) {}
+      Button(tr("安装")) {
+        Task { await update {
+          try await session.installSite(library, review: item)
+          repository = []
+          changed()
+        } }
+      }
+    } message: { item in
+      Text(([item.name + " " + item.version, item.id, item.host] + item.domains).joined(separator: "\n"))
+    }
+    .alert(tr("卸载所选第三方站点？"), isPresented: $removing) {
+      Button(tr("取消"), role: .cancel) {}
+      Button(tr("卸载"), role: .destructive) { edit("uninstall") }
+    } message: { Text(removable.map(\.name).joined(separator: "\n")) }
+    .alert(tr("更新全部"), isPresented: $applyingUpdates) {
+      Button(tr("取消"), role: .cancel) {}
+      Button(tr("更新全部")) { Task { await install(updates) } }
+    } message: { Text(updates.map { $0.name + " " + $0.version + " · " + $0.host }.joined(separator: "\n")) }
+    .alert(tr("更新"), isPresented: Binding(get: { pendingUpdate != nil }, set: { if !$0 { pendingUpdate = nil } }),
+           presenting: pendingUpdate) { item in
+      Button(tr("取消"), role: .cancel) {}
+      Button(tr("更新")) { Task { await install([item]) } }
+    } message: { item in Text(item.name + " " + item.version + " · " + item.host) }
     .task(id: measuring) {
       guard measuring else { return }
       do { try await displayOrder.measure(session, library: library) }
@@ -468,6 +615,46 @@ enum InstalledSources {
         NotificationCenter.default.post(name: .parkSiteOrderChanged, object: nil)
       } } }
     } message: { Text(tr("将替换当前手动排列的站点顺序，是否继续？")) }
+  }
+
+  private func changed() {
+    displayOrder.clear()
+    NotificationCenter.default.post(name: .parkSiteOrderChanged, object: nil)
+    updates.removeAll()
+    notice = nil
+  }
+
+  private func edit(_ action: String, _ category: String? = nil) {
+    let sites = chosen
+    Task { await update {
+      defer { changed() }
+      try await session.editSites(library, sites: sites, action: action, category: category)
+      selecting = false
+      selected.removeAll()
+    } }
+  }
+
+  private func checkUpdates() async {
+    await update {
+      let result = try await session.siteUpdates(library)
+      updates = result.0
+      notice = result.1 ? "部分站点更新失败" : (updates.isEmpty ? "站点已是最新版本" : nil)
+    }
+  }
+
+  private func install(_ items: [ProgressSession.SiteUpdate]) async {
+    await update {
+      notice = nil
+      for item in items {
+        try Task.checkCancellation()
+        do {
+          try await session.installUpdate(library, update: item)
+          updates.removeAll { $0.id == item.id }
+          displayOrder.clear()
+          NotificationCenter.default.post(name: .parkSiteOrderChanged, object: nil)
+        } catch { notice = "部分站点更新失败" }
+      }
+    }
   }
 
   private func move(_ index: Int, _ offset: Int) {
@@ -488,7 +675,15 @@ enum InstalledSources {
       try await change()
       rows = try await session.managedSites(library)
       failed = false
-    } catch { if !Task.isCancelled { failed = true } }
+    } catch {
+      if !Task.isCancelled {
+        failed = true
+        if let current = try? await session.managedSites(library) {
+          rows = current
+          selected.formIntersection(current.map(\.id))
+        }
+      }
+    }
   }
 }
 
@@ -569,6 +764,7 @@ enum SourceResultsMerge {
 }
 
 @MainActor struct SourceResults: View {
+  @Environment(\.dataSavingMode) private var savingMode
   let session: ProgressSession
   let library: SourceLibrary
   let site: InstalledSite
@@ -600,7 +796,10 @@ enum SourceResultsMerge {
   @State private var chosenFeed: String?
   @State private var filters: [String: [String: PluginOptionValue]] = [:]
   @State private var limits: [String: [String: [String: String]]] = [:]
+  @State private var dateRanges: [String: ClosedRange<Date>] = [:]
+  @State private var remembered: Set<String> = []
   @State private var showFilters = false
+  @State private var preparingFilters = false
   @State private var settingsChanged = false
   @State private var showLogin = false
   @State private var albumScope: Data?
@@ -614,7 +813,11 @@ enum SourceResultsMerge {
   @StateObject private var filterPrompt = SitePrompt()
 
   private var feed: String? { chosenFeed ?? site.entryFeed?.key }
-  private var searching: Bool { !keyword.isEmpty || filterSearch || startingLink != nil }
+  private var searchOnly: Bool {
+    startInSearch || (savingMode.searchOnlySources && startingLink == nil && referenceDomain == nil)
+  }
+  private var awaitingSearch: Bool { searchOnly && (site.search != true || keyword.isEmpty && !filterSearch) }
+  private var searching: Bool { searchOnly || !keyword.isEmpty || filterSearch || startingLink != nil }
   private var scope: String { !searching ? "feed:" + (feed ?? "") : "search" }
   private var commonRules: [String: SiteCommonRule] {
     if searching { return catalog?.searchCommonFilters ?? [:] }
@@ -651,12 +854,12 @@ enum SourceResultsMerge {
             Button { refreshResults() } label: { Image(systemName: "arrow.clockwise") }
               .accessibilityLabel(Text(tr("刷新")))
               .accessibilityIdentifier("site-results-refresh")
-              .disabled(loading || (keyword.isEmpty && !filterSearch && startingLink == nil && feed == nil))
+              .disabled(loading || awaitingSearch || (keyword.isEmpty && !filterSearch && startingLink == nil && feed == nil))
             if catalog?.hasSettings == true { Button(tr("站点设置")) { showLogin = true } }
-            if site.album, catalog != nil, startingLink == nil, searching || feed != nil {
+            if site.album, catalog != nil, startingLink == nil, !awaitingSearch, searching || feed != nil {
               Button(tr("相册")) { openAlbum() }
             }
-            if site.category == "shortvideo", site.nativeVideo, catalog != nil {
+            if site.category == "shortvideo", site.nativeVideo, catalog != nil, !awaitingSearch {
               Button(tr("短视频模式")) { shortStart = nil; showShorts = true }
                 .accessibilityIdentifier("short-range")
             }
@@ -682,8 +885,15 @@ enum SourceResultsMerge {
                 Text(catalog.feeds.first { $0.key == feed }.map { catalog.localized($0.label ?? $0.key) } ?? tr("全部站点"))
               }
             }
-            if startingLink == nil && (!definitions.isEmpty || !commonRules.isEmpty) { Button(tr("筛选")) { showFilters = true } }
-            if site.random && startingTag == nil && startingLink == nil {
+            if startingLink == nil && (!searchOnly || site.search == true) && (searching || feed != nil) {
+              Button(tr("筛选")) {
+                if filters[scope] == nil {
+                  preparingFilters = true
+                  attempt += 1
+                } else { showFilters = true }
+              }.disabled(catalog == nil || (loading && filters[scope] == nil))
+            }
+            if !searchOnly && site.random && startingTag == nil && startingLink == nil {
               Button(tr(randomRequest == nil ? "随机一部" : "取消")) {
                 randomError = nil
                 randomRequest = randomRequest == nil ? UUID() : nil
@@ -708,7 +918,7 @@ enum SourceResultsMerge {
           }
           if let randomError { Text(tr(randomError)).font(.caption) }
           List {
-            let filterVoice=site.mediaType=="voice" && referenceDomain==nil && (searching || feed != nil)
+            let filterVoice=site.mediaType=="voice" && referenceDomain==nil && !awaitingSearch && (searching || feed != nil)
             if filterVoice{
               Picker(tr("媒体类型"),selection:$voiceForm){
                 ForEach(["all","audioOnly","videoOnly","mixed","unknown"],id:\.self){key in Text(tr(["audioOnly":"纯音频","videoOnly":"带视频","mixed":"音画混合","unknown":"未标注"][key] ?? "全部")).tag(key)}
@@ -734,6 +944,8 @@ enum SourceResultsMerge {
               Button(tr("重试")) { attempt += 1 }
             } else if loading {
               ProgressView()
+            } else if awaitingSearch {
+              Text(tr(site.search == true ? "站点页不自动加载作品，输入关键词后搜索" : "此站点不支持搜索"))
             } else if next {
               Button(tr("加载更多")) {
                 loading = true
@@ -748,7 +960,7 @@ enum SourceResultsMerge {
       }
     }
     .onChange(of:scope){_ in voiceForm="all";voiceLanguage="all"}
-    .task(id: attempt) {
+    .task(id: attempt) { [attempt] in
       if delivered == attempt { return }
       loading = true
       problem = nil
@@ -760,12 +972,7 @@ enum SourceResultsMerge {
           let options = try await session.browseOptions(library, site: site.key, locale: locale)
           try Task.checkCancellation()
           catalog = options
-          if startInSearch && startingTag == nil && attempt == 0 && keyword.isEmpty {
-            filterSearch = true
-            loading = false
-            delivered = attempt
-            return
-          } else if let startingTag {
+          if let startingTag {
             requestKeyword = startingTag.keyword
             requestFilterSearch = !startingTag.filters.isEmpty
             requestValues = SiteBrowseOptions.defaults(options.searchFilters).merging(startingTag.filters) { _, value in value }
@@ -773,12 +980,41 @@ enum SourceResultsMerge {
             keyword = requestKeyword
             filterSearch = requestFilterSearch
             filters["search"] = requestValues
-          } else {
-            let options = searching ? options.searchFilters : options.feeds.first { $0.key == feed }?.options ?? []
-            requestValues = filters[scope] ?? SiteBrowseOptions.defaults(options)
           }
         }
-        if requestKeyword.isEmpty && !requestFilterSearch && startingLink == nil && feed == nil {
+        // A stored dynamic preset may itself need a site request. Wait for explicit search first.
+        if searchOnly && site.search != true ||
+            !preparingFilters && requestKeyword.isEmpty && !requestFilterSearch && startingLink == nil && (searchOnly || feed == nil) {
+          loading = false
+          delivered = attempt
+          return
+        }
+        let requestedScope = scope
+        if startingLink == nil, filters[requestedScope] == nil, searching || feed != nil {
+          let savedFeed = searching ? nil : feed
+          let preset = incognito ? nil : try await session.filterPreset(source: site.key, feed: savedFeed)
+          try Task.checkCancellation()
+          guard self.attempt == attempt, scope == requestedScope else { return }
+          if let preset {
+            requestValues = try await preset.restored(source: site.key, feed: savedFeed, keyword: requestKeyword,
+                                                      definitions: definitions) { query in
+              try await prompt.perform { ticket in
+                try await session.filterChoices(library, query: query, confirmation: ticket)
+              }
+            }
+            try Task.checkCancellation()
+            guard self.attempt == attempt, scope == requestedScope else { return }
+            limits[requestedScope] = preset.boundaries(commonRules)
+            dateRanges[requestedScope] = preset.dates
+            remembered.insert(requestedScope)
+          } else {
+            requestValues = SiteBrowseOptions.defaults(definitions)
+          }
+          filters[requestedScope] = requestValues
+        }
+        if preparingFilters {
+          preparingFilters = false
+          showFilters = true
           loading = false
           delivered = attempt
           return
@@ -790,13 +1026,15 @@ enum SourceResultsMerge {
             common: try SiteCommonRule.validated(limits[scope] ?? [:], rules: commonRules), confirmation: ticket)
         }
         try Task.checkCancellation()
-        works = SourceResultsMerge.page(works, result.items, replace: replacingResults, id: \.id)
+        guard self.attempt == attempt, scope == requestedScope else { return }
+        let matching = SiteWork.withinDays(result.items, dateRanges[requestedScope])
+        works = SourceResultsMerge.page(works, matching, replace: replacingResults, id: \.id)
         replacingResults = false
         cursor = result.cursor
         next = result.hasNext
         delivered = attempt
-      } catch { if !Task.isCancelled { problem = siteMessage(error) } }
-      if !Task.isCancelled { loading = false }
+      } catch { if !Task.isCancelled && self.attempt == attempt { problem = siteMessage(error) } }
+      if !Task.isCancelled && self.attempt == attempt { loading = false }
     }.siteConfirmation(prompt, tr: tr)
     .sheet(isPresented: $showShorts) {
       ShortVideoSequence(session: session, library: library, site: site, initialID: shortStart,
@@ -810,6 +1048,8 @@ enum SourceResultsMerge {
     }
     .sheet(isPresented: $showFilters) {
       if let catalog {
+        let target = scope
+        let targetFeed = searching ? nil : feed
         PluginFilterForm(localize: catalog.localized, definitions: definitions,
                          values: filters[scope] ?? SiteBrowseOptions.defaults(definitions), tr: tr,
                          query: { option, values in
@@ -820,15 +1060,39 @@ enum SourceResultsMerge {
                              try await session.filterChoices(library, query: query, confirmation: ticket)
                            }
                          }, commonRules: commonRules, sharedDimensions: sharedDimensions,
-                         limits: limits[scope] ?? [:]) { values, boundaries in
-          filters[scope] = values
-          limits[scope] = boundaries
+                         limits: limits[target] ?? [:], allowsDates: true, dates: dateRanges[target],
+                         remember: incognito ? nil : remembered.contains(target)) { values, boundaries, dates, remember in
+          guard target == scope else { throw CancellationError() }
+          if let remember, !incognito {
+            let safe = Set(definitions.filter { $0.secret != true && $0.type != "password" }.map(\.key))
+            let selected = values.filter { safe.contains($0.key) }
+            let common = try SiteCommonRule.validated(boundaries, rules: commonRules)
+            let usePreset = remember && (selected != SiteBrowseOptions.defaults(definitions).filter { safe.contains($0.key) }
+                                         || !common.isEmpty || dates != nil)
+            if usePreset || remembered.contains(target) {
+              let preset = SiteFilterPreset(filters: selected, common: common, dates: dates)
+              try await session.saveFilterPreset(source: site.key, feed: targetFeed, value: usePreset ? preset : nil)
+            }
+            if usePreset { remembered.insert(target) } else { remembered.remove(target) }
+          }
+          guard target == scope else { throw CancellationError() }
+          filters[target] = values
+          limits[target] = boundaries
+          dateRanges[target] = dates
+          if searchOnly { filterSearch = true }
           restartResults()
         }.siteConfirmation(filterPrompt, tr: tr)
       }
     }
     .sheet(isPresented: $showLogin, onDismiss: {
-      if settingsChanged { settingsChanged = false; filters = [:]; limits = [:]; restartResults() }
+      if settingsChanged {
+        settingsChanged = false
+        filters = [:]
+        limits = [:]
+        dateRanges = [:]
+        remembered = []
+        restartResults()
+      }
     }) {
       SiteSettingsPage(session: session, library: library, site: site, locale: locale, tr: tr,
                        changed: { settingsChanged = true }, signedIn: { showLogin = false })
@@ -855,6 +1119,7 @@ enum SourceResultsMerge {
 
   private func submit() {
     let next = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    if searchOnly && next.isEmpty { return }
     if next != keyword, let catalog, var values = filters["search"] {
       let dependent = Set(catalog.searchFilters.filter { $0.keywordDependent == true }.map(\.key))
       SiteBrowseOptions.reset(dependent, in: catalog.searchFilters, values: &values)
@@ -878,6 +1143,7 @@ enum SourceResultsMerge {
   }
 
   private func requestFirstPage() {
+    preparingFilters = false
     cursor = nil
     next = false
     page = 1
@@ -1045,6 +1311,7 @@ private enum DetailDestination: Hashable, Identifiable {
   @State private var saving = false
   @State private var saveFailed = false
   @State private var favoriteRevision = 0
+  @State private var showInteractions = false
   @State private var favoriteReadFailed = false
   @State private var cover: CGImage?
   @State private var imageFailed = false
@@ -1224,6 +1491,12 @@ private enum DetailDestination: Hashable, Identifiable {
                 if recorder.failures.contains(work.libraryID) {
                   Text(tr("录制失败，已保存已有内容"))
                 }
+              }
+              if site.interaction {
+                Button(tr("原站互动")) { showInteractions = true }
+                  .sheet(isPresented: $showInteractions) {
+                    HistorySiteInteractions(work: work, session: session, library: library, tr: tr)
+                  }
               }
               Button(tr(work.favorite ? "取消应用内收藏" : "应用内收藏")) {
                 changeFavorite(to: !work.favorite, checkSimilar: true)

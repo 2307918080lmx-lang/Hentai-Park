@@ -457,10 +457,11 @@ enum DownloadTileAction: Equatable {
     }
 }
 
-@MainActor private struct ShelfCover: View {
+@MainActor struct ShelfCover: View {
     let session: ProgressSession
     let source: String
     let address: String
+    var placeholder = "book.closed"
     @Environment(\.blurCovers) private var blurCovers
     @State private var pixels: CGImage?
 
@@ -468,11 +469,11 @@ enum DownloadTileAction: Equatable {
         Group {
             if let pixels {
                 Image(decorative: pixels, scale: 1).resizable().scaledToFit().blur(radius: blurCovers ? 14 : 0)
-            } else { Image(systemName: "book.closed").foregroundColor(.secondary) }
+            } else { Image(systemName: placeholder).foregroundColor(.secondary) }
         }.frame(maxWidth: .infinity, maxHeight: 150).accessibilityHidden(true)
             .task(id: address) {
                 pixels = nil
-                guard let library = InstalledSources.library else { return }
+                guard !address.isEmpty, let library = InstalledSources.library else { return }
                 do {
                     let asset = try await session.siteImage(library, site: source, address: address)
                     let image = try await decodedPage(asset, maxSize: 360)

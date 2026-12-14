@@ -670,6 +670,197 @@ enum ShortCachePlan {
   }
 }
 
+@MainActor private final class MovieChat: ObservableObject {
+  struct Configuration: Equatable {
+    let player: ObjectIdentifier
+    let key: ChapterKey
+  }
+  struct Connection: Equatable {
+    let player: ObjectIdentifier
+    let key: ChapterKey
+    let active: Bool
+    let retry: Int
+  }
+  enum Status { case idle, connecting, connected, failed }
+  @Published private(set) var area: DanmakuArea?
+  private(set) var configuredKey: ChapterKey?
+  @Published private(set) var status = Status.idle
+  @Published private(set) var saving = false
+  @Published private(set) var saveFailed = false
+  @Published private(set) var revision = 0
+  private var generation = UUID()
+  var queue = DanmakuQueue()
+
+  func configure(_ library: SourceLibrary, session: ProgressSession, key: ChapterKey) async {
+    if configuredKey != key {
+      stop()
+      area = nil
+      configuredKey = nil
+      saveFailed = false
+    }
+    let stored = try? await session.liveChatArea(library, source: key.source)
+    guard !Task.isCancelled else { return }
+    configuredKey = key
+    area = stored
+  }
+
+  func changeArea(_ value: DanmakuArea, session: ProgressSession) {
+    guard !saving, area != value else { return }
+    saving = true
+    saveFailed = false
+    let key = configuredKey
+    Task {
+      defer { saving = false }
+      do {
+        try await session.saveDanmakuArea(value)
+        guard key == configuredKey else { return }
+        area = value
+      } catch { saveFailed = true }
+    }
+  }
+
+  func stop() {
+    generation = UUID()
+    queue = DanmakuQueue()
+    status = .idle
+  }
+
+  func listen(_ library: SourceLibrary, session: ProgressSession, key: ChapterKey) async {
+    stop()
+    let id = generation
+    for delay in [0, 1, 3, 7] {
+      guard !Task.isCancelled, id == generation else { return }
+      status = .connecting
+      queue = DanmakuQueue()
+      revision &+= 1
+      do {
+        if delay > 0 { try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000) }
+        guard !Task.isCancelled, id == generation else { return }
+        for try await event in await session.liveChat(library, key: key) {
+          guard !Task.isCancelled, id == generation else { return }
+          if status != .connected { status = .connected }
+          if case .messages(let rows) = event {
+            let idle = queue.isEmpty
+            queue.append(rows, at: ProcessInfo.processInfo.systemUptime)
+            if idle { revision &+= 1 }
+          }
+        }
+      } catch is CancellationError { return }
+      catch { continue }
+    }
+    if id == generation && !Task.isCancelled { status = .failed }
+  }
+}
+
+@MainActor private struct MovieChatControls: View {
+  @ObservedObject var chat: MovieChat
+  let session: ProgressSession
+  @Binding var enabled: Bool
+  let tr: (String) -> String
+  let retry: () -> Void
+
+  private func label(_ area: DanmakuArea) -> String {
+    switch area {
+    case .topQuarter: return tr("上方四分之一")
+    case .topHalf: return tr("上半屏")
+    case .bottomHalf: return tr("下半屏")
+    case .full: return tr("全屏")
+    }
+  }
+
+  var body: some View {
+    Menu {
+      Toggle(tr("直播弹幕"), isOn: $enabled)
+      if enabled {
+        if chat.status == .failed {
+          Button(tr("重试弹幕"), action: retry)
+        } else if chat.status == .connecting { Text(tr("弹幕连接中")) }
+        if let area = chat.area {
+          Picker(tr("弹幕显示区域"), selection: Binding(
+            get: { area }, set: { chat.changeArea($0, session: session) }
+          )) {
+            ForEach(DanmakuArea.allCases, id: \.self) { choice in Text(label(choice)).tag(choice) }
+          }.disabled(chat.saving)
+        }
+        if chat.saveFailed { Text(tr("保存失败，请重试")) }
+      }
+    } label: {
+      if enabled && chat.status == .connecting { ProgressView().controlSize(.small) }
+      else if enabled && (chat.status == .failed || chat.saveFailed) { Image(systemName: "exclamationmark.bubble") }
+      else { Image(systemName: enabled ? "bubble.left.fill" : "bubble.left") }
+    }
+    .accessibilityLabel(Text(tr("直播弹幕")))
+    .accessibilityValue(Text(tr(!enabled ? "开启弹幕" : chat.status == .failed ? "弹幕连接失败" : "关闭弹幕")))
+  }
+}
+
+@MainActor private struct MovieChatCanvas: View {
+  @ObservedObject var chat: MovieChat
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @ScaledMetric private var fontSize: CGFloat = 15
+  @State private var flights: [DanmakuQueue.Flight] = []
+  @State private var current: Layout?
+
+  var body: some View {
+    GeometryReader { space in
+      if let area = chat.area {
+        let height = space.size.height * area.fraction
+        let step = fontSize * 1.5
+        let width = space.size.width
+        let layout = Layout(width: width, height: height, area: area, scale: fontSize, reduce: reduceMotion)
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: flights.isEmpty || reduceMotion)) { _ in
+          let now = ProcessInfo.processInfo.systemUptime
+          ZStack(alignment: .topLeading) {
+            ForEach(flights) { flight in
+              Text(verbatim: flight.text)
+                .font(.system(size: fontSize)).foregroundColor(.white)
+                .shadow(color: .black, radius: 2, x: 1, y: 1)
+                .lineLimit(1).fixedSize(horizontal: !reduceMotion, vertical: true)
+                .offset(x: flight.x(at: now, viewport: width, reduceMotion: reduceMotion),
+                        y: step * CGFloat(flight.lane))
+            }
+          }.frame(width: width, height: height, alignment: .topLeading).clipped()
+        }
+        .frame(maxHeight: .infinity, alignment: area == .bottomHalf ? .bottom : .top)
+        .task(id: Drawing(layout: layout, revision: chat.revision)) {
+          if current != layout {
+            current = layout
+            chat.queue.resetLanes()
+            flights = []
+          }
+          while !Task.isCancelled {
+            chat.queue.advance(at: ProcessInfo.processInfo.systemUptime, viewport: width,
+                               lanes: max(1, Int(height / step)), gap: fontSize * 2, reduceMotion: reduceMotion) { text in
+              #if os(iOS)
+              let font = UIFont.systemFont(ofSize: fontSize)
+              #else
+              let font = NSFont.systemFont(ofSize: fontSize)
+              #endif
+              return (text as NSString).size(withAttributes: [.font: font]).width.rounded(.up)
+            }
+            flights = chat.queue.flights
+            if chat.queue.isEmpty { break }
+            do { try await Task.sleep(nanoseconds: 100_000_000) } catch { break }
+          }
+        }
+      }
+    }
+  }
+
+  private struct Drawing: Equatable {
+    let layout: Layout
+    let revision: Int
+  }
+
+  private struct Layout: Equatable {
+    let width: CGFloat
+    let height: CGFloat
+    let area: DanmakuArea
+    let scale: CGFloat
+    let reduce: Bool
+  }
+}
+
 @MainActor
 struct MovieReader: View {
   let key: ChapterKey
@@ -701,6 +892,9 @@ struct MovieReader: View {
   @State private var savingVoiceBackground = false
   @State private var voiceBackgroundError = false
   @StateObject private var playback = MoviePlayback()
+  @StateObject private var chat = MovieChat()
+  @State private var chatEnabled = true
+  @State private var chatRetry = 0
   @State private var retry = 0
   @State private var line: MoviePlayback.Line?
   @State private var changing = false
@@ -710,6 +904,10 @@ struct MovieReader: View {
   @Environment(\.privacyObscured) private var obscured
   private var voiceAudio: Bool { tracks.first(where: { $0.id == key.chapterId })?.type == "audio" }
   private var allowsBackground: Bool { voiceAudio && voiceBackground && !incognito && !obscured }
+  private var chatActive: Bool {
+    phase == .active && !obscured && !changing && chatEnabled && chat.area != nil &&
+      chat.configuredKey == key && library != nil && recording == nil && bundle == nil && !playback.failed
+  }
   private func syncVoiceControls() {
     let center = VoiceRemoteControls.shared
     guard allowsBackground else { center.end(playback); return }
@@ -743,6 +941,9 @@ struct MovieReader: View {
         }
         Text(title).lineLimit(2)
         Spacer()
+        if chat.area != nil, chat.configuredKey == key, let session = playback.session, playback.player != nil, !playback.failed {
+          MovieChatControls(chat: chat, session: session, enabled: $chatEnabled, tr: tr, retry: { chatRetry += 1 })
+        }
         if playlistPermission != nil {
           Menu {
             ForEach(playlistItems) { item in
@@ -802,6 +1003,14 @@ struct MovieReader: View {
         }
       } else if let player = playback.player {
         movieSurface(player)
+          .task(id: MovieChat.Configuration(player: ObjectIdentifier(player), key: key)) {
+            guard let library, let session = playback.session, bundle == nil, recording == nil else { return }
+            await chat.configure(library, session: session, key: key)
+          }
+          .task(id: MovieChat.Connection(player: ObjectIdentifier(player), key: key, active: chatActive, retry: chatRetry)) {
+            guard chatActive, let library, let session = playback.session else { chat.stop(); return }
+            await chat.listen(library, session: session, key: key)
+          }
           .overlay(alignment: .topTrailing) {
             if playback.temporarySpeed {
               Text("2×").monospacedDigit().padding(6).background(.regularMaterial, in: Capsule())
@@ -923,15 +1132,17 @@ struct MovieReader: View {
         }
       }
     #endif
-    .onDisappear { playback.close() }
+    .onDisappear { chat.stop(); playback.close() }
   }
   @ViewBuilder private func movieSurface(_ player: AVPlayer) -> some View {
     #if os(iOS)
       MovieTouchPlayer(player: player, holdEnabled: phase == .active && !obscured,
-        automaticNowPlaying: !voiceAudio && !incognito && !obscured, change: playback.holdSpeed)
+        automaticNowPlaying: !voiceAudio && !incognito && !obscured, change: playback.holdSpeed,
+        chat: chatActive ? chat : nil)
         .accessibilityIdentifier("movie-player")
     #else
       VideoPlayer(player: player)
+        .overlay { if chatActive { MovieChatCanvas(chat: chat).allowsHitTesting(false) } }
         .accessibilityIdentifier("movie-player")
         .background(MovieMouseHold(enabled: phase == .active && !obscured, change: playback.holdSpeed))
     #endif
@@ -969,8 +1180,10 @@ struct MovieReader: View {
   let holdEnabled: Bool
   let automaticNowPlaying: Bool
   let change: (Bool) -> Void
+  let chat: MovieChat?
 
   final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+    var chatView: UIHostingController<MovieChatCanvas>?
     var change: ((Bool) -> Void)?
     lazy var hold: UILongPressGestureRecognizer = {
       let press = UILongPressGestureRecognizer(target: self, action: #selector(track(_:)))
@@ -1018,9 +1231,31 @@ struct MovieReader: View {
     if controller.player !== player { controller.player = player }
     context.coordinator.change = change
     context.coordinator.hold.isEnabled = holdEnabled
+    if let chat, let surface = controller.contentOverlayView, context.coordinator.chatView == nil {
+      let host = UIHostingController(rootView: MovieChatCanvas(chat: chat))
+      host.view.backgroundColor = .clear
+      host.view.isUserInteractionEnabled = false
+      host.view.frame = surface.bounds
+      host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      controller.addChild(host)
+      surface.addSubview(host.view)
+      host.didMove(toParent: controller)
+      context.coordinator.chatView = host
+    } else if chat == nil {
+      Self.removeChat(context.coordinator)
+    }
+  }
+
+  private static func removeChat(_ coordinator: Coordinator) {
+    guard let host = coordinator.chatView else { return }
+    host.willMove(toParent: nil)
+    host.view.removeFromSuperview()
+    host.removeFromParent()
+    coordinator.chatView = nil
   }
 
   static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: Coordinator) {
+    removeChat(coordinator)
     controller.view.removeGestureRecognizer(coordinator.hold)
     coordinator.change?(false)
     coordinator.change = nil

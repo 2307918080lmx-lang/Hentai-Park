@@ -1,6 +1,9 @@
 import Foundation
 import Network
 import WebKit
+#if canImport(UIKit)
+import UIKit
+#endif
 
 public enum SiteWindowCookies {
   public static func headers(_ cookies: [HTTPCookie], host: String, url: URL) -> [String] {
@@ -11,7 +14,9 @@ public enum SiteWindowCookies {
     formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
     for cookie in cookies {
       let domain = cookie.domain.lowercased()
-      guard domain == host || domain == "." + host else { continue }
+      let domainMatches = domain == host ||
+        (domain.hasPrefix(".") && (host == String(domain.dropFirst()) || host.hasSuffix(domain)))
+      guard domainMatches else { continue }
       let path = url.path.isEmpty ? "/" : url.path
       guard path == cookie.path || path.hasPrefix(cookie.path.hasSuffix("/") ? cookie.path : cookie.path + "/") else { continue }
       var fields = ["\(cookie.name)=\(cookie.value)", "Path=" + cookie.path]
@@ -45,29 +50,95 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
   }
 
   @MainActor private var pages: [String: BrowserPage] = [:]
-  @MainActor private var idle: [Session: BrowserPage] = [:]
+  @MainActor private var idle: [Session: (page: BrowserPage, request: String)] = [:]
   @MainActor private var mediaPages: [Session: BrowserPage] = [:]
   @MainActor private var cancelled: Set<String> = []
   @MainActor private var closed: Set<Session> = []
   private let slots = DispatchSemaphore(value: 3)
+  private let admission = NSCondition()
+  private var busy = Set<Session>()
+  private var interrupted = Set<String>()
+  private var background = false
+  private var epoch = 0
+  private var observers = [NSObjectProtocol]()
+
+  private func setBackground(_ value: Bool) {
+    admission.lock()
+    if background != value { epoch += 1 }
+    background = value
+    admission.broadcast()
+    admission.unlock()
+  }
+
+  private func observeLifecycle() {
+    #if canImport(UIKit)
+    let center = NotificationCenter.default
+    observers = [
+      center.addObserver(forName: UIApplication.didEnterBackgroundNotification,
+                         object: nil, queue: .main) { [weak self] _ in self?.setBackground(true) },
+      center.addObserver(forName: UIApplication.willEnterForegroundNotification,
+                         object: nil, queue: .main) { [weak self] _ in self?.setBackground(false) }
+    ]
+    #endif
+  }
+
+  deinit {
+    for observer in observers { NotificationCenter.default.removeObserver(observer) }
+  }
+
+  private func isInterrupted(_ id: String) -> Bool {
+    admission.lock()
+    defer { admission.unlock() }
+    return interrupted.contains(id)
+  }
+
+  // Waiting readers for an existing origin must not occupy all browser slots.
+  private func reserve(_ key: Session, id: String, until deadline: DispatchTime) -> Bool {
+    admission.lock()
+    defer { admission.unlock() }
+    while busy.contains(key) {
+      if interrupted.contains(id) || DispatchTime.now() >= deadline { return false }
+      _ = admission.wait(until: Date(timeIntervalSinceNow: 0.1))
+    }
+    busy.insert(key)
+    return true
+  }
+
+  private func release(_ key: Session) {
+    admission.lock()
+    busy.remove(key)
+    admission.broadcast()
+    admission.unlock()
+  }
   private let proxy: URL?
 
   init?(proxy address: String) {
     let raw = address.trimmingCharacters(in: .whitespacesAndNewlines)
-    if raw.isEmpty { proxy = nil; return }
+    if raw.isEmpty { proxy = nil; observeLifecycle(); return }
     guard #available(iOS 17.0, macOS 14.0, *),
           let url = URL(string: raw.contains("://") ? raw : "http://" + raw),
           let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
           url.host != nil, url.user == nil, url.password == nil,
           (1...65535).contains(url.port ?? 80) else { return nil }
     proxy = url
+    observeLifecycle()
   }
 
   func request(source: String, payload: String) -> String {
     guard let input = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
     else { return #"{"error":"CONFIG"}"# }
     if let id = input["cancelRequest"] as? String {
+      admission.lock()
+      interrupted.insert(id)
+      admission.broadcast()
+      admission.unlock()
       DispatchQueue.main.async { self.cancel(id) }
+      DispatchQueue.global().asyncAfter(deadline: .now() + 60) { [weak self] in
+        guard let self else { return }
+        self.admission.lock()
+        self.interrupted.remove(id)
+        self.admission.unlock()
+      }
       return "{}"
     }
     if let id = input["closeSession"] as? String {
@@ -85,14 +156,50 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
             let name = domain.lowercased()
             return !name.isEmpty && (host == name || host.hasSuffix("." + name))
           }) else { return #"{"error":"BLOCKED"}"# }
-    let deadline = DispatchTime.now() + 35
-    guard slots.wait(timeout: deadline) == .success else { return #"{"error":"TIMEOUT"}"# }
-    defer { slots.signal() }
+    let start = DispatchTime.now()
+    let deadline = start + 35
+    let cancelledResult = #"{"error":"CANCELLED"}"#
+    admission.lock()
+    let originalEpoch = epoch
+    let startedHidden = background
+    admission.unlock()
+    func run(until end: DispatchTime) -> String {
+      if isInterrupted(id) { return cancelledResult }
+      return perform(source: source, id: id, input: input, payload: payload, origin: origin,
+                     url: url, domains: domains, deadline: end)
+    }
+    let raw = run(until: deadline)
+    guard input["foregroundRecovery"] as? Bool == true, input["mediaSession"] == nil,
+          let failure = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
+          let code = failure["error"] as? String,
+          ["CONNECTION", "NETWORK", "RECEIVE_TIMEOUT"].contains(code) else { return raw }
+    let limit = start + 45
+    admission.lock()
+    let crossedBackground = startedHidden || originalEpoch != epoch
+    while background && !interrupted.contains(id) && DispatchTime.now() < limit {
+      _ = admission.wait(until: Date(timeIntervalSinceNow: 0.1))
+    }
+    admission.unlock()
+    guard crossedBackground, DispatchTime.now() < limit else { return raw }
+    return run(until: limit)
+  }
+
+  private func perform(source: String, id: String, input: [String: Any], payload: String,
+                       origin: String, url: URL, domains: [String], deadline: DispatchTime) -> String {
     let reply = Reply()
     let session = (input["mediaSession"] as? String).map { Session(source: source, id: $0) }
     let reusable = session == nil && input["documentDomains"] == nil &&
       input["allowDocument"] as? Bool != false && input["redirect"] as? String != "error"
     let key = Session(source: source, id: origin)
+    if reusable && !reserve(key, id: id, until: deadline) {
+      return isInterrupted(id) ? #"{"error":"CANCELLED"}"# : #"{"error":"TIMEOUT"}"#
+    }
+    defer { if reusable { release(key) } }
+    while slots.wait(timeout: min(deadline, .now() + 0.1)) != .success {
+      if isInterrupted(id) { return #"{"error":"CANCELLED"}"# }
+      if DispatchTime.now() >= deadline { return #"{"error":"TIMEOUT"}"# }
+    }
+    defer { slots.signal() }
     DispatchQueue.main.async {
       if self.cancelled.remove(id) != nil || session.map({ self.closed.contains($0) }) == true {
         reply.send(#"{"error":"CANCELLED"}"#)
@@ -106,7 +213,7 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
         }
         page = existing
       } else {
-        let previous = reusable ? self.idle.removeValue(forKey: key) : nil
+        let previous = reusable ? self.idle.removeValue(forKey: key)?.page : nil
         if let previous, previous.canReuse(input, domains: domains) {
           page = previous
         } else {
@@ -114,15 +221,16 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
           page = BrowserPage(origin: url, domains: domains, media: session != nil, proxy: self.proxy)
         }
         if let session { self.mediaPages[session] = page }
-        page.start(input: input)
+        page.start(input: input, deadline: deadline)
       }
       self.pages[id] = page
       page.enqueue(id: id, payload: payload) { [weak self, weak page] value in
         if let self, let page, reusable, page.reusable, self.idle.count < 3,
            self.idle[key] == nil {
-          self.idle[key] = page
-          DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self, weak page] in
-            if let page, self?.idle[key] === page { self?.idle.removeValue(forKey: key) }
+          self.idle[key] = (page, id)
+          DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+            guard let self, self.idle[key]?.request == id else { return }
+            self.idle.removeValue(forKey: key)?.page.close(#"{"error":"CANCELLED"}"#)
           }
         }
         self?.pages.removeValue(forKey: id)
@@ -169,7 +277,15 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
   private var status = 200
   private var syncSession = false
   private var documentURL: URL?
+  private var recovering = false
+  private var submittedGeneration: Int?
+  private var submissions = 0
+  private var confirmationDeadline = DispatchTime.now()
+  private var confirmationFailure = ""
   private var generation = 0
+  private var activeNavigation: WKNavigation?
+  private var documentDeadline = DispatchTime.now()
+  private var requestDeadline = DispatchTime.now()
   private var seed: [[String: String]] = []
   private(set) var reusable = false
   private var bootstrapURL: URL { origin.appendingPathComponent("robots.txt") }
@@ -199,9 +315,13 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
     view.navigationDelegate = self
   }
 
-  func start(input: [String: Any]) {
+  func start(input: [String: Any], deadline: DispatchTime) {
+    requestDeadline = deadline
     ready = false
     reusable = false
+    recovering = false
+    submittedGeneration = nil
+    submissions = 0
     documentURL = nil
     status = 200
     syncSession = !media && input["documentDomains"] == nil &&
@@ -298,11 +418,40 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
   private func finishRead(_ id: String, _ raw: String) {
     guard var value = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
           let status = value["status"] as? Int, (200..<300).contains(status),
-          value["confirmationRequired"] as? Bool != true,
           let address = value["url"] as? String, let url = URL(string: address),
           url.scheme == "https", url.user == nil, url.password == nil,
           let host = url.host?.lowercased(), host == origin.host?.lowercased(),
           (url.port ?? 443) == (origin.port ?? 443) else { complete(id, raw); return }
+    if value["confirmationRequired"] as? Bool == true {
+      guard !recovering, let job = current,
+            let input = try? JSONSerialization.jsonObject(with: Data(job.payload.utf8)) as? [String: Any],
+            input["method"] as? String == "GET", input["body"] == nil || input["body"] is NSNull,
+            input["allowConfirmation"] as? Bool != false, input["redirect"] as? String != "error",
+            let rule = input["confirmation"] as? [String: Any], rule["auto"] is [String: Any],
+            let requested = input["url"] as? String, let target = URL(string: requested),
+            target.scheme == "https", target.host?.lowercased() == host, (target.port ?? 443) == 443,
+            target.user == nil, target.password == nil else { complete(id, raw); return }
+      // Keep the original read queued across the form's navigation. Its single replay
+      // uses the original request headers and address, never the form's submission URL.
+      recovering = true
+      reusable = false
+      submittedGeneration = nil
+      submissions = 0
+      confirmationDeadline = min(requestDeadline - 1, .now() + 15)
+      confirmationFailure = raw
+      ready = false
+      current = nil
+      queue.insert(job, at: 0)
+      documentURL = url
+      DispatchQueue.main.asyncAfter(deadline: confirmationDeadline) { [weak self] in
+        guard let self, self.recovering, !self.closed, self.queue.first?.id == id else { return }
+        self.close(self.confirmationFailure)
+      }
+      if view.url == url && !view.isLoading { inspectConfirmation(job, stable: nil) }
+      else { view.load(URLRequest(url: url, timeoutInterval: 15)) }
+      return
+    }
+    if recovering { value["recoveryAttempted"] = true }
     Task { @MainActor in
       let jar = view.configuration.websiteDataStore.httpCookieStore
       let cookies: [HTTPCookie] = await withCheckedContinuation { done in
@@ -311,11 +460,75 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
       guard !closed, current?.id == id else { return }
       let agent = try? await view.evaluateJavaScript("navigator.userAgent", in: nil, in: .defaultClient)
       guard !closed, current?.id == id else { return }
-      value["cookies"] = SiteWindowCookies.headers(cookies, host: host, url: url)
+      let headers = SiteWindowCookies.headers(cookies, host: host, url: url)
+      if value.removeValue(forKey: "_hiddenGate") as? Bool == true || recovering,
+         let payload = current?.payload,
+         let input = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any],
+         let rule = input["confirmation"] as? [String: Any],
+         let required = rule["requiredCookies"] as? [String] {
+        let names = Set(headers.compactMap { header -> String? in
+          let pair = header.prefix { $0 != ";" }.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+          guard pair.count == 2, !pair[1].isEmpty else { return nil }
+          return String(pair[0])
+        })
+        if !required.allSatisfy(names.contains) {
+          value["confirmationRequired"] = true
+          value["bodyBase64"] = ""
+          let encoded = try? JSONSerialization.data(withJSONObject: value)
+          complete(id, encoded.map { String(decoding: $0, as: UTF8.self) } ?? #"{"error":"CONFIG"}"#)
+          return
+        }
+      }
+      value["cookies"] = headers
       value["userAgent"] = agent as? String
-      reusable = true
+      reusable = !recovering
       let encoded = try? JSONSerialization.data(withJSONObject: value)
       complete(id, encoded.map { String(decoding: $0, as: UTF8.self) } ?? raw)
+    }
+  }
+
+  private func inspectConfirmation(_ job: Job, stable: (marker: String, since: DispatchTime)?) {
+    guard !closed, queue.first?.id == job.id, recovering else { return }
+    guard DispatchTime.now() < confirmationDeadline, let target = documentURL,
+          let url = view.url, allowed(url), (200..<300).contains(status) else {
+      close(confirmationFailure)
+      return
+    }
+    let version = generation
+    let alreadySubmitted = submittedGeneration == version || submissions >= 4
+    let script = "return " + documentConfirmationScript() +
+      "(JSON.parse(payload).confirmation, target, submitted)"
+    view.callAsyncJavaScript(script, arguments: ["payload": job.payload, "target": target.absoluteString,
+                                                 "submitted": alreadySubmitted], in: nil, in: .defaultClient) { [weak self] result in
+      guard let self, !self.closed, self.recovering, self.queue.first?.id == job.id else { return }
+      guard DispatchTime.now() < self.confirmationDeadline else {
+        self.close(self.confirmationFailure)
+        return
+      }
+      let state = try? result.get() as? String
+      if state == "SUBMITTED" {
+        self.submittedGeneration = version
+        self.submissions += 1
+      } else if state == nil || version != self.generation || self.view.url != url {
+        self.submittedGeneration = version
+      }
+      guard version == self.generation else { return }
+      var next: (marker: String, since: DispatchTime)?
+      if let state, state.hasPrefix("READY:"), self.view.url == url {
+        if let stable, stable.marker == state {
+          if DispatchTime.now() >= stable.since + 0.5 {
+            self.ready = true
+            self.runNext()
+            return
+          }
+          next = stable
+        } else { next = (state, .now()) }
+      }
+      let observation = next
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+        guard let self, self.generation == version else { return }
+        self.inspectConfirmation(job, stable: observation)
+      }
     }
   }
 
@@ -333,7 +546,19 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
 
   func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-    guard action.targetFrame?.isMainFrame == true else { decisionHandler(.cancel); return }
+    if action.targetFrame?.isMainFrame != true {
+      let raw = action.request.url?.absoluteString ?? ""
+      let host = action.request.url?.host?.lowercased()
+      let isCf = action.request.url?.scheme?.lowercased() == "https" && host == "challenges.cloudflare.com" &&
+        action.request.url?.user == nil && action.request.url?.password == nil &&
+        (action.request.url?.port == nil || action.request.url?.port == 443)
+      if raw == "about:blank" || raw == "about:srcdoc" || isCf {
+        decisionHandler(.allow)
+      } else {
+        decisionHandler(.cancel)
+      }
+      return
+    }
     guard !closed, allowed(action.request.url) else {
       decisionHandler(.cancel)
       close(#"{"error":"BLOCKED"}"#)
@@ -354,6 +579,7 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
   }
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    activeNavigation = navigation
     generation += 1
     ready = false
     status = 200
@@ -361,41 +587,90 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-    guard !closed else { return }
+    guard !closed, navigation === activeNavigation else { return }
     guard allowed(webView.url) else { close(#"{"error":"BLOCKED"}"#); return }
+    if recovering, let job = queue.first {
+      inspectConfirmation(job, stable: nil)
+      return
+    }
+    documentDeadline = min(requestDeadline - 1, .now() + 25)
     if documentURL != nil, let job = queue.first {
-      let version = generation
-      let script = #"""
-        if (document.contentType !== 'text/html') return null;
-        const html = document.documentElement?.outerHTML || '';
-        const selector = JSON.parse(payload).confirmation?.selector;
-        let confirmationRequired = false;
-        try { confirmationRequired = Boolean(selector && document.querySelector(selector)); }
-        catch { return JSON.stringify({error:'CONFIG'}); }
-        const bytes = new TextEncoder().encode(html);
-        if (bytes.length > 16777216) return JSON.stringify({error:'LIMIT'});
-        const chunks = [];
-        for (let i = 0; i < bytes.length; i += 32768)
-          chunks.push(String.fromCharCode(...bytes.subarray(i, i + 32768)));
-        return JSON.stringify({status, url:location.href, confirmationRequired,
-          headers:{'content-type':'text/html; charset=utf-8'},bodyBase64:btoa(chunks.join(''))});
-        """#
-      webView.callAsyncJavaScript(script, arguments: ["status": status, "payload": job.payload],
-                                  in: nil, in: .defaultClient) { [weak self] result in
-        guard let self, !self.closed, self.generation == version, self.queue.first?.id == job.id else { return }
-        if let raw = try? result.get() as? String {
-          self.current = self.queue.removeFirst()
-          self.finishRead(job.id, raw)
-        } else {
-          self.ready = true
-          self.runNext()
-        }
-      }
+      inspectDocument(job, stable: false)
       return
     }
     guard media else { ready = true; runNext(); return }
+    inspectMediaDocument(until: documentDeadline)
+  }
+
+  private func inspectDocument(_ job: Job, stable: Bool) {
+    guard !closed, queue.first?.id == job.id else { return }
     let version = generation
-    let missingBootstrap = status == 404 && webView.url == bootstrapURL
+    let script = #"""
+      if (document.contentType !== 'text/html') return null;
+      if (document.readyState && document.readyState !== 'complete') return 'LOADING';
+      const html = document.documentElement?.outerHTML || '';
+      const {selector, readySelector} = JSON.parse(payload).confirmation || {};
+      let confirmationRequired = false;
+      let _hiddenGate = false;
+      try {
+        if (selector && document.querySelector(selector)) {
+          const view = document.defaultView;
+          const hiddenEl = el => {
+            if (el.closest('[hidden]') || el.style.display === 'none') return true;
+            if (view && typeof view.getComputedStyle === 'function') {
+              const style = view.getComputedStyle(el);
+              if (style && (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0)) return true;
+            }
+            if (view && typeof el.getClientRects === 'function') {
+              const rects = el.getClientRects();
+              if (rects && rects.length === 0) return true;
+            }
+            return false;
+          };
+          _hiddenGate = !!(readySelector && document.querySelector(readySelector)) &&
+            [...document.querySelectorAll(selector)].every(hiddenEl);
+          confirmationRequired = !_hiddenGate;
+        } else if (status >= 200 && status < 300 && readySelector && !document.querySelector(readySelector)) {
+          return 'LOADING';
+        }
+      }
+      catch { return JSON.stringify({error:'CONFIG'}); }
+      const bytes = new TextEncoder().encode(html);
+      if (bytes.length > 16777216) return JSON.stringify({error:'LIMIT'});
+      const chunks = [];
+      for (let i = 0; i < bytes.length; i += 32768)
+        chunks.push(String.fromCharCode(...bytes.subarray(i, i + 32768)));
+      return JSON.stringify({status, url:location.href, confirmationRequired, _hiddenGate,
+        headers:{'content-type':'text/html; charset=utf-8'},bodyBase64:btoa(chunks.join(''))});
+      """#
+    webView.callAsyncJavaScript(script, arguments: ["status": status, "payload": job.payload],
+                                in: nil, in: .defaultClient) { [weak self] result in
+      guard let self, !self.closed, self.generation == version, self.queue.first?.id == job.id else { return }
+      if let raw = try? result.get() as? String {
+        let loading = raw == "LOADING"
+        if loading || (!stable && (200..<300).contains(self.status)) {
+          guard DispatchTime.now() < self.documentDeadline else {
+            self.close(#"{"error":"RECEIVE_TIMEOUT"}"#)
+            return
+          }
+          DispatchQueue.main.asyncAfter(deadline: .now() + (loading ? 0.25 : 0.5)) { [weak self] in
+            guard let self, self.generation == version else { return }
+            self.inspectDocument(job, stable: !loading)
+          }
+          return
+        }
+        self.current = self.queue.removeFirst()
+        self.finishRead(job.id, raw)
+      } else {
+        self.ready = true
+        self.runNext()
+      }
+    }
+  }
+
+  private func inspectMediaDocument(until deadline: DispatchTime) {
+    let version = generation
+    let missingBootstrap = status == 404 && view.url == bootstrapURL
     let inspect = #"""
       const html = document.documentElement?.outerHTML || '';
       if (status === 403 && /cf-error-details/i.test(html) &&
@@ -405,10 +680,17 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
           /_cf_chl_opt\s*=/i.test(html)) return 'confirm';
       return status < 400 && html.length > 0 ? 'ready' : 'error';
       """#
-    webView.callAsyncJavaScript(inspect, arguments: ["status": missingBootstrap ? 200 : status],
+    view.callAsyncJavaScript(inspect, arguments: ["status": missingBootstrap ? 200 : status],
                                 in: nil, in: .defaultClient) { [weak self] result in
       guard let self, !self.closed, version == self.generation else { return }
       let state = try? result.get() as? String
+      if state == "confirm", DispatchTime.now() < deadline {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+          guard let self, !self.closed, version == self.generation else { return }
+          self.inspectMediaDocument(until: deadline)
+        }
+        return
+      }
       if state == "confirm" || state == "blocked" || (self.status >= 400 && !missingBootstrap) {
         self.rejectDocument(blocked: state == "blocked", confirmation: state == "confirm")
         return
@@ -437,12 +719,28 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
   }
 
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-    close(#"{"error":"CONNECTION"}"#)
+    navigationFailed(navigation, error)
   }
 
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
                withError error: Error) {
-    close(#"{"error":"CONNECTION"}"#)
+    navigationFailed(navigation, error)
+  }
+
+  private func navigationFailed(_ navigation: WKNavigation?, _ error: Error) {
+    guard !closed, navigation === activeNavigation else { return }
+    let code: String
+    switch (error as? URLError)?.code {
+    case .cancelled: code = "CANCELLED"
+    case .cannotFindHost, .dnsLookupFailed: code = "DNS"
+    case .timedOut: code = "RECEIVE_TIMEOUT"
+    case .cannotConnectToHost, .networkConnectionLost, .notConnectedToInternet: code = "CONNECTION"
+    case .secureConnectionFailed, .serverCertificateHasBadDate, .serverCertificateUntrusted,
+         .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .clientCertificateRejected,
+         .clientCertificateRequired: code = "BLOCKED"
+    default: code = "NETWORK"
+    }
+    close(#"{"error":"\#(code)"}"#)
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -487,6 +785,7 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
       const html = /^text\/html\b/i.test(contentType);
       const selector = p.confirmation?.selector;
       let confirmationRequired = false;
+      let _hiddenGate = false;
       if (html && selector && body.length <= 2097152) {
         const charset = /(?:^|;)\s*charset\s*=\s*["']?([^;"'\s]+)/i.exec(contentType)?.[1];
         let decoder;
@@ -494,11 +793,16 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
         catch { decoder = new TextDecoder(); }
         const text = decoder.decode(Uint8Array.from(body, ch => ch.charCodeAt(0)));
         try {
-          confirmationRequired = Boolean(new DOMParser().parseFromString(text, 'text/html').querySelector(selector));
+          const doc = new DOMParser().parseFromString(text, 'text/html');
+          if (doc.querySelector(selector)) {
+            _hiddenGate = !!(p.confirmation.readySelector && doc.querySelector(p.confirmation.readySelector)) &&
+              [...doc.querySelectorAll(selector)].every(el => el.closest('[hidden]') || el.style.display === 'none');
+            confirmationRequired = !_hiddenGate;
+          }
         } catch { return JSON.stringify({error:'CONFIG'}); }
       }
       return JSON.stringify({status:r.status, url:r.url, headers:Object.fromEntries(r.headers),
-        bodyBase64:btoa(body), confirmationRequired});
+        bodyBase64:btoa(body), confirmationRequired, _hiddenGate});
     } catch (error) {
       return JSON.stringify({error:error.name === 'AbortError' ? 'RECEIVE_TIMEOUT' : 'NETWORK'});
     } finally { clearTimeout(timer); }

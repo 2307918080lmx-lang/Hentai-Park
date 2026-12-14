@@ -21,12 +21,15 @@ public struct AppleRuntimeReport: Sendable {
 enum AppleReadStage: String, Sendable { case read, retry }
 enum AppleReadOutcome: String, Sendable {
     case started, success, network, timeout, blocked, parse, storage, unavailable, confirmation, login, cancelled, configuration
+    case dns, limit
     init(error: Error) {
         switch error {
         case is CancellationError, SourceFailure.Cancelled: self = .cancelled
         case SourceFailure.Network, SourceFailure.Connection: self = .network
+        case SourceFailure.Dns: self = .dns
+        case SourceFailure.Limit: self = .limit
         case SourceFailure.Timeout, SourceFailure.ReceiveTimeout: self = .timeout
-        case SourceFailure.FirewallBlocked: self = .blocked
+        case SourceFailure.FirewallBlocked, SourceFailure.AccessDenied: self = .blocked
         case SourceFailure.Parse, SiteReadError.malformed: self = .parse
         case SourceFailure.Storage: self = .storage
         case SourceFailure.Configuration: self = .configuration

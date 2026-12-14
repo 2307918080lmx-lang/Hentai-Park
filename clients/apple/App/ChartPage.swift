@@ -209,7 +209,7 @@ import SwiftUI
       Button(tr("取消"),role:.cancel){};Button(tr("继续")){setReveal(true)}
     }
     .sheet(isPresented: $filters) {
-      PluginFilterForm(localize: chart.localized, definitions: definitions ?? [], values: values, tr: tr) { next, _ in
+      PluginFilterForm(localize: chart.localized, definitions: definitions ?? [], values: values, tr: tr) { next, _, _, _ in
         let state = try await session.rememberChart(chart, values: next)
         saved(state); values = next; page = 1; offset = 0; cursor = nil; rows = []; expanded=[];more = true;replacing=false; revision += 1
       }
@@ -262,7 +262,10 @@ import SwiftUI
   var commonRules: [String: SiteCommonRule] = [:]
   var sharedDimensions: Set<String> = []
   @State var limits: [String: [String: String]] = [:]
-  let apply: ([String: PluginOptionValue], [String: [String: String]]) async throws -> Void
+  var allowsDates = false
+  @State var dates: ClosedRange<Date>? = nil
+  @State var remember: Bool? = nil
+  let apply: ([String: PluginOptionValue], [String: [String: String]], ClosedRange<Date>?, Bool?) async throws -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var active: String?
   @State private var choices: [SiteFilterQuery: [PluginOption.Choice]] = [:]
@@ -322,6 +325,22 @@ import SwiftUI
   var body: some View {
     VStack {
       List {
+        if allowsDates {
+          if let dates {
+            DatePicker(tr("开始日期"), selection: Binding(get: { dates.lowerBound }, set: {
+              self.dates = Calendar(identifier: .gregorian).startOfDay(for: $0)...dates.upperBound
+            }), in: ...dates.upperBound, displayedComponents: .date)
+            DatePicker(tr("结束日期"), selection: Binding(get: { dates.upperBound }, set: {
+              self.dates = dates.lowerBound...Calendar(identifier: .gregorian).startOfDay(for: $0)
+            }), in: dates.lowerBound..., displayedComponents: .date)
+            Button(tr("清除日期")) { self.dates = nil }
+          } else {
+            Button(tr("日期范围")) {
+              let today = Calendar(identifier: .gregorian).startOfDay(for: Date())
+              dates = today...today
+            }
+          }
+        }
         ForEach(definitions) { option in
           let label = localize(option.label ?? option.key)
           Section(header: Text(label)) {
@@ -359,10 +378,21 @@ import SwiftUI
         commonFields(dimensions.filter { !sharedDimensions.contains($0) })
         let shared = dimensions.filter(sharedDimensions.contains)
         if !shared.isEmpty { Section(header: Text(tr("通用筛选"))) { commonFields(shared) } }
+        if remember != nil {
+          Toggle(tr("记住筛选项"), isOn: Binding(get: { remember == true }, set: { remember = $0 }))
+        }
       }
       if failed { Text(tr("保存失败，请重试")) }
       HStack {
         Button(tr("取消")) { dismiss() }
+        Button(tr("重置")) {
+          active = nil
+          values = SiteBrowseOptions.defaults(definitions)
+          dates = nil
+          limits = [:]
+          if remember != nil { remember = false }
+          failed = false
+        }
         Button(tr("应用")) {
           busy = true
           Task {
@@ -379,7 +409,7 @@ import SwiftUI
                 }
               }
               _ = try SiteCommonRule.validated(limits, rules: commonRules)
-              try await apply(next, limits); dismiss()
+              try await apply(next, limits, dates, remember); dismiss()
             } catch { failed = true }
           }
         }

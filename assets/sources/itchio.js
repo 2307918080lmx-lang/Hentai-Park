@@ -62,12 +62,12 @@
     return {items: rows, page, hasNext: next};
   }
   Park.register({
-    key: 'itchio', name: 'itch.io', version: '0.0.4', minAppVersion: '0.13.2',
+    key: 'itchio', name: 'itch.io', version: '0.0.5', minAppVersion: '0.13.2',
     type: 'game', category: 'onlineGame', color: '#FA5C5C',
     description: '独立网页游戏，支持语言和标签浏览', homepage: BASE, language: 'multi',
     domains: ['itch.io'], network: {mode: 'auto', vpnHint: true, confirmation: {
       selector: '.content_warning_widget form[action="/content-warning"]',
-      readySelector: '.browse_games_page, .facet_explorer_page_page, .view_game_page',
+      readySelector: '.browse_games_page, .facet_explorer_page_page, .view_game_page, .game_grid_widget .game_cell, .results_column .game_cell',
       requiredCookies: ['itchio'],
       auto: {
         clickSelector: '.content_warning_widget form[action="/content-warning"] button',

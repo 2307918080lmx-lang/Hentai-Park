@@ -9,9 +9,9 @@ Park.register({
     "ru": {"91视频":"91porn","成人视频社区，支持推荐、搜索和原画播放": "Сообщество видео для взрослых с рекомендациями, поиском и оригинальным качеством"},
     "ar": {"91视频":"91porn","成人视频社区，支持推荐、搜索和原画播放": "مجتمع فيديوهات للبالغين مع توصيات وبحث وتشغيل بالجودة الأصلية"},
   },
-  key: 'porn91', name: '91视频', version: '0.0.13', minAppVersion: '0.13.6', type: 'video', category: 'adult', color: '#D81B60',
+  key: 'porn91', name: '91视频', version: '0.0.16', minAppVersion: '0.13.6', type: 'video', category: 'adult', color: '#D81B60',
   description: '成人视频社区，支持推荐、搜索和原画播放', homepage: 'https://91porn.com', domains: ['91porn.com'], language: 'zh',
-  network: {mode: 'native', vpnHint: true}, imageHeaders: {Referer: 'https://91porn.com/'},
+  network: {mode: 'auto', vpnHint: true}, imageHeaders: {Referer: 'https://91porn.com/'},
   media: {mode: 'native', scope: 'session', origin: 'https://91porn.com'},
   linkPatterns: ['91porn\\.com/view_video\\.php\\?(?:[^#]*&)?viewkey=([a-zA-Z0-9]{5,64})(?:&|#|$)'],
   idPattern: '^[a-zA-Z0-9]{5,64}$', idExample: '402751768',
@@ -134,10 +134,26 @@ Park.register({
     const fresh = items.filter(item => !previous.includes(item.id)), hasNext = fresh.length > 0 && Number.isFinite(maxPage) && page < maxPage;
     return {items: fresh, page, hasNext, cursor: hasNext ? JSON.stringify({work, page: page + 1, ids: [...previous, ...fresh.map(x => x.id)]}) : null};
   },
-  async detail(id) {
+  async detail(id, preview) {
     id = this.validId(id);
     const url = this.BASE + '/view_video.php?viewkey=' + id, {doc} = await this.getPage(url);
-    const title = Park.html.text(doc.querySelector('#videodetails > h4')), cover = doc.querySelector('video[poster]')?.getAttribute('poster');
+    const meta = key => doc.querySelector('meta[property="og:' + key + '"]')?.getAttribute('content')?.trim();
+    const title = Park.html.text(doc.querySelector('#videodetails > h4, #videodetails h4, #videodetails h1')) ||
+      (doc.querySelector('video') && meta('title'));
+    // Some detail pages include a title but no player poster. Only reuse the
+    // validated thumbnail from the card for this same work.
+    let thumbnail;
+    if (preview?.id === id && preview.cover && doc.querySelector('#videodetails')) {
+      try {
+        const candidate = new URL(preview.cover);
+        if (candidate.protocol === 'https:' && !candidate.username && !candidate.password &&
+            !candidate.port && !candidate.hash && /\/thumb\/\d+\./.test(candidate.pathname)) {
+          thumbnail = Park.url.parse(candidate.href, candidate.href, [candidate.hostname])?.href;
+        }
+      } catch (_) { /* Discard invalid preview URLs. */ }
+    }
+    const cover = doc.querySelector('video[poster]')?.getAttribute('poster') ||
+      (doc.querySelector('#videodetails') && meta('image')) || thumbnail;
     if (!title || !cover) throw Park.error('PARSE', '成人视频详情解析失败');
     return {id, title, cover, coverAspect: 16/9, url, description: Park.html.text(doc.querySelector('#v_desc')),
       authors: [Park.html.text(doc.querySelector('#videodetails-content a[href*="UID="] .title'))].filter(Boolean),

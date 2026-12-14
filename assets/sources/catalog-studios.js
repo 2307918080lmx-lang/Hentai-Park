@@ -8,7 +8,7 @@ Park.register({
     ru: {"官方女优榜": "Официальный рейтинг актрис"},
     ar: {"官方女优榜": "ترتيب الممثلات الرسمي"},
   },
-  key: 'catalog-studios', name: '无码厂商', version: '0.0.12', minAppVersion: '0.13.6',
+  key: 'catalog-studios', name: '无码厂商', version: '0.0.13', minAppVersion: '0.13.6',
   type: 'video', category: 'jav', metadataOnly: true,
   description: '排行榜与作品资料', homepage: 'https://www.1pondo.tv/',
   domains: ['1pondo.tv', '10musume.com', 'pacopacomama.com', 'caribbeancom.com'],
@@ -203,7 +203,9 @@ Park.register({
     if (!bases[board]) throw Park.error('UNSUPPORTED', '此内容暂不支持评论');
     if (!/^\d{6}_\d{2,3}$/.test(id)) throw Park.error('NOT_FOUND', '作品编号无效');
     if (req.parentId || Number(req.page) > 1) return {items: [], hasNext: false};
-    const data = await this.http.json(bases[board] + '/dyn/phpauto/new_movie_reviews/movie_id/' + id + '.json');
+    const response = await this.http.get(bases[board] + '/dyn/phpauto/new_movie_reviews/movie_id/' + id + '.json');
+    if (response.status === 404) return {items: [], hasNext: false};
+    const data = this.http.ensureOk(response).json();
     if (!Array.isArray(data.Rows)) throw Park.error('PARSE', '评论数据无效');
     const items = data.Rows.map(c => {
       if (!c.ReviewID || String(c.MovieID) !== id || typeof c.UserComment !== 'string') throw Park.error('PARSE', '评论数据无效');

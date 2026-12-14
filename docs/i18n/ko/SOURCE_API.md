@@ -339,6 +339,10 @@ async resolveGameResource(workId, resourceId, channelId) {}
 
 `interaction(workId, {type, value}) → [{type, value, canUnset?}]` · `type: like | favorite | rating`
 
+- `favorites({folder?, page, cursor?}) → {items, hasNext, cursor?}` 현재 계정의 즐겨찾기를 페이지 단위로 가져옵니다. 폴더를 생략하면 전체를 조회합니다.
+- `favoriteFolders() → [{id, name}]` 폴더 이름과 문자열 ID를 반환합니다.
+- `favoriteTarget: true` · `interaction(workId, {type: 'favorite', value: true, folder})` 상호작용 메서드와 함께 선언하면 폴더를 지정할 수 있습니다. 서버에서 확인한 뒤 즐겨찾기 상태에 동일한 `folder`를 반환합니다.
+
 `detail.relatedSections`는 실제 관련성에 따라 작품을 묶습니다. `related(workId, {page, cursor})`는 `WorkPage`를 반환하며 커서에 인증 정보를 넣지 않습니다. `resolveLink(id)`는 선언된 사이트 공유 링크만 처리하고 정규 작품 ID를 반환합니다.
 
 ### 목록: `feed` / `search`
@@ -767,3 +771,5 @@ liveChatEvent(state, event) {
 ## 선술집
 
 선술집 소스는 `type: 'tavern', category: 'tavern'`을 선언하고 목록 항목에 `mediaKind: 'tavern'`과 `tavernKind: 'character' | 'lorebook'`을 지정합니다. `tavernAsset(id)`을 구현하면 해당 기능이 자동으로 공개됩니다. 전체 JSON은 `{kind, format: 'json', data}`, 표준 카드 메타데이터가 포함된 PNG는 `{kind: 'character', format: 'png', url}`을 반환합니다. URL과 모든 리디렉션은 선언된 도메인의 자격 증명이 없는 공개 HTTPS여야 하며 최대 12 MiB입니다. 표지만 있는 이미지나 외부 스크립트를 사용하지 마세요.
+
+공용 Rust 서비스를 쓰는 클라이언트와 Web 서버는 `{kind: 'character', format: 'charx', url}`도 지원합니다. 압축 파일 루트의 `card.json`을 JSON 캐릭터 카드로 저장합니다. 압축 파일은 최대 192 MiB까지 임시 파일에 저장합니다. 추출한 카드의 크기 제한은 12 MiB입니다.

@@ -14,6 +14,8 @@ Enable **Remember filters** and apply your selection to reuse it the next time y
 
 On E-Hentai, nhentai, JM and WNACG, choose **Select tags** in the work details, select at least two tags, then search for works that have all of them. JM supports this for ordinary tags only.
 
+On Apple devices, sign in to E-Hentai and open Site favorites in the library to browse folders. Select a destination in the work’s site interactions. Local favorites stay separate.
+
 In site settings, you can set the User-Agent and headers for HTTPS requests the plugin sends to that site. Enter headers as a JSON object, for example `{"Accept-Language":"en"}`. To import cookies, enter `name=value; theme=dark`. Saving merges them into the homepage host’s (or the declared site origin’s, for an external landing page) cookies, updating entries with the same name and root path (`/`). Backups containing site accounts or cookies require encryption.
 
 When you sign in to PicACG (哔咔漫画) manually, the app keeps a session token and discards your password. Sign in again when the token expires. Only the optional managed account stores encrypted credentials for automatic sign-in.
@@ -39,6 +41,8 @@ When you sign in to PicACG (哔咔漫画) manually, the app keeps a session toke
 | Tavern | Chub AI · Character Tavern · RisuRealm |
 | Game resources | KUN Galgame · GalgameX · 次元茶馆 · Shuishi Games |
 | Online games | itch.io · Gamcore |
+
+xHamster and KoreanBJ.club recordings use native playback first. For formats supported only by the site player, the app opens the playback page. In-app downloads are unavailable during web playback.
 
 Shuishi Games supports editor picks, resource updates, tag filters and game search. Resource links open the original download page, where users complete the math challenge and Turnstile (when enabled). The app does not resolve or store temporary file URLs.
 

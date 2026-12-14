@@ -110,7 +110,7 @@
     }
     return out;
   }
-  async function list(source, req, url) {
+  async function list(source, req, url, search = false) {
     const u = new URL(url),
       page = Math.max(1, Number(req.page) || 1);
     if (req.cursor) {
@@ -119,17 +119,33 @@
         throw Park.error('CONFIG', '分页链接无效');
       u.href = c.href;
     }
-    const d = await doc(source, u.href),
-      next = [...d.querySelectorAll('a[href]')].find(
-        (a) =>
-          /next/i.test(
-            a.getAttribute('aria-label') ||
-              a.getAttribute('title') ||
-              Park.html.text(a),
-          ) && /page=/.test(a.getAttribute('href')),
-      );
+    let d, items;
+    for (let attempt = 0; attempt < (search ? 3 : 1); attempt++) {
+      d = await doc(source, u.href);
+      items = entries(d);
+      if (!search || items.length) break;
+      const state = [...d.querySelectorAll('script')]
+        .map((script) => script.textContent || '')
+        .find((text) => text.includes('"search":{'));
+      if (!state) {
+        if (attempt >= 1) break;
+        continue;
+      }
+      const slice = state.slice(state.indexOf('"search":{'));
+      // 站点偶尔返回未执行查询的空初始状态；不能直接当作真实无结果。
+      if (/"query"\s*:\s*""/.test(slice)) continue;
+      if (/"(?:total|total_count|submissions_count|count|hits)"\s*:\s*0\b/.test(slice)) break;
+    }
+    const next = [...d.querySelectorAll('a[href]')].find(
+      (a) =>
+        /next/i.test(
+          a.getAttribute('aria-label') ||
+            a.getAttribute('title') ||
+            Park.html.text(a),
+        ) && /page=/.test(a.getAttribute('href')),
+    );
     return {
-      items: entries(d),
+      items,
       page,
       hasNext: !!next,
       cursor: next
@@ -149,7 +165,7 @@
     },
     key: 'literotica',
     name: 'Literotica',
-    version: '0.0.10', minAppVersion: '0.9.2',
+    version: '0.0.12', minAppVersion: '0.9.2',
     type: 'novel',
     category: 'novel',
     language: 'en',
@@ -157,7 +173,7 @@
     homepage: HOME + '/stories',
     domains: ['www.literotica.com', 'search.literotica.com'],
     description: '英文小说与系列故事，支持排行、搜索和完整正文分页',
-    network: { mode: 'native', vpnHint: true },
+    network: { mode: 'auto', vpnHint: true },
     linkPatterns: ['literotica\\.com/s/([a-z0-9-]+)'],
     idPattern: '^[a-z0-9][a-z0-9-]+$',
     defaultFeed: 'rank',
@@ -210,10 +226,15 @@
       return list(this, req, HOME + '/top/stories');
     },
     async search(req) {
+      const keyword = String(req.keyword || '').trim();
+      if (!keyword) {
+        return { items: [], page: Math.max(1, Number(req.page) || 1), hasNext: false, cursor: null };
+      }
       return list(
         this,
         req,
-        SEARCH + '/?query=' + encodeURIComponent(String(req.keyword || '')),
+        SEARCH + '/?query=' + encodeURIComponent(keyword),
+        true,
       );
     },
     async comments(value, req = {}) {

@@ -395,6 +395,10 @@ async resolveGameResource(workId, resourceId, channelId) {}
 
 ### 原站互动：`interaction`
 
+- `favorites({folder?, page, cursor?}) → {items, hasNext, cursor?}` 按账号分页读取。省略夹 ID 时读取全部收藏。
+- `favoriteFolders() → [{id, name}]` 返回夹名和字符串 ID。
+- `favoriteTarget: true` · `interaction(workId, {type: 'favorite', value: true, folder})` 与互动方法一起声明后，可指定分类写入。服务端确认后，收藏状态必须返回相同的 `folder`。
+
 声明方法后运行时导出 `capabilities.interaction: true`。`interaction(workId, {})` 只读当前登录账号的全部可用状态；用户选择具体项后调用 `interaction(workId, {type, value})` 写入。读写均返回非空数组 `[{type: 'like'|'favorite'|'rating', value, canUnset?}]`，同一类型不能重复，不能返回站点不支持的项。`like` 为原站点赞，`favorite` 为原站收藏或书签（X 书签即此类型），值为布尔值。原站单向点赞设置 `canUnset: false`，已点赞时隐藏取消操作。评分为 0.5 到 5 的半星值，无法可靠读取个人评分时返回 `null`，不能用站点平均分冒充个人评分。写入只修改指定类型，必须验证服务端结果，不能将请求发出当作成功。未登录或登录失效返回 `LOGIN_REQUIRED`；Cookie、CSRF 与原站接口规则在插件内处理，框架不保存凭证副本。应用内收藏独立保存在本地书库；原站是否利用互动数据改善推荐由原站决定。没有原站互动的匿名站点不实现此方法。
 
 ### 关联作品与分享链接
@@ -868,3 +872,5 @@ liveChatEvent(state, event) {
 ## 酒馆
 
 酒馆源声明 `type: 'tavern', category: 'tavern'`，列表作品填写 `mediaKind: 'tavern'` 和 `tavernKind: 'character' | 'lorebook'`。实现 `tavernAsset(id)` 后运行时自动导出同名能力：返回 `{kind, format: 'json', data}`（完整 JSON 对象），或 `{kind: 'character', format: 'png', url}`（含标准卡片元数据的 PNG）。下载地址及每次重定向必须属于声明域的无凭据公网 HTTPS；资源上限 12 MiB。不要返回只有封面的图片或执行外部脚本。
+
+共享 Rust 客户端和 Web 服务端还支持角色卡 `{kind: 'character', format: 'charx', url}`。客户端从包内根目录读取 `card.json`，按 JSON 角色卡保存。客户端将最多 192 MiB 的压缩包写入临时文件。解压后的角色卡上限为 12 MiB。

@@ -81,7 +81,7 @@
     if (!pages.length || !title(post)) return null;
     const size = imageAllowed(mediaUrl) ? media.media_details || {} : pages[0];
     const category = terms(post, 'category').map(t => text(t.name)).join(' · ');
-    return {id: String(post.id), title: title(post), cover, pages: pages.length, uploaded: post.date || '',
+    return {id: String(__ITEM_ID__), title: title(post), cover, pages: pages.length, uploaded: post.date || '',
       category, ...(size.width > 0 && size.height > 0 ? {coverAspect: size.width / size.height} : {}),
       tags: terms(post, 'post_tag').map(t => text(t.name))};
   }
@@ -89,6 +89,7 @@
     const pair = Object.entries(response.headers || {}).find(([key]) => key.toLowerCase() === name);
     return pair && /^\d+$/.test(String(pair[1])) ? Number(pair[1]) : null;
   }
+// BEGIN READS
   function filtersFor(source, filters = {}) {
     const blocked = excludes(source), categories = [...SITE.categories];
     const params = {};
@@ -205,13 +206,14 @@
     remember(post);
     return post;
   }
+// END READS
 
   Park.register({
     i18n: __I18N__,
     key: SITE.key, name: SITE.name, version: '__VERSION__', minAppVersion: '0.9.2', type: 'comic', category: 'gallery',
     color: SITE.color, description: SITE.description, homepage: SITE.home, domains: [SITE.domain], language: SITE.language,
     network: {mode: 'native', vpnHint: true}, imageHeaders: {Referer: SITE.home + '/'},
-    linkPatterns: [SITE.domain.replace(/\./g, '\\.') + '/([^/?#]+)(?:/|[?#]|$)'], idPattern: '^[1-9]\\d{0,14}$',
+__LINKS__
     defaultFeed: SITE.key === 'pixibb' ? 'recommend' : 'popular',
     feeds: [
       {key: SITE.key === 'pixibb' ? 'recommend' : 'popular', label: SITE.key === 'pixibb' ? '推荐' : '热门', options: filters},
@@ -226,6 +228,7 @@
     },
     searchHint: '搜索角色、作品名、模特或 Coser',
     settings: [{key: 'blockAI', label: '屏蔽 AI 图片', type: 'switch', default: true}],
+// BEGIN BROWSE
     async feed(key, req) {
       if (key === 'latest') return listing(this, req, req.options || {});
       if (key === 'popular' && SITE.key !== 'pixibb' || key === 'recommend' && SITE.key === 'pixibb') return popular(this, req, SITE.popular);
@@ -267,11 +270,12 @@
       const totalPages = headersNumber(response, 'x-wp-totalpages'), total = headersNumber(response, 'x-wp-total');
       return {items, hasNext: totalPages !== null && page < totalPages, ...(total !== null ? {total} : {})};
     },
+// END BROWSE
     async detail(id) {
       const post = await getPost(this, id), entry = item(post);
       const groups = ['category', 'post_tag'].map(taxonomy => ({namespace: taxonomy === 'category' ? 'category' : 'tag',
         label: taxonomy === 'category' ? '分类' : '标签', tags: terms(post, taxonomy).map(term => ({name: text(term.name), keyword: '',
-          filters: {[taxonomy === 'category' ? 'category' : 'tag']: String(term.id)}}))})).filter(g => g.tags.length);
+          filters: {[taxonomy === 'category' ? 'category' : 'tag']: String(term.id)__TAG_HINT__}}))})).filter(g => g.tags.length);
       return {...entry, url: hostAllowed(post.link) ? post.link : SITE.home, chapters: null, authors: [],
         thumbnails: images(post).map(page => page.url),
         description: text(post.excerpt && post.excerpt.rendered), tags: groups};

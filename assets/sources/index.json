@@ -26,7 +26,7 @@
     {
       "key": "risu_realm",
       "name": "RisuRealm",
-      "version": "0.0.4",
+      "version": "0.0.5",
       "minAppVersion": "0.14.0",
       "type": "tavern",
       "category": "tavern",
@@ -36,7 +36,7 @@
     {
       "key": "hentaiasmr",
       "name": "Hentai ASMR",
-      "version": "0.0.4",
+      "version": "0.0.5",
       "minAppVersion": "0.13.6",
       "type": "voice",
       "category": "asmr",
@@ -136,7 +136,7 @@
     {
       "key": "pixibb",
       "name": "PixiBB",
-      "version": "0.0.7",
+      "version": "0.0.9",
       "type": "comic",
       "category": "gallery",
       "file": "pixibb.js",
@@ -216,7 +216,7 @@
     {
       "key": "ehentai",
       "name": "E-Hentai",
-      "version": "0.0.23",
+      "version": "0.0.24",
       "type": "comic",
       "category": "doujin",
       "file": "ehentai.js",
@@ -226,7 +226,7 @@
     {
       "key": "jm",
       "name": "禁漫天堂",
-      "version": "0.0.16",
+      "version": "0.0.17",
       "type": "comic",
       "category": "doujin",
       "file": "jm.js",
@@ -336,7 +336,7 @@
     {
       "key": "av123",
       "name": "123AV",
-      "version": "0.0.14",
+      "version": "0.0.15",
       "type": "video",
       "category": "jav",
       "file": "av123.js",
@@ -346,7 +346,7 @@
     {
       "key": "supjav",
       "name": "SupJav",
-      "version": "0.0.12",
+      "version": "0.0.13",
       "type": "video",
       "category": "jav",
       "file": "supjav.js",
@@ -376,7 +376,7 @@
     {
       "key": "xhamster",
       "name": "xHamster",
-      "version": "0.0.3",
+      "version": "0.0.4",
       "type": "video",
       "category": "adult",
       "file": "xhamster.js",
@@ -386,7 +386,7 @@
     {
       "key": "porn91",
       "name": "91视频",
-      "version": "0.0.13",
+      "version": "0.0.16",
       "type": "video",
       "category": "adult",
       "file": "porn91.js",
@@ -396,7 +396,7 @@
     {
       "key": "spankbang",
       "name": "SpankBang",
-      "version": "0.0.12",
+      "version": "0.0.14",
       "type": "video",
       "category": "adult",
       "file": "spankbang.js",
@@ -576,7 +576,7 @@
     {
       "key": "koreanbj_recording",
       "name": "KoreanBJ.club 录播",
-      "version": "0.0.8",
+      "version": "0.0.9",
       "type": "video",
       "category": "recording",
       "file": "koreanbj_recording.js",
@@ -686,7 +686,7 @@
     {
       "key": "x",
       "name": "推特（X）",
-      "version": "0.0.26",
+      "version": "0.0.28",
       "type": "video",
       "category": "other",
       "file": "x.js",
@@ -759,7 +759,7 @@
     {
       "key": "trace_moe",
       "name": "trace.moe",
-      "version": "0.0.4",
+      "version": "0.0.5",
       "type": "comic",
       "category": "other",
       "reverseSearchCategory": "anime",
@@ -792,7 +792,7 @@
     {
       "key": "ehentai_reverse",
       "name": "E-Hentai",
-      "version": "0.0.4",
+      "version": "0.0.5",
       "type": "comic",
       "category": "other",
       "reverseSearchCategory": "gallery",
@@ -855,7 +855,7 @@
       "key": "literotica",
       "name": "Literotica",
       "description": "英文小说与系列故事，支持排行、搜索和完整正文分页",
-      "version": "0.0.10",
+      "version": "0.0.12",
       "type": "novel",
       "category": "novel",
       "file": "literotica.js",
@@ -884,7 +884,7 @@
     {
       "key": "itchio",
       "name": "itch.io",
-      "version": "0.0.4",
+      "version": "0.0.5",
       "type": "game",
       "category": "onlineGame",
       "file": "itchio.js",
@@ -977,7 +977,7 @@
     {
       "key": "catalog-mgs",
       "name": "MGStage",
-      "version": "0.0.8",
+      "version": "0.0.9",
       "type": "video",
       "category": "jav",
       "file": "catalog-mgs.js",
@@ -999,7 +999,7 @@
     {
       "key": "catalog-studios",
       "name": "无码厂商",
-      "version": "0.0.12",
+      "version": "0.0.13",
       "type": "video",
       "category": "jav",
       "file": "catalog-studios.js",
@@ -1010,7 +1010,7 @@
     {
       "key": "catalog-javmenu",
       "name": "JavMenu",
-      "version": "0.0.5",
+      "version": "0.0.7",
       "type": "video",
       "category": "jav",
       "file": "catalog-javmenu.js",
@@ -1032,7 +1032,7 @@
     {
       "key": "metadata-javdb",
       "name": "JavDB",
-      "version": "0.0.3",
+      "version": "0.0.5",
       "minAppVersion": "0.11.0",
       "type": "video",
       "category": "jav",

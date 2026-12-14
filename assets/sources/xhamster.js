@@ -11,7 +11,7 @@ Park.register({
     ru: {'综合成人视频，支持推荐、搜索和多清晰度播放': 'Видео для взрослых с рекомендациями, поиском и выбором качества'},
     ar: {'综合成人视频，支持推荐、搜索和多清晰度播放': 'فيديوهات للبالغين مع توصيات وبحث وخيارات جودة متعددة'},
   },
-  key: 'xhamster', name: 'xHamster', version: '0.0.3', minAppVersion: '0.13.6',
+  key: 'xhamster', name: 'xHamster', version: '0.0.4', minAppVersion: '0.13.6',
   type: 'video', category: 'adult', language: 'en', color: '#F15B2A',
   homepage: 'https://xhamster.com', description: '综合成人视频，支持推荐、搜索和多清晰度播放',
   domains: ['xhamster.com'], network: {mode: 'auto', vpnHint: true},
@@ -228,9 +228,20 @@ Park.register({
       add(hls.fallback, 1080, 'hls');
       if (result.length) break;
     }
-    if (!result.length) throw Park.error('PARSE', '媒体数据无效');
+    if (!result.length) {
+      const encoded = value => typeof value === 'string' && /^[A-Za-z0-9_-]{80,4096}$/.test(value) &&
+        !/^[0-9a-f]+$/i.test(value);
+      const standard = sources?.standard?.h264;
+      if (encoded(sources?.hls?.h264?.url) && Array.isArray(standard) && standard.some(row => encoded(row?.url))) {
+        throw Park.error('UNSUPPORTED', '媒体格式不支持');
+      }
+      throw Park.error('PARSE', '媒体数据无效');
+    }
     if (!result.some(item => item.preferred)) result[0].preferred = true;
     return result;
+  },
+  async webVideo(value) {
+    return {url: this.BASE + '/videos/' + this.validId(value)};
   },
 });
 

@@ -9,7 +9,7 @@ Park.register({
     "ru": {"JAV 视频，支持热门、搜索与多线路播放": "JAV: популярное, поиск и воспроизведение с нескольких серверов", "中文字幕": "Китайские субтитры", "无码": "Без цензуры", "此影片没有可解析的播放线路": "Для этого видео нет доступного сервера", "播放线路暂不可用": "Серверы воспроизведения временно недоступны"},
     "ar": {"JAV 视频，支持热门、搜索与多线路播放": "فيديوهات JAV مع قوائم شائعة وبحث وتشغيل من عدة خوادم", "中文字幕": "ترجمة صينية", "无码": "غير خاضع للرقابة", "此影片没有可解析的播放线路": "لا يوجد خادم تشغيل متاح لهذا الفيديو", "播放线路暂不可用": "خوادم التشغيل غير متاحة مؤقتًا"},
   },
-  key: 'supjav', name: 'SupJav', version: '0.0.12', minAppVersion: '0.9.2', type: 'video', category: 'jav', color: '#F59E0B',
+  key: 'supjav', name: 'SupJav', version: '0.0.13', minAppVersion: '0.9.2', type: 'video', category: 'jav', color: '#F59E0B',
   description: 'JAV 视频，支持热门、搜索与多线路播放',
   homepage: 'https://supjav.com', domains: ['supjav.com', 'lk1.supremejav.com'], language: 'zh',
   network: {mode: 'browser', origin: 'https://supjav.com', vpnHint: true},
@@ -205,7 +205,8 @@ Park.register({
   },
   async linePage(url, options = {}) {
     const response = await this.http.request({url, mode: 'native', timeout: 20000, ...options});
-    if (!response.ok || response.body.length > 4 * 1024 * 1024) throw Park.error('UNSUPPORTED', '播放线路暂不可用');
+    if (!response.ok) throw Park.error('HTTP', 'SupJav HTTP {value0}', { params: {value0: response.status},status: response.status});
+    if (response.body.length > 4 * 1024 * 1024) throw Park.error('UNSUPPORTED', '播放线路暂不可用');
     return response;
   },
   // 跳转页声明 OLID 并以其倒序请求 ?c=，原站据此 302 到线路播放页。
@@ -271,7 +272,8 @@ Park.register({
   async playable(url) {
     const read = async target => {
       const response = await this.http.request({url: target, mode: 'native', timeout: 15000});
-      return response.ok && /^\uFEFF?#EXTM3U/.test(response.body) ? response.body : '';
+      if (!response.ok) throw Park.error('HTTP', 'SupJav HTTP {value0}', { params: {value0: response.status},status: response.status});
+      return /^\uFEFF?#EXTM3U/.test(response.body) ? response.body : '';
     };
     const uri = text => text.split('\n').map(line => line.trim()).find(line => line && !line.startsWith('#'));
     let playlist = url, text = await read(url);
@@ -280,6 +282,7 @@ Park.register({
     if (!segment) return null;
     const response = await this.http.request({url: new URL(segment, playlist).href, mode: 'native', timeout: 15000,
       headers: {Range: 'bytes=0-15'}, responseType: 'base64'});
+    if (!response.ok) throw Park.error('HTTP', 'SupJav HTTP {value0}', { params: {value0: response.status},status: response.status});
     return response.status === 200 || response.status === 206 ? url : null;
   },
   async videos(id, episodeId = '_') {
@@ -298,12 +301,24 @@ Park.register({
     // 并行解析各线路并确认清单可读；可用的线路按顺序作为同一线路的镜像返回，首选失败时应用自动切换。
     // 最多等待 12 秒收集结果，避免个别线路拖慢播放；届时仍无可用线路才等待全部完成。
     const names = this.LINES.filter(name => tokens.has(name)), found = names.map(() => []);
-    const tasks = names.map((name, i) => this.line(name, tokens.get(name))
-      .then(urls => Promise.all(urls.filter(Boolean).map(url => this.playable(url.href).catch(() => null))), () => [])
-      .then(urls => { found[i] = urls.filter(Boolean); }));
+    const failures = names.map(() => []);
+    const tasks = names.map(async (name, i) => {
+      try {
+        const candidates = (await this.line(name, tokens.get(name))).filter(Boolean);
+        const results = await Promise.all(candidates.map(async (url, j) => {
+          try { return await this.playable(url.href); }
+          catch (error) { failures[i][j] = error; return null; }
+        }));
+        found[i] = results.filter(Boolean);
+      } catch (error) { failures[i].push(error); }
+    });
     await Promise.race([Promise.all(tasks), new Promise(resolve => setTimeout(resolve, 12000))]);
     if (!found.some(urls => urls.length)) await Promise.all(tasks);
     const urls = [...new Set(found.flat())];
+    if (!urls.length) {
+      const failure = failures.flat().find(error => error && error.code !== 'UNSUPPORTED');
+      if (failure) throw failure;
+    }
     if (!urls.length) throw Park.error('UNSUPPORTED', '播放线路暂不可用');
     const quality = Number(this.config.quality) || 1080;
     return urls.map((url, i) => ({url, quality, format: 'hls', preferred: i === 0}));

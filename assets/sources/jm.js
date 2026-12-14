@@ -19,7 +19,7 @@ Park.register({
   },
   key: 'jm',
   name: '禁漫天堂',
-  version: '0.0.16', minAppVersion: '0.9.2',
+  version: '0.0.17', minAppVersion: '0.9.2',
   type: 'comic',
   category: 'doujin',
   color: '#F7841E',
@@ -83,7 +83,7 @@ Park.register({
         {
           key: 'period',
           label: '周期',
-          default: 'mv_w',
+          default: 'mv_m',
           values: [
             { value: 'mv_t', label: '日榜' },
             { value: 'mv_w', label: '周榜' },
@@ -454,7 +454,7 @@ Park.register({
       return { sections, page: 1, hasNext: false };
     }
     if (key === 'latest') return this.filter('0', 'mr', page);
-    if (key === 'ranking') return this.filter('0', o.period || 'mv_w', page);
+    if (key === 'ranking') return this.filter('0', o.period || 'mv_m', page);
     return this.filter(o.category || 'doujin', o.sort || 'mr', page);
   },
 

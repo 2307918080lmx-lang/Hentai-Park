@@ -350,6 +350,10 @@ Implementa `searchSuggestions(keyword, context = {})` para exportar `capabilitie
 
 `interaction(workId, {type, value}) → [{type, value, canUnset?}]` · `type: like | favorite | rating`
 
+- `favorites({folder?, page, cursor?}) → {items, hasNext, cursor?}` Lista los favoritos de la cuenta por páginas. Omite la carpeta para ver todos.
+- `favoriteFolders() → [{id, name}]` Devuelve nombres e identificadores de carpeta como cadenas.
+- `favoriteTarget: true` · `interaction(workId, {type: 'favorite', value: true, folder})` Decláralo junto con el método de interacción para elegir carpeta. Tras verificar el resultado en el servidor, devuelve el mismo `folder` en el estado de favorito.
+
 `detail.relatedSections` agrupa obras según su relación real. `related(workId, {page, cursor})` devuelve una `WorkPage`; el cursor no debe contener credenciales. `resolveLink(id)` solo resuelve enlaces compartidos declarados del propio sitio y devuelve el identificador canónico.
 
 ### Listas: `feed` / `search`
@@ -778,3 +782,5 @@ Lee acciones de formularios, campos ocultos, paginación y redirecciones del sit
 ## Taberna
 
 Una fuente de taberna declara `type: 'tavern', category: 'tavern'` y usa `mediaKind: 'tavern'` y `tavernKind: 'character' | 'lorebook'` en sus elementos. `tavernAsset(id)` publica esa capacidad: devuelve el JSON completo como `{kind, format: 'json', data}`, o un PNG con metadatos de tarjeta como `{kind: 'character', format: 'png', url}`. La URL y cada redirección deben usar HTTPS público sin credenciales dentro de los dominios declarados; límite: 12 MiB. No devuelvas una imagen que solo sea portada ni ejecutes scripts externos.
+
+Los clientes que usan el servicio compartido de Rust y el servidor web también aceptan `{kind: 'character', format: 'charx', url}`. Guardan el archivo `card.json` de la raíz como ficha JSON. El archivo comprimido se guarda en un archivo temporal de hasta 192 MiB. La ficha extraída tiene un límite de 12 MiB.

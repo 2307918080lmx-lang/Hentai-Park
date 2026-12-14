@@ -165,8 +165,7 @@
     return url.href;
   }
 
-  async function jsonDownload(source, format, id) {
-    const text = await source.http.text(downloadUrl(format, id));
+  function jsonDownload(text) {
     if (text.length > 12 * 1024 * 1024) throw Park.error('PARSE', '酒馆资源过大');
     try { return JSON.parse(text); } catch (_) { throw Park.error('PARSE', '酒馆资源格式无效'); }
   }
@@ -211,7 +210,7 @@
     },
     key: 'risu_realm',
     name: 'RisuRealm',
-    version: '0.0.4',
+    version: '0.0.5',
     minAppVersion: '0.14.0',
     type: 'tavern',
     category: 'tavern',
@@ -251,13 +250,26 @@
     async tavernAsset(id) {
       const entry = identity(id);
       if (entry.kind === 'character') {
-        const data = await jsonDownload(this, 'json-v3', entry.id);
+        const response = await this.http.get(downloadUrl('json-v3', entry.id));
+        if (response.status === 400 && response.headers['content-type']?.includes('application/json')) {
+          const error = response.json();
+          if (error?.message === 'Invalid response from server') {
+            const expected = API + '/charx-v3/' + entry.id;
+            const {doc} = await html(this, SITE + '/character/' + entry.id);
+            const offered = [...doc.querySelectorAll('a[href]')].some(link => {
+              try { return new URL(link.getAttribute('href'), SITE).href === expected; }
+              catch (_) { return false; }
+            });
+            if (offered) return {kind: 'character', format: 'charx', url: expected};
+          }
+        }
+        const data = jsonDownload(this.http.ensureOk(response).body);
         if (!data || typeof data !== 'object' || !data.data || typeof data.data.name !== 'string') {
           throw Park.error('PARSE', '酒馆资源格式无效');
         }
         return {kind: 'character', format: 'json', data};
       }
-      const data = await jsonDownload(this, 'module-v1', entry.id);
+      const data = jsonDownload(await this.http.text(downloadUrl('module-v1', entry.id)));
       const book = data && data.data && data.data.character_book;
       if (!book || !Array.isArray(book.entries) || !book.entries.length) {
         throw Park.error('PARSE', '酒馆资源格式无效');

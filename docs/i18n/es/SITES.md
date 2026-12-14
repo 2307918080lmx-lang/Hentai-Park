@@ -14,6 +14,8 @@ Activa **Recordar filtros** y aplica la selección para recuperarla al volver a 
 
 En la ficha de una obra de E-Hentai, nhentai, JM o WNACG, pulsa **Seleccionar etiquetas**, elige dos o más y busca obras que las tengan todas. En JM solo se pueden combinar etiquetas normales.
 
+En Apple, inicia sesión en E-Hentai y abre Favoritos del sitio en la biblioteca para explorar carpetas. Elige la carpeta en las interacciones de la obra. Los favoritos locales se guardan por separado.
+
 En los ajustes del sitio puedes definir el User-Agent y las cabeceras de las solicitudes HTTPS que el complemento envía al sitio. Introduce las cabeceras como objeto JSON, por ejemplo `{"Accept-Language":"es"}`. Para importar cookies, introduce `name=value; theme=dark`. Al guardar, se combinan con las del dominio de la página de inicio (o del origen declarado si la página de inicio es externa) y se actualizan las del mismo nombre y ruta raíz (`/`). Las copias con cuentas de sitios o cookies requieren cifrado.
 
 Al iniciar sesión manualmente en PicACG (哔咔漫画), la aplicación conserva el token y descarta la contraseña. Cuando caduque el token, vuelve a iniciar sesión. Solo si activas la cuenta administrada se guardarán cifradas las credenciales de acceso automático.
@@ -39,6 +41,8 @@ Al iniciar sesión manualmente en PicACG (哔咔漫画), la aplicación conserva
 | Taberna | Chub AI · Character Tavern · RisuRealm |
 | Recursos de juegos | KUN Galgame · GalgameX · 次元茶馆 · Juegos Shuishi |
 | Juegos en línea | itch.io · Gamcore |
+
+xHamster y las grabaciones de KoreanBJ.club usan primero el reproductor nativo. Para formatos exclusivos del sitio, la aplicación abre la página de reproducción. La reproducción web no permite descargas en la aplicación.
 
 Juegos Shuishi ofrece recomendaciones, actualizaciones de recursos, filtros por etiquetas y búsqueda de juegos. Los recursos abren la página de descarga original, donde el usuario completa el reto matemático y Turnstile (si está activado). La aplicación no obtiene ni guarda URL temporales de archivos.
 

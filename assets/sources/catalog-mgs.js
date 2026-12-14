@@ -8,7 +8,7 @@ Park.register({
     ru: {"频道": "Канал"},
     ar: {"频道": "القناة"},
   },
-  key: 'catalog-mgs', name: 'MGStage', version: '0.0.8', minAppVersion: '0.11.0',
+  key: 'catalog-mgs', name: 'MGStage', version: '0.0.9', minAppVersion: '0.11.0',
   type: 'video', category: 'jav', metadataOnly: true,
   description: '排行榜与作品资料', homepage: 'https://www.mgstage.com/',
   domains: ['mgstage.com'],
@@ -28,15 +28,32 @@ Park.register({
     {key: 'genre', label: '分类', dynamic: true, default: ''},
     {key: 'maker', label: '制作商', dynamic: true, default: ''},
   ],
+  async siteResponse(url) {
+    const response = await this.http.get(url);
+    if (response.status === 403) throw Park.error('BLOCKED', '访问受限', {status: 403});
+    this.http.ensureOk(response);
+    if (/^\s*</.test(response.body)) {
+      const doc = Park.html.parse(response.body);
+      if (doc.querySelector(this.network.confirmation.selector)) {
+        throw Park.error('CONFIRM_REQUIRED', '站点验证暂未完成', {url: response.url || url});
+      }
+      // Some WebViews expose the error document with a successful navigation status.
+      const heading = Park.html.text(doc.querySelector('title')) + ' ' + Park.html.text(doc.querySelector('h1'));
+      if (/\b403\b/i.test(heading) && /forbidden|access denied|request could not be satisfied|error/i.test(heading)) {
+        throw Park.error('BLOCKED', '访问受限', {status: 403});
+      }
+    }
+    return response;
+  },
   async filterOptions(req) {
     const base = 'https://sp.mgstage.com/api/n/search/';
     if (req.filter === 'sort') {
-      const data = await this.http.json(base + 'search_parts.php?type=top');
+      const data = (await this.siteResponse(base + 'search_parts.php?type=top')).json();
       if (!Array.isArray(data.sort_list) || !data.sort_list.length) throw Park.error('PARSE', '动态筛选选项无效');
       return data.sort_list.map(row => ({value: row.value, label: row.name}));
     }
     if (!['genre', 'maker'].includes(req.filter)) throw Park.error('CONFIG', '筛选参数无效');
-    const data = await this.http.json(base + 'facet/?type=top&facet_key=' + req.filter);
+    const data = (await this.siteResponse(base + 'facet/?type=top&facet_key=' + req.filter)).json();
     const rows = data.facet?.[req.filter]?.word;
     if (!Array.isArray(rows) || !rows.length) throw Park.error('PARSE', '动态筛选选项无效');
     return [{value: '', label: '全部'}, ...rows.map(row => ({value: String(row.id), label: row.name}))];
@@ -46,7 +63,7 @@ Park.register({
     const query = new URLSearchParams({type: 'top', page: String(page), sort: options.sort || 'popular'});
     if (keyword) query.set('search_word', keyword);
     for (const key of ['genre', 'maker']) if (options[key]) query.set(key, options[key]);
-    const data = await this.http.json('https://sp.mgstage.com/api/n/search/index.php?' + query);
+    const data = (await this.siteResponse('https://sp.mgstage.com/api/n/search/index.php?' + query)).json();
     if (!Array.isArray(data.search_result) || !Number.isFinite(Number(data.all_pages_count))) throw Park.error('PARSE', '作品资料无效');
     const items = data.search_result.map(row => {
       const id = String(row.sku || '');
@@ -80,8 +97,7 @@ Park.register({
           (supplied.pathname !== expected.pathname && !/^\/monthly\/(?:shiroutotv|nanpatv|luxutv)\/video\//.test(supplied.pathname))) throw Park.error('CONFIG', '作品编号无效');
       url = supplied.href;
     }
-    const response = await this.http.get(url);
-    this.http.ensureOk(response);
+    const response = await this.siteResponse(url);
     const doc = Park.html.parse(response.body);
     const meta = key => doc.querySelector(`meta[property="${key}"]`)?.getAttribute('content') || '';
     const text = selector => selector ? Park.html.text(doc.querySelector(selector)) : '';
@@ -122,9 +138,8 @@ Park.register({
   },
   async ranking(_, req) {
     if (Number(req.page) > 1) return { items: [], page: Number(req.page), hasNext: false };
-    const response = await this.http.get(`${this.homepage}ranking/ranking.php?id=${req.options?.channel || ''}${req.options?.period || 'week'}`);
-    if (response.status === 403) throw Park.error('BLOCKED', '此榜单可能需要日本地区的 VPN 或代理');
-    const doc = Park.html.parse(this.http.ensureOk(response).body);
+    const response = await this.siteResponse(`${this.homepage}ranking/ranking.php?id=${req.options?.channel || ''}${req.options?.period || 'week'}`);
+    const doc = Park.html.parse(response.body);
     const items = [...doc.querySelectorAll('#center_column .rank_list_detail li, #rank_list .ranking-content')].map((row) => {
       const a = row.querySelector('h5 a[href], .ranking-content-r > a[href]'), path = a?.getAttribute('href') || '';
       const match = /^\/(?:product\/product_detail|monthly\/(?:shiroutotv|nanpatv|luxutv)\/video)\/([A-Za-z0-9_-]{2,40})\/?$/.exec(path);

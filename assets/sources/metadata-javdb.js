@@ -1,5 +1,5 @@
 Park.register({
-  key: 'metadata-javdb', name: 'JavDB', version: '0.0.3', minAppVersion: '0.11.0',
+  key: 'metadata-javdb', name: 'JavDB', version: '0.0.5', minAppVersion: '0.11.0',
   type: 'video', category: 'jav', metadataOnly: true,
   description: '作品资料与磁链', homepage: 'https://javdb.com/',
   domains: ['javdb.com'],
@@ -117,6 +117,12 @@ Park.register({
     }
     if (doc.querySelector('form[action="/user_sessions"] input[type="password"]') && !doc.querySelector('.movie-list, .movie-panel-info')) {
       throw Park.error('LOGIN_REQUIRED', '需要登录', { url: response.url || url });
+    }
+    if (!doc.querySelector('.movie-panel-info, .movie-list, .empty-message')) {
+      const notices = doc.querySelectorAll('.notification.is-warning, .notification.is-danger, .message.is-warning, .message.is-danger, .alert-danger');
+      if ([...notices].some(node => /\blog\s*in\b.{0,40}\bview\b|(?:登入|登錄|登录).{0,16}(?:查看|觀看|观看)/i.test(Park.html.text(node).replace(/\s+/g, ' ')))) {
+        throw Park.error('LOGIN_REQUIRED', '需要登录', { url: new URL('/login', this.homepage).href });
+      }
     }
     return doc;
   },

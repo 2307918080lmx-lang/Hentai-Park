@@ -339,6 +339,10 @@ async resolveGameResource(workId, resourceId, channelId) {}
 
 `interaction(workId, {type, value}) → [{type, value, canUnset?}]` · `type: like | favorite | rating`
 
+- `favorites({folder?, page, cursor?}) → {items, hasNext, cursor?}` Постраничная загрузка избранного текущего аккаунта. Без папки возвращается всё избранное.
+- `favoriteFolders() → [{id, name}]` Возвращает названия папок и строковые идентификаторы.
+- `favoriteTarget: true` · `interaction(workId, {type: 'favorite', value: true, folder})` Объявляется вместе с методом взаимодействия для выбора папки. После подтверждения сервером состояние избранного должно содержать тот же `folder`.
+
 `detail.relatedSections` группирует произведения по типу связи. `related(workId, {page, cursor})` возвращает `WorkPage`. Не помещайте учётные данные в курсор. `resolveLink(id)` обрабатывает только объявленные ссылки самого сайта и возвращает канонический идентификатор произведения.
 
 ### Списки: `feed` / `search`
@@ -767,3 +771,5 @@ liveChatEvent(state, event) {
 ## Таверна
 
 Источник таверны объявляет `type: 'tavern', category: 'tavern'` и указывает в элементах `mediaKind: 'tavern'` и `tavernKind: 'character' | 'lorebook'`. Реализация `tavernAsset(id)` автоматически включает эту возможность. Возвращайте полный JSON как `{kind, format: 'json', data}` либо PNG со стандартными метаданными карточки как `{kind: 'character', format: 'png', url}`. URL и все перенаправления должны вести на публичный HTTPS без учётных данных в объявленных доменах; предел — 12 МиБ. Не возвращайте только обложку и не выполняйте внешние скрипты.
+
+Клиенты с общей службой Rust и сервер Web также принимают `{kind: 'character', format: 'charx', url}`. Файл `card.json` из корня архива сохраняется как JSON-карточка персонажа. Архив размером до 192 МиБ записывается во временный файл. Размер извлечённой карточки ограничен 12 МиБ.

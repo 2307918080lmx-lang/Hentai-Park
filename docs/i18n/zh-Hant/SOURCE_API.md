@@ -339,6 +339,10 @@ async resolveGameResource(workId, resourceId, channelId) {}
 
 `interaction(workId, {type, value}) → [{type, value, canUnset?}]` · `type: like | favorite | rating`
 
+- `favorites({folder?, page, cursor?}) → {items, hasNext, cursor?}` 依帳號分頁讀取。省略夾 ID 時讀取全部收藏。
+- `favoriteFolders() → [{id, name}]` 傳回夾名和字串 ID。
+- `favoriteTarget: true` · `interaction(workId, {type: 'favorite', value: true, folder})` 與互動方法一起宣告後，可指定分類寫入。伺服器確認後，收藏狀態必須傳回相同的 `folder`。
+
 `detail.relatedSections` 依實際關係分組。`related(workId, {page, cursor})` 回傳 `WorkPage`，游標不得含憑證。`resolveLink(id)` 僅解析本站已宣告的分享連結，回傳正式作品 ID。
 
 ### 列表：`feed` / `search`
@@ -767,3 +771,5 @@ liveChatEvent(state, event) {
 ## 酒館
 
 酒館來源宣告 `type: 'tavern', category: 'tavern'`，列表作品填寫 `mediaKind: 'tavern'` 和 `tavernKind: 'character' | 'lorebook'`。實作 `tavernAsset(id)` 會自動匯出同名能力：回傳完整 JSON 物件 `{kind, format: 'json', data}`，或含標準卡片中繼資料的 PNG `{kind: 'character', format: 'png', url}`。下載位址與每次重新導向必須是宣告域內無憑據的公開 HTTPS；資源上限 12 MiB。不可回傳只有封面的圖片或執行外部腳本。
+
+共用 Rust 服務的用戶端和 Web 服務端也接受角色卡 `{kind: 'character', format: 'charx', url}`。用戶端讀取封裝根目錄的 `card.json`，並存為 JSON 角色卡。用戶端將最多 192 MiB 的封裝寫入暫存檔。解壓後的角色卡上限為 12 MiB。

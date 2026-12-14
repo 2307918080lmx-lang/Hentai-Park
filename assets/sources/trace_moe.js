@@ -1,5 +1,5 @@
 Park.register({
-  key: 'trace_moe', name: 'trace.moe', version: '0.0.4', minAppVersion: '0.9.2', apiVersion: 2,
+  key: 'trace_moe', name: 'trace.moe', version: '0.0.5', minAppVersion: '0.9.2', apiVersion: 2,
   type: 'comic', category: 'other', reverseSearchCategory: 'anime', homepage: 'https://trace.moe/',
   description: '动画截图定位作品、集数与时间点；免费额度有限',
   domains: ['trace.moe'], network: { vpnHint: true },
@@ -42,11 +42,17 @@ Park.register({
             row.similarity < 0 || row.similarity > 1 || !row.anilist || !row.anilist.id || !row.anilist.title) {
           throw Park.error('PARSE', '反搜服务返回无效数据');
         }
+        const episode = Array.isArray(row.episode)
+          ? (row.episode.map(v => v == null ? '' : String(v).trim()).filter(Boolean).join('-') || null)
+          : (typeof row.episode === 'number' && Number.isFinite(row.episode)
+            ? row.episode
+            : (typeof row.episode === 'string' ? row.episode.trim() || null : null));
+        const time = v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 864000 ? v : null;
         return {
           title: row.anilist.title.native || row.anilist.title.romaji || row.anilist.title.english || row.filename,
           keyword: row.anilist.title.native || row.anilist.title.romaji || row.anilist.title.english || '',
           url: 'https://anilist.co/anime/' + row.anilist.id,
-          similarity: row.similarity * 100, episode: row.episode, from: row.from, to: row.to,
+          similarity: row.similarity * 100, episode, from: time(row.from), to: time(row.to),
           images: row.image ? [{ url: row.image }] : [],
           details: row,
         };

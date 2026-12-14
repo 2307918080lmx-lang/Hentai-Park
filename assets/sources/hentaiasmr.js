@@ -29,7 +29,7 @@
       ru: {'中文配音与汉化同人音声，支持多轨字幕': 'Китайские и переведённые додзин-аудио с субтитрами для дорожек', '乙女向': 'Отомэ', '时长最长': 'Самые длинные', '浏览': 'Обзор', '播放量': 'Просмотры', '随机': 'Случайно'},
       ar: {'中文配音与汉化同人音声，支持多轨字幕': 'أعمال صوتية صينية ومترجمة مع ترجمة للمقاطع المتعددة', '乙女向': 'أوتومي', '时长最长': 'الأطول', '浏览': 'تصفح', '播放量': 'المشاهدات', '随机': 'عشوائي'},
     },
-    key: 'hentaiasmr', name: 'Hentai ASMR', version: '0.0.4', minAppVersion: '0.13.6',
+    key: 'hentaiasmr', name: 'Hentai ASMR', version: '0.0.5', minAppVersion: '0.13.6',
     type: 'voice', category: 'asmr', color: '#765A80',
     description: '中文配音与汉化同人音声，支持多轨字幕',
     homepage: BASE, domains: ['hentaiasmr.moe'], network: {mode: 'auto', vpnHint: true},
@@ -139,7 +139,8 @@
     async readWork(value, preview) {
       const id = this.validId(value), html = await this.page('/' + id + '.html');
       const doc = Park.html.parse(html);
-      const title = Park.html.text(doc.querySelector('h1.entry-title, h2.entry-title, h1, h2')) || preview?.title || '';
+      const pageTitle = Park.html.text(doc.querySelector('h1.entry-title, h2.entry-title, h1, h2'));
+      const title = pageTitle || preview?.title || '';
       if (!title) throw Park.error('PARSE', '媒体数据无效');
       let language = preview?.id === id ? preview.voiceLanguageStatus : undefined;
       for (const a of doc.querySelectorAll('#video-about .tags-list a[href]')) {
@@ -161,6 +162,8 @@
           try { return JSON.parse(value[1]); } catch (_) { throw Park.error('PARSE', '媒体数据无效'); }
         });
         if (!files.length) throw Park.error('PARSE', '媒体数据无效');
+        // 单曲播放器有时只有空占位。保留站点详情，由目录报告缺少播放地址。
+        if (pageTitle && blocks.length === 1 && files.length === 1 && files[0] === '') continue;
         const source = this.safeMedia(files[0], ['mp3', 'm4a', 'wav', 'flac', 'mp4', 'm3u8']);
         const captions = files.slice(1).map(file => this.safeMedia(file, ['vtt', 'srt', 'lrc']));
         const foundTitle = /\btitle\s*:\s*("(?:\\.|[^"\\])*")/.exec(block);
@@ -218,6 +221,7 @@
     },
     async videos(id, episodeId) {
       const work = await this.readWork(id);
+      if (!work.tracks.length) throw Park.error('UNSUPPORTED', '此作品暂无可用播放地址');
       const track = work.tracks.find(value => value.id === episodeId);
       if (!track) throw Park.error('NOT_FOUND', '内容不存在或已被删除');
       return [{url: track.source.url, format: track.source.extension === 'm3u8' ? 'hls' : track.source.extension,

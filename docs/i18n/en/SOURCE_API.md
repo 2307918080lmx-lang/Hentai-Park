@@ -350,6 +350,10 @@ Implement `searchSuggestions(keyword, context = {})` to export `capabilities.sea
 
 `interaction(workId, {type, value}) → [{type, value, canUnset?}]` · `type: like | favorite | rating`
 
+- `favorites({folder?, page, cursor?}) → {items, hasNext, cursor?}` Pages through the current account’s favorites. Omit the folder to list all favorites.
+- `favoriteFolders() → [{id, name}]` Returns folder names and string IDs.
+- `favoriteTarget: true` · `interaction(workId, {type: 'favorite', value: true, folder})` Declare this with the interaction method to select a folder. Return the same `folder` in the favorite state after server verification.
+
 `detail.relatedSections` groups recommendations by their actual relationship. `related(workId, {page, cursor})` returns a `WorkPage`; omit credentials from cursors. Use `resolveLink(id)` only for a declared site share link and return the canonical work ID.
 
 ### Lists: `feed` / `search`
@@ -778,3 +782,5 @@ Read form actions, hidden fields, pagination and redirects from the site without
 ## Tavern
 
 A tavern source declares `type: 'tavern', category: 'tavern'` and returns list items with `mediaKind: 'tavern'` and `tavernKind: 'character' | 'lorebook'`. Implementing `tavernAsset(id)` exports that capability. Return a complete JSON object as `{kind, format: 'json', data}`, or a PNG containing standard card metadata as `{kind: 'character', format: 'png', url}`. The URL and every redirect must use credential-free public HTTPS within declared domains; the limit is 12 MiB. Do not return a cover-only image or execute external scripts.
+
+Clients using the shared Rust service and the Web server also accept character cards as `{kind: 'character', format: 'charx', url}`. They read the root `card.json` and save it as a JSON character card. The archive is streamed to a temporary file with a 192 MiB limit. The extracted card is limited to 12 MiB.

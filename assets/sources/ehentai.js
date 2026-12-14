@@ -90,7 +90,7 @@ Park.register({
   },
   key: 'ehentai',
   name: 'E-Hentai',
-  version: '0.0.23', minAppVersion: '0.13.6',
+  version: '0.0.24', minAppVersion: '0.13.6',
   type: 'comic',
   category: 'doujin',
   color: '#9C2A2A',
@@ -131,6 +131,64 @@ Park.register({
     },
   ],
 
+  favoriteTarget: true,
+
+  async favoriteListing(params) {
+    const html = await this.page(this.base + '/favorites.php', params);
+    const doc = Park.html.parse(html);
+    const names = new Map();
+    for (const entry of doc.querySelectorAll('.fp, a[href*="favorites.php?favcat="], select[name="favcat"] option')) {
+      const link = entry.getAttribute('href') || entry.getAttribute('onclick') || '';
+      const id = entry.getAttribute('value') || /[?&]favcat=(\d)(?!\d)/.exec(link)?.[1];
+      if (!/^\d$/.test(id)) continue;
+      const labels = entry.querySelectorAll('div');
+      const name = Park.html.text(labels[labels.length - 1] || entry).trim();
+      if (name && !names.has(id)) names.set(id, name);
+    }
+    if (!names.size) {
+      if (/\blog[ -]?in\b|logged in|sign in/i.test(html)) throw Park.error('LOGIN_REQUIRED', '请先登录');
+      throw Park.error('PARSE', '原站互动数据无效');
+    }
+    return { html, doc, folders: Array.from(names, ([id, name]) => ({id, name})) };
+  },
+
+  async favoriteFolders() {
+    return (await this.favoriteListing({})).folders;
+  },
+
+  async favorites({folder, page = 1, cursor} = {}) {
+    const params = {};
+    if (folder != null) {
+      if (!/^\d$/.test(folder)) throw Park.error('CONFIG', '原站互动数据无效');
+      params.favcat = folder;
+    }
+    if (page > 1 && !cursor) throw Park.error('UNSUPPORTED', 'E-Hentai 只能按顺序翻页');
+    if (cursor != null) {
+      if (!/^\d+(?:-\d+)?$/.test(cursor)) throw Park.error('CONFIG', '分页链接无效');
+      params.next = cursor;
+    }
+    const {html, doc, folders} = await this.favoriteListing(params);
+    if (folder != null && !folders.some(row => row.id === folder)) throw Park.error('PARSE', '原站互动数据无效');
+    const {pairs} = this.parseListing(html);
+    const link = doc.querySelector('#unext')?.getAttribute('href');
+    const next = link ? new URL(link, this.base).searchParams.get('next') : null;
+    if (link && (!next || !/^\d+(?:-\d+)?$/.test(next) || next === cursor)) {
+      throw Park.error('PARSE', '分页链接无效');
+    }
+    const metas = await this.gdata(pairs);
+    if (pairs.length && !metas.length) throw Park.error('PARSE', '原站互动数据无效');
+    return {items: metas.map(meta => this.toItem(meta)), page, cursor: next, hasNext: !!next};
+  },
+
+  async favoriteForm(url) {
+    const doc = Park.html.parse(await this.page(url.href));
+    const form = doc.querySelector('form:has(select[name="favcat"])') || doc.querySelector('form:has(input[name="favcat"])');
+    if (!form) throw Park.error('LOGIN_REQUIRED', '请先登录');
+    const choices = [...form.querySelectorAll('select[name="favcat"] option, input[name="favcat"]')];
+    const selected = choices.find(item => item.hasAttribute('selected') || item.hasAttribute('checked'));
+    return {form, values: choices.map(item => item.getAttribute('value')), selected: selected?.getAttribute('value')};
+  },
+
   async interaction(id, req = {}) {
     if (req.value !== undefined && !['rating', 'favorite'].includes(req.type)) throw Park.error('CONFIG', '原站互动数据无效');
     const [gid, token] = this.splitId(id);
@@ -150,17 +208,17 @@ Park.register({
       if (typeof req.value !== 'boolean') throw Park.error('CONFIG', '原站互动数据无效');
       const current = states().find(state => state.type === 'favorite');
       if (!current) throw Park.error('PARSE', '原站互动数据无效');
-      if (current.value === req.value) return states();
+      if (req.folder != null && (!req.value || !/^\d$/.test(req.folder))) throw Park.error('CONFIG', '原站互动数据无效');
+      if (current.value === req.value && req.folder == null) return states();
       const popbase = /\bpopbase\s*=\s*["']([^"']+)["']/.exec(html);
       if (!popbase) throw Park.error('PARSE', '原站互动数据无效');
       const url = new URL(popbase[1] + 'addfav', this.base);
-      const doc = Park.html.parse(await this.page(url.href));
-      const form = doc.querySelector('form:has(select[name="favcat"])');
-      if (!form) throw Park.error('LOGIN_REQUIRED', '请先登录');
+      const {form, values, selected} = await this.favoriteForm(url);
       const action = new URL(form.getAttribute('action') || url.href, url);
-      const choices = [...form.querySelectorAll('select[name="favcat"] option')].map(option => option.getAttribute('value'));
-      const category = req.value ? choices.find(value => /^[0-9]$/.test(value)) : 'favdel';
-      if (!category || !choices.includes(category)) throw Park.error('PARSE', '原站互动数据无效');
+      const category = req.value ? req.folder ?? values.find(value => /^\d$/.test(value)) : 'favdel';
+      if (!category || !values.includes(category)) throw Park.error('PARSE', '原站互动数据无效');
+      if (current.value && selected === category) return states().map(row =>
+        row.type === 'favorite' ? {...row, folder: category} : row);
       const fields = {};
       for (const input of form.querySelectorAll('input[name], textarea[name]')) {
         const type = input.getAttribute('type');
@@ -173,6 +231,11 @@ Park.register({
       if (!response.ok) throw Park.error('AUTH', '原站操作未成功，请重试');
       html = await this.page(`${this.base}/g/${gid}/${token}/`);
       if (states().find(state => state.type === 'favorite')?.value !== req.value) throw Park.error('AUTH', '原站操作未成功，请重试');
+      if (req.folder != null) {
+        const saved = await this.favoriteForm(url);
+        if (saved.selected !== category) throw Park.error('AUTH', '原站操作未成功，请重试');
+        return states().map(row => row.type === 'favorite' ? {...row, folder: category} : row);
+      }
       return states();
     }
     const value = req.value;

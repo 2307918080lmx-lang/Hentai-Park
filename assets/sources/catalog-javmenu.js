@@ -1,5 +1,5 @@
 Park.register({
-  key: 'catalog-javmenu', name: 'JavMenu', version: '0.0.5', minAppVersion: '0.10.8',
+  key: 'catalog-javmenu', name: 'JavMenu', version: '0.0.7', minAppVersion: '0.10.8',
   type: 'video', category: 'jav', metadataOnly: true,
   description: '排行榜与作品资料', homepage: 'https://javmenu.com/',
   domains: ['javmenu.com'], network: { vpnHint: true },
@@ -23,13 +23,17 @@ Park.register({
       values.set('', {value: '', label: '全部'});
       for (const el of doc.querySelectorAll('[onclick]')) {
         const match = el.getAttribute('onclick').match(/^addFilterParam\('c'\s*,\s*(\d+)\)$/);
-        if (match) values.set(match[1], {value: match[1], label: Park.html.text(el)});
+        const label = Park.html.text(el);
+        if (match && label) values.set(match[1], {value: match[1], label});
+        if (values.size >= 500) break;
       }
     } else {
       if (!['sort', 'order'].includes(req.filter)) throw Park.error('CONFIG', '筛选参数无效');
       for (const el of doc.querySelectorAll('[onclick]')) {
         const match = el.getAttribute('onclick').match(/^addParam\('(sort|order)'\s*,\s*'([a-z]+)'\)$/);
-        if (match?.[1] === req.filter) values.set(match[2], {value: match[2], label: Park.html.text(el)});
+        const label = Park.html.text(el);
+        if (match?.[1] === req.filter && label) values.set(match[2], {value: match[2], label});
+        if (values.size >= 500) break;
       }
     }
     if (values.size < 2) throw Park.error('PARSE', '动态筛选选项无效');
@@ -101,6 +105,14 @@ Park.register({
     if (!title) {
       if (/age[_-]?(?:check|verify)|年齢認証|年齢確認/i.test(response.url + response.body.slice(0, 20000))) {
         throw Park.error('CONFIRM_REQUIRED', '站点验证暂未完成', { url });
+      }
+      // 部分作品地址只显示推荐卡片。仅采用原站编号搜索中唯一匹配的基础资料。
+      const canonical = Park.url.parse(doc.querySelector('link[rel="canonical"]')?.getAttribute('href'), this.homepage, this.domains);
+      const expected = this.homepage + 'zh/' + id;
+      if (canonical?.href === expected && doc.querySelector('.card .card-text')) {
+        const matches = (await this.metadataSearch(id)).filter(item =>
+          item.id === id && item.url === expected && item.title.trim() && item.title !== id);
+        if (matches.length === 1) return matches[0];
       }
       throw Park.error('PARSE', '作品资料无效');
     }

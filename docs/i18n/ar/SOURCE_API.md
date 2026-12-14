@@ -341,6 +341,10 @@ async resolveGameResource(workId, resourceId, channelId) {}
 
 `interaction(workId, {type, value}) → [{type, value, canUnset?}]` · `type: like | favorite | rating`
 
+- `favorites({folder?, page, cursor?}) → {items, hasNext, cursor?}` يجلب مفضلة الحساب الحالي على صفحات. احذف المجلد لعرض الكل.
+- `favoriteFolders() → [{id, name}]` يعيد أسماء المجلدات ومعرّفاتها النصية.
+- `favoriteTarget: true` · `interaction(workId, {type: 'favorite', value: true, folder})` أعلنه مع طريقة التفاعل لاختيار المجلد. بعد تأكيد الخادم، أعد قيمة `folder` نفسها في حالة المفضلة.
+
 تجمع `detail.relatedSections` الأعمال حسب علاقتها الفعلية. تعيد `related(workId, {page, cursor})` كائن `WorkPage`، ويجب ألا يتضمن المؤشر بيانات اعتماد. استخدم `resolveLink(id)` لروابط المشاركة المعلنة الخاصة بالموقع فقط وأعد معرّف العمل المعتمد.
 
 ### القوائم: `feed` / `search`
@@ -771,3 +775,5 @@ liveChatEvent(state, event) {
 ## الحانة
 
 يعلن مصدر الحانة `type: 'tavern', category: 'tavern'` ويضع في عناصر القائمة `mediaKind: 'tavern'` و`tavernKind: 'character' | 'lorebook'`. يفعّل تنفيذ `tavernAsset(id)` هذه القدرة تلقائياً. أعِد JSON كاملاً بصيغة `{kind, format: 'json', data}` أو PNG يحوي بيانات البطاقة القياسية بصيغة `{kind: 'character', format: 'png', url}`. يجب أن يكون العنوان وكل إعادة توجيه HTTPS عاماً دون بيانات اعتماد وضمن النطاقات المعلنة؛ الحد 12 MiB. لا تُعد صورة غلاف فقط ولا تنفذ نصوصاً خارجية.
+
+تقبل التطبيقات التي تستخدم خدمة Rust المشتركة وخادم الويب أيضًا الصيغة `{kind: 'character', format: 'charx', url}`. يُقرأ `card.json` من جذر الأرشيف ويُحفظ كبطاقة شخصية بصيغة JSON. يُكتب الأرشيف في ملف مؤقت بحد أقصى 192 MiB. حد حجم البطاقة المستخرجة 12 MiB.

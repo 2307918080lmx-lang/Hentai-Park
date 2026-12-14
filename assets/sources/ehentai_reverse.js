@@ -29,7 +29,7 @@ Park.register({
       "成人画廊图片反搜；返回匹配画廊与原站标签": "بحث عكسي في معارض البالغين مع المعارض المطابقة والوسوم الأصلية"
     }
   },
-  key: 'ehentai_reverse', name: 'E-Hentai', version: '0.0.4', minAppVersion: '0.9.2', apiVersion: 2,
+  key: 'ehentai_reverse', name: 'E-Hentai', version: '0.0.5', minAppVersion: '0.9.2', apiVersion: 2,
   type: 'comic', category: 'other', reverseSearchCategory: 'gallery',
   homepage: 'https://e-hentai.org/',
   description: '成人画廊图片反搜；返回匹配画廊与原站标签',
@@ -68,7 +68,7 @@ Park.register({
       this._searching = false;
     }
   },
-  async searchImage(image) {
+  async searchImage(image, retried = false) {
     const response = await this.http.post('https://upld.e-hentai.org/image_lookup.php', {
       multipart: { fields: { f_sfile: 'File Search', fs_similar: 'on' }, file: { name: 'sfile', filename: 'image.png', mimeType: image.mimeType, base64: image.base64 } },
       timeout: 90000, followRedirects: false,
@@ -85,6 +85,13 @@ Park.register({
       return this.parseResults(result.body);
     }
     this.http.ensureOk(response);
+    if (/Please wait a bit longer between each file search/i.test(response.body)) {
+      if (!retried) {
+        await new Promise(resolve => setTimeout(resolve, 4500));
+        return this.searchImage(image, true);
+      }
+      throw Park.error('HTTP', '请求过于频繁，请稍后重试', {status: 429});
+    }
     return this.parseResults(response.body);
   },
 });

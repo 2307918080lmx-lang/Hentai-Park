@@ -531,6 +531,8 @@ export class BrowserSession {
       declaration?.readySelector,
       declaration?.auto?.clickSelector,
       declaration?.auto?.checkSelector,
+      declaration?.auto?.questionnaire?.rowSelector,
+      declaration?.auto?.questionnaire?.submitSelector,
       ...Object.values(declaration?.auto?.birthDate ?? {}),
     ];
     if (
@@ -541,37 +543,62 @@ export class BrowserSession {
     }
     this.confirmationActive = true;
     try {
+      const isMultiStage = Boolean(declaration.auto?.questionnaire);
+      const budgetMs = isMultiStage ? 24000 : 18000;
+      const requiredCookies = (declaration.requiredCookies ?? []).filter((name) => typeof name === 'string' && name.length > 0);
       return await this.operation(
         async () => {
           const result = await this.navigate(rawUrl, signal);
           if (!this.page?.confirmation) throw new BrowserWorkerError('ENVIRONMENT', 'browser confirmation is unavailable');
           let attempted = false;
-          const deadline = Date.now() + 25000;
+          let submissions = 0;
+          const maxSubmissions = 4;
+          let stableUrl = '';
+          let stableSince = 0;
+          const deadline = Date.now() + budgetMs;
           while (Date.now() < deadline) {
             this.signal(signal);
-            const state = await this.page.confirmation(declaration, !attempted);
+            const state = await this.page.confirmation(declaration, !attempted && submissions < maxSubmissions);
             if (!state || typeof state.gate !== 'boolean' || typeof state.ready !== 'boolean' || typeof state.acted !== 'boolean') {
               throw new BrowserWorkerError('BROWSER_ERROR', 'invalid confirmation result');
             }
             if (!state.gate && state.ready) {
-              this.state = 'ready';
-              return {
-                ...result,
-                url: (await checkUrl(this.page.url(), this.manifest.navigationDomains ?? this.manifest.domains, this.lookup)).href,
-                state: this.state,
-                verification: 'ready',
-              };
+              const currentUrl = (await checkUrl(this.page.url(), this.manifest.navigationDomains ?? this.manifest.domains, this.lookup)).href;
+              const cookiesReady = requiredCookies.length === 0 || (await this.cookies().then(
+                (jar) => requiredCookies.every((name) => jar.some((c) => c.name === name && c.value.length > 0)),
+                () => false,
+              ));
+              if (cookiesReady) {
+                if (stableUrl !== currentUrl) {
+                  stableUrl = currentUrl;
+                  stableSince = Date.now();
+                }
+                if (Date.now() - stableSince >= 500) {
+                  this.state = 'ready';
+                  return {
+                    ...result,
+                    url: currentUrl,
+                    state: this.state,
+                    verification: 'ready',
+                  };
+                }
+              } else {
+                stableUrl = '';
+              }
+            } else {
+              stableUrl = '';
+              if ((state.gate && !declaration.auto) || (state.gate && !attempted && !state.acted)) {
+                throw new BrowserWorkerError('VERIFICATION_REQUIRED', 'declared confirmation requires interaction');
+              }
+              if (state.acted) submissions++;
+              attempted = state.navigated ? false : attempted || state.acted;
             }
-            if ((state.gate && !declaration.auto) || (state.gate && !attempted && !state.acted)) {
-              throw new BrowserWorkerError('VERIFICATION_REQUIRED', 'declared confirmation requires interaction');
-            }
-            attempted = state.navigated ? false : attempted || state.acted;
-            await new Promise((resolve) => setTimeout(resolve, 100));
+            await new Promise((resolve) => setTimeout(resolve, state.acted ? 350 : 150));
           }
           throw new BrowserWorkerError('VERIFICATION_REQUIRED', 'declared confirmation was not satisfied');
         },
         signal,
-        30000,
+        budgetMs + 8000,
       );
     } catch (error) {
       await this.releaseAfterFailure();

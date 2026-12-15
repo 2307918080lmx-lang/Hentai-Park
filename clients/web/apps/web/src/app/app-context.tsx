@@ -1,6 +1,10 @@
-import { createContext, useEffect, useRef, type MouseEvent, type ReactNode } from 'react';
+import { createContext, useEffect, useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react';
 import type { WorkTag } from '@hentai-park/domain-model';
 import type { ApiWork, Source } from '../api.js';
+
+export const AppNavigate = createContext<(to: string, replace?: boolean) => void>((to) => {
+  window.location.assign(to);
+});
 
 export const SourceCatalog = createContext<{ data?: Source[]; loading: boolean; error?: unknown }>({ loading: true });
 export const SourceNames = createContext<Record<string, string>>({});
@@ -90,19 +94,62 @@ export function identityMatches(key: string, source: string, workId: string) {
   }
 }
 
-/** Keeps root tab trees mounted across switches while preserving each root view's window scrollY. */
-export function KeepAliveView({ active, children }: { active: boolean; children: ReactNode }) {
-  const savedScroll = useRef(0);
+/** Keeps root tab trees mounted across switches while preserving each root view's window scrollY synchronously. */
+export function KeepAliveView({
+  active,
+  storageKey,
+  incognito,
+  children,
+}: {
+  active: boolean;
+  storageKey?: string;
+  incognito?: boolean;
+  children: ReactNode;
+}) {
+  const savedScroll = useRef<number>((() => {
+    if (typeof window === 'undefined' || !storageKey || incognito !== false) return 0;
+    try {
+      const raw = Number(sessionStorage.getItem(`hp-scroll:${storageKey}`) ?? 0);
+      return Number.isFinite(raw) && raw > 0 ? raw : 0;
+    } catch {
+      return 0;
+    }
+  })());
   const wasActive = useRef(active);
+  const restoring = useRef(false);
 
+  // Capture scrollY synchronously on user scroll while active — BEFORE display:none collapses the DOM to 0.
   useEffect(() => {
-    if (wasActive.current && !active) {
+    if (!active || typeof window === 'undefined') return;
+    const onScroll = () => {
+      if (restoring.current) return;
       savedScroll.current = window.scrollY;
-    } else if (!wasActive.current && active) {
+      if (storageKey && incognito === false) {
+        try {
+          sessionStorage.setItem(`hp-scroll:${storageKey}`, String(window.scrollY));
+        } catch {
+          /* optional */
+        }
+      }
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, [active, storageKey, incognito]);
+
+  useLayoutEffect(() => {
+    if (!wasActive.current && active) {
       const target = savedScroll.current;
-      requestAnimationFrame(() => {
+      restoring.current = true;
+      window.scrollTo({ top: target, behavior: 'auto' });
+      const raf = requestAnimationFrame(() => {
         window.scrollTo({ top: target, behavior: 'auto' });
+        restoring.current = false;
       });
+      wasActive.current = active;
+      return () => {
+        cancelAnimationFrame(raf);
+        restoring.current = false;
+      };
     }
     wasActive.current = active;
   }, [active]);

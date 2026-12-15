@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { StatusMessage } from '@hentai-park/design-system';
 import { api, request } from './api.js';
+import { suspendMedia } from './media-session.js';
 import { tabId } from './native.js';
 import { t } from './i18n.js';
 import { errorMessage } from './page-ui.js';
@@ -21,7 +22,10 @@ export function AppLockGate({ initialLocked = false, onUnlock, children }: { ini
         .get()
         .then((s) => {
           if (!s.authenticated) window.dispatchEvent(new Event('hp:unauthorized'));
-          else setLocked(s.locked === true);
+          else {
+            if (s.locked) suspendMedia();
+            setLocked(s.locked === true);
+          }
         })
         .catch(() => {});
     };

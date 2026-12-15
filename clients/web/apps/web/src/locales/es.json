@@ -2122,5 +2122,15 @@
   "移除任务（保留文件）": "Quitar tarea (conservar archivo)",
   "解压密码": "Contraseña del archivo",
   "重新下载": "Descargar de nuevo",
-  "链接 {number}": "Enlace {number}"
+  "链接 {number}": "Enlace {number}",
+  "撤销": "Deshacer",
+  "仅视频": "Solo vídeo",
+  "带信息": "Mostrar información",
+  "继续加载": "Cargar más",
+  "批量选择": "Selección múltiple",
+  "清除筛选": "Borrar filtros",
+  "正在缓冲…": "Cargando…",
+  "范围筛选": "Filtro de alcance",
+  "静音": "Silenciar",
+  "取消静音": "Activar sonido"
 }

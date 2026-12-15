@@ -27,6 +27,8 @@
     --browse-surface: #ffffff;
     --browse-muted: #555d69;
     --browse-border: rgb(15 23 42 / 9%);
+    --cover-surface: #e6ebf3;
+    --cover-inner-border: rgb(15 23 42 / 10%);
     --browse-active: #edf4ff;
     --browse-accent: var(--control-accent);
     --control-surface: rgb(15 23 42 / 5%);
@@ -61,6 +63,8 @@
     --browse-surface: #161c26;
     --browse-muted: #a6b1c2;
     --browse-border: rgb(226 232 240 / 10%);
+    --cover-surface: #121720;
+    --cover-inner-border: rgb(226 232 240 / 10%);
     --browse-active: #1c2d48;
     --browse-accent: var(--control-accent);
     --control-surface: rgb(226 232 240 / 8%);
@@ -84,8 +88,10 @@
   }
 }
 
-::selection { background: var(--control-soft); color: var(--control-text); }
-:focus-visible { outline: 2.5px solid var(--focus); outline-offset: 2px; }
+@layer base {
+  ::selection { background: var(--control-soft); color: var(--control-text); }
+  :focus-visible { outline: 2.5px solid var(--focus); outline-offset: 2px; }
+}
 
 @media (forced-colors: active) {
   :root, :root[data-theme='dark'] {

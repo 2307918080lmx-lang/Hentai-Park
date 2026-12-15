@@ -2122,5 +2122,15 @@
   "移除任务（保留文件）": "Remove task (keep file)",
   "解压密码": "Archive password",
   "重新下载": "Download again",
-  "链接 {number}": "Link {number}"
+  "链接 {number}": "Link {number}",
+  "撤销": "Undo",
+  "仅视频": "Video only",
+  "带信息": "Show info",
+  "继续加载": "Load more",
+  "批量选择": "Select multiple",
+  "清除筛选": "Clear filters",
+  "正在缓冲…": "Buffering…",
+  "范围筛选": "Scope filter",
+  "静音": "Mute",
+  "取消静音": "Unmute"
 }

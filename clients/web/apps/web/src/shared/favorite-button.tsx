@@ -47,8 +47,19 @@ export function FavoriteButton({ work, navigate, className, disabled }: {
         setChoosing(true);
         return;
       }
-      await api.setLibrary({ source, workId, favorite: !favorite });
-      showToast(t(favorite ? '已取消收藏' : '已加入收藏'), 'success');
+      const previousFavorite = favorite;
+      await api.setLibrary({ source, workId, favorite: !previousFavorite });
+      showToast(t(previousFavorite ? '已取消收藏' : '已加入收藏'), 'success', {
+        actionLabel: t('撤销'),
+        onAction: async () => {
+          try {
+            await api.setLibrary({ source, workId, favorite: previousFavorite });
+            window.dispatchEvent(new Event('hp:invalidate'));
+          } catch (reason) {
+            showToast(errorMessage(reason), 'danger');
+          }
+        },
+      });
     } catch (reason) {
       if (!controller.signal.aborted) showToast(errorMessage(reason), 'danger');
     } finally {

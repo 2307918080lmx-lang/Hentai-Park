@@ -1,9 +1,9 @@
-import { useContext, useRef, useState } from 'react';
+import { useContext, useRef, useState, type CSSProperties } from 'react';
 import { AdaptiveSheet } from '@hentai-park/design-system';
 import { workIdentityKey } from '@hentai-park/domain-model';
 import type { ApiWork } from '../api.js';
 import { CategoryCatalog, SourceNames, hrefFor, navigateClick } from '../app/app-context.js';
-import { mediaLabels } from '../browse-ui.js';
+import { MediaPlaceholderIcon, computeBatchAspect, mediaLabels, workCoverAspect } from '../browse-ui.js';
 import { FavoriteButton } from './favorite-button.js';
 import { CategoryEditor } from '../collection-controls.js';
 import { CoverImage } from '../cover-image.js';
@@ -32,6 +32,9 @@ export function WorkCard({
   openHref,
   compact = false,
   progressLabel,
+  progressRatio,
+  coverAspect,
+  layout = 'grid',
   onRemove,
 }: {
   work: ApiWork;
@@ -42,6 +45,9 @@ export function WorkCard({
   openHref?: string;
   compact?: boolean;
   progressLabel?: string;
+  progressRatio?: number;
+  coverAspect?: number;
+  layout?: 'grid' | 'list';
   onRemove?: () => void;
 }) {
   const prefs = useContext(PreferenceSettingsContext);
@@ -61,12 +67,7 @@ export function WorkCard({
   useBackDismissable(sheetOpen, closeMenu);
 
   const isLive = work.category === 'live';
-  const coverAspect =
-    isLive || work.mediaKind === 'video' || work.mediaKind === 'article'
-      ? '16 / 9'
-      : work.mediaKind === 'voice' || work.mediaKind === 'game'
-        ? '1 / 1'
-        : '3 / 4';
+  const frameAspect = layout === 'list' ? workCoverAspect(work) : coverAspect ?? workCoverAspect(work);
   const actionHref = openHref ?? href;
   const authorText = Array.isArray(work.authors)
     ? work.authors
@@ -82,8 +83,28 @@ export function WorkCard({
     .join(' · ');
   const scrimMeta = progressLabel ?? formatCompactMeta(work);
 
+  const isFavorite = collection?.favorite === true && prefs.showFavoriteBadge !== false && !isLive;
+  const hasUnread = !isLive && prefs.badgeUnread !== false && Number(work.unreadCount) > 0;
+  const hasDownloaded = !isLive && prefs.badgeDownloaded !== false && work.downloaded === true;
+  const hasTopBadges = isLive || isFavorite || hasUnread || hasDownloaded;
+
+  const progressState = !isLive && shared.incognito !== true ? shared.progress[identity] : undefined;
+  const computedProgress = (() => {
+    if (isLive || shared.incognito === true) return undefined;
+    if (typeof progressRatio === 'number' && Number.isFinite(progressRatio)) return Math.max(0, Math.min(1, progressRatio));
+    if (!progressState) return undefined;
+    if (typeof progressState.page === 'number' && typeof progressState.pageCount === 'number' && progressState.pageCount > 0) {
+      return Math.max(0, Math.min(1, (progressState.page + 1) / progressState.pageCount));
+    }
+    if (typeof progressState.position === 'number' && typeof progressState.duration === 'number' && progressState.duration > 0) {
+      return Math.max(0, Math.min(1, progressState.position / progressState.duration));
+    }
+    return undefined;
+  })();
+
   return (
     <article
+      data-site-card={JSON.stringify([work.source, work.workId])}
       className={
         'work-card browse-cover-card media-' +
         work.mediaKind +
@@ -107,7 +128,7 @@ export function WorkCard({
       ) : null}
 
       <div
-        style={{ aspectRatio: coverAspect }}
+        style={{ aspectRatio: String(Number(frameAspect.toFixed(4))) }}
         className={
           'browse-cover-frame cover ' +
           (!work.coverAuthorization ? 'cover-empty' : '') +
@@ -123,31 +144,43 @@ export function WorkCard({
             scope={cacheScope}
             allowUnblur
           />
-        ) : null}
+        ) : (
+          <MediaPlaceholderIcon mediaKind={work.mediaKind} category={work.category} />
+        )}
         <a
           href={actionHref}
           className="browse-cover-link"
           aria-label={t('打开作品 ') + work.title}
           onClick={(event) => navigateClick(event, navigate, actionHref)}
         >
-          <div className="browse-cover-top-badges">
-            {isLive ? (
-              <span className="browse-badge browse-badge-live">LIVE</span>
-            ) : prefs.badgeUnread !== false && Number(work.unreadCount) > 0 ? (
-              <span className="browse-badge browse-badge-accent">
-                {work.unreadCount} {t('未读')}
-              </span>
-            ) : prefs.badgeDownloaded !== false && work.downloaded === true ? (
-              <span className="browse-badge">{t('已下载')}</span>
-            ) : (
-              <span />
-            )}
-          </div>
-          <div className="browse-cover-bottom-scrim">
-            <span>{t(work.capabilities.metadataOnly ? '资料' : mediaLabels[work.mediaKind] ?? work.mediaKind)}</span>
-            {scrimMeta ? <span>{scrimMeta}</span> : null}
-          </div>
+          {hasTopBadges ? (
+            <div className="browse-cover-top-badges">
+              {isLive ? <span className="browse-badge browse-badge-live">LIVE</span> : null}
+              {isFavorite ? (
+                <span className="browse-badge browse-badge-fav" aria-label={t('已收藏')} title={t('已收藏')}>
+                  ★
+                </span>
+              ) : null}
+              {hasUnread ? (
+                <span className="browse-badge browse-badge-accent">
+                  {work.unreadCount} {t('未读')}
+                </span>
+              ) : null}
+              {hasDownloaded && !hasUnread ? <span className="browse-badge">{t('已下载')}</span> : null}
+            </div>
+          ) : null}
+          {!isLive ? (
+            <div className="browse-cover-bottom-scrim">
+              <span>{t(work.capabilities.metadataOnly ? '资料' : mediaLabels[work.mediaKind] ?? work.mediaKind)}</span>
+              {scrimMeta ? <span>{scrimMeta}</span> : null}
+            </div>
+          ) : null}
         </a>
+        {computedProgress !== undefined && computedProgress > 0 ? (
+          <div className="browse-card-progress" aria-hidden="true">
+            <span style={{ width: `${Math.round(computedProgress * 100)}%` }} />
+          </div>
+        ) : null}
         <button
           ref={menuButton}
           type="button"
@@ -181,21 +214,11 @@ export function WorkCard({
             ))}
           </div>
         ) : null}
-        {compact && onRemove ? (
-          <button className="work-card-remove chip" type="button" onClick={onRemove}>
-            {t('移除')}
-          </button>
-        ) : null}
         {manageCollections ? <CategoryEditor source={work.source} workId={work.workId} title={work.title} /> : null}
       </div>
 
       {sheetOpen ? (
-        <AdaptiveSheet
-          open={sheetOpen}
-          title={work.title}
-          closeLabel={t('关闭')}
-          onClose={closeMenu}
-        >
+        <AdaptiveSheet open={sheetOpen} title={work.title} closeLabel={t('关闭')} onClose={closeMenu}>
           <p className="muted" style={{ marginTop: 0 }}>
             {sourceNames[work.source] ?? work.source}
             {work.workCode ? ' · ' + work.workCode : ''}
@@ -240,11 +263,23 @@ export function WorkCard({
                 {t('打开原站')}
               </a>
             ) : null}
+            {onRemove ? (
+              <button
+                type="button"
+                className="chip danger-action"
+                onClick={() => {
+                  setSheetOpen(false);
+                  onRemove();
+                }}
+              >
+                {t('移除')}
+              </button>
+            ) : null}
           </div>
           {!work.capabilities.metadataOnly && (!compact || collection?.favorite) ? (
             <CategoryEditor source={work.source} workId={work.workId} title={work.title} />
           ) : null}
-          {compact ? <HistoryCardActions work={work} /> : null}
+          <HistoryCardActions work={work} />
         </AdaptiveSheet>
       ) : null}
     </article>
@@ -252,23 +287,31 @@ export function WorkCard({
 }
 
 export function WorkGrid({
+  firstAspect,
   items,
   view,
   navigate,
   manageCollections = false,
   cacheScope = 'transient',
   selection,
+  editorial = false,
 }: {
+  firstAspect?: number;
   items: ApiWork[];
   view: 'grid' | 'list';
   navigate: (to: string) => void;
   manageCollections?: boolean;
   cacheScope?: 'cards' | 'transient';
   selection?: { keys: string[]; toggle: (key: string) => void };
+  editorial?: boolean;
 }) {
   const settings = useContext(PreferenceSettingsContext);
   const [showBlocked, setShowBlocked] = useState(false);
   const visible = showBlocked ? items : items.filter((work) => !work.blocked);
+  const batchAspect = firstAspect ?? computeBatchAspect(visible);
+  const isLandscape = view !== 'list' && batchAspect > 1.15;
+  const userCols = view !== 'list' && Number(settings.gridColumns) > 0 ? Math.min(8, Math.max(1, Math.round(Number(settings.gridColumns)))) : 0;
+
   return (
     <>
       {items.some((work) => work.blocked) ? (
@@ -277,10 +320,19 @@ export function WorkGrid({
         </button>
       ) : null}
       <div
-        className={'work-grid ' + (view === 'list' ? 'list-view' : '')}
+        className={
+          'work-grid' +
+          (view === 'list' ? ' list-view' : '') +
+          (isLandscape ? ' grid-landscape' : '') +
+          (view === 'list' && editorial ? ' editorial-list' : '')
+        }
+        data-user-cols={userCols > 0 ? 'true' : undefined}
         style={
-          view !== 'list' && Number(settings.gridColumns) > 0
-            ? { gridTemplateColumns: 'repeat(' + settings.gridColumns + ',minmax(0,1fr))' }
+          userCols > 0
+            ? ({
+                '--user-grid-cols': String(userCols),
+                '--mobile-grid-cols': String(Math.min(userCols, 2)),
+              } as CSSProperties)
             : undefined
         }
       >
@@ -292,6 +344,8 @@ export function WorkGrid({
             navigate={navigate}
             manageCollections={manageCollections}
             cacheScope={cacheScope}
+            coverAspect={batchAspect}
+            layout={view}
             selection={
               selection
                 ? {

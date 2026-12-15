@@ -74,6 +74,7 @@ export type Session = {
 };
 
 export type Source = {
+  homeScope?: string;
   source: string;
   enabled: boolean;
   installed?: boolean;

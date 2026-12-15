@@ -734,7 +734,7 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
         <section className="settings-panel">
           {field('subscriptionsEnabled', '启用后台订阅检查', settings.subscriptionsEnabled !== false)}
           <RuntimeSettings settings={settings} onChange={setSettings} section="subscriptions" />
-          {field('notificationsEnabled', '页面内订阅更新通知', settings.notificationsEnabled === true)}
+          {field('notificationsEnabled', '订阅更新通知', settings.notificationsEnabled === true)}
           <div className="action-row">
             {saveButton}
             <a className="chip" href="/subscriptions" onClick={link}>

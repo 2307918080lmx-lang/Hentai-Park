@@ -3,7 +3,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { LibraryEntry } from './api.js';
 import { downloadTaskId } from '@hentai-park/domain-model';
 
-export type ProgressState = { position: number; duration?: number; page?: number; updatedAt: number };
+export type ProgressState = { position: number; duration?: number; page?: number; pageCount?: number; updatedAt: number };
 export type DownloadState = { key: string; status: string; updatedAt: number };
 export type DownloadTelemetrySample = {
   taskId: string;
@@ -100,6 +100,7 @@ export function useDownloadTelemetry() {
 
 /* Internal SPA navigation depth tracking & mobile back-gesture coordination stack */
 let navDepth = 0;
+let programmaticDismissPops = 0;
 export function recordInternalPush() {
   navDepth++;
 }
@@ -107,12 +108,37 @@ export function getInternalNavDepth() {
   return navDepth;
 }
 
-const backDismissStack: Array<{ id: string; dismiss: () => void }> = [];
+const backDismissStack: Array<{ id: string; dismiss: () => void; consumed?: boolean }> = [];
+
+/**
+ * Called by SPA navigate() when navigating while a back-dismissable sheet/modal holds the
+ * current history entry (`hpDismissId`). Consumes that dismiss entry so its unmount cleanup
+ * will NOT call `history.back()`, and adjusts `navDepth` cleanly.
+ */
+export function consumeBackDismissForNavigation(replace = false) {
+  const activeId = typeof window !== 'undefined' ? (window.history.state?.hpDismissId as string | undefined) : undefined;
+  if (!activeId) return false;
+  const idx = backDismissStack.findIndex((item) => item.id === activeId);
+  if (idx >= 0) {
+    backDismissStack[idx]!.consumed = true;
+    backDismissStack.splice(idx, 1);
+  }
+  if (replace && navDepth > 0) {
+    navDepth = Math.max(0, navDepth - 1);
+  }
+  return true;
+}
+
 if (typeof window !== 'undefined') {
   window.addEventListener(
     'popstate',
     (event) => {
       if (navDepth > 0) navDepth = Math.max(0, navDepth - 1);
+      if (programmaticDismissPops > 0) {
+        programmaticDismissPops--;
+        event.stopImmediatePropagation();
+        return;
+      }
       const top = backDismissStack.pop();
       if (top) {
         event.stopImmediatePropagation();
@@ -131,7 +157,7 @@ export function useBackDismissable(active: boolean, onDismiss: () => void) {
     if (!active || typeof window === 'undefined') return;
     const id = uuid();
     let closedByPop = false;
-    const entry = {
+    const entry: { id: string; dismiss: () => void; consumed?: boolean } = {
       id,
       dismiss: () => {
         closedByPop = true;
@@ -144,7 +170,8 @@ export function useBackDismissable(active: boolean, onDismiss: () => void) {
     return () => {
       const idx = backDismissStack.findIndex((item) => item.id === id);
       if (idx >= 0) backDismissStack.splice(idx, 1);
-      if (!closedByPop && window.history.state?.hpDismissId === id) {
+      if (!closedByPop && !entry.consumed && window.history.state?.hpDismissId === id) {
+        programmaticDismissPops++;
         window.history.back();
       }
     };

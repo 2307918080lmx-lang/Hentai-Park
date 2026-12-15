@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { t } from './i18n.js';
 import { getInternalNavDepth } from './native.js';
 
@@ -60,7 +61,27 @@ export function DesktopBack({ location, navigate }: { location: string; navigate
   );
 }
 
-export function DesktopScrollTop() {
+export function DesktopScrollTop({ location = '' }: { location?: string }) {
+  const [visible, setVisible] = useState(false);
+  const path = location.split('?')[0]!.split('#')[0]!;
+  const suppressed = /^\/(?:read|watch|tavern|offline)(?:\/|$)/.test(path);
+
+  useEffect(() => {
+    if (suppressed || typeof window === 'undefined') {
+      setVisible(false);
+      return;
+    }
+    const update = () => {
+      const inShortVideo = Boolean(document.querySelector('[data-short-video]'));
+      setVisible(!inShortVideo && window.scrollY > 360);
+    };
+    update();
+    window.addEventListener('scroll', update, { passive: true });
+    return () => window.removeEventListener('scroll', update);
+  }, [suppressed, location]);
+
+  if (!visible || suppressed) return null;
+
   return (
     <button
       className="desktop-scroll-top"

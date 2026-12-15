@@ -6,7 +6,7 @@ import {verificationPage} from '@hentai-park/source-host';
 // 给重读游标留出打开入口和操作验证窗口的时间，普通分页仍按原有效期处理。
 import { verificationDurationMs } from './source-login.js';
 import {AlbumResources,type MediaAttachment} from './album-resource.js';
-import {mkdir,readFile,writeFile} from 'node:fs/promises';
+
 import {dirname,join} from 'node:path';
 import {albumItem,mergeAlbum,type AlbumScope} from './album.js';
 import {articleDocument,type ArticleDocument} from './article.js';
@@ -90,10 +90,22 @@ export class SourceCatalog {
   private readonly catalogCursors = new Map<string,{fingerprint:string;page:number;offset:number;upstream?:string;done:boolean;pending:CatalogPending[];seen:string[];expires:number;result?:CatalogPage}>();
   private readonly discoveryCache = new Map<string, { at: number; result: { shelves: Row[]; items: Row[]; sources: Row[] } }>();
   private readonly tagDictCache = new Map<string, { updatedAt: string; tags: Record<string, string> }>();
-  private readonly cacheDirectory: string;
+  private discoveryEpoch = randomBytes(24).toString('hex');
+  private readonly sourceEpochs = new Map<string, string>();
+
+  // Never expose a cookie, session identifier or credential to persistent browser storage.
+  homeScope(source: string, session: string) {
+    return createHash('sha256').update(JSON.stringify([this.discoveryEpoch, this.sourceEpochs.get(source), source, session])).digest('hex');
+  }
+
+  invalidateHome(source?: string) {
+    if (source) this.sourceEpochs.set(source, randomBytes(24).toString('hex'));
+    else this.discoveryEpoch = randomBytes(24).toString('hex');
+    this.discoveryCache.clear();
+  }
   private readonly albumResources:AlbumResources;
   readonly webPlayers?:ControlledWebPlayers;
-  constructor(private readonly db: AppDatabase, readonly host: CatalogHost,private readonly browser?:BrowserWorker,private readonly sourceOrder:ReadonlyMap<string,number>=new Map()) {const baseDir=db.path===':memory:'?(process.env.DATA_DIR??'test/album-resources'):dirname(db.path);this.cacheDirectory=join(baseDir,'cache');this.albumResources=new AlbumResources(join(baseDir,'album-cache'),()=>{const row=db.db.prepare('SELECT value_json FROM app_settings WHERE key=?').get('cacheLimitMb');return (row?Number(JSON.parse(String(row.value_json))):1024)*1024*1024;});if(browser)this.webPlayers=new ControlledWebPlayers(browser,host);}
+  constructor(private readonly db: AppDatabase, readonly host: CatalogHost,private readonly browser?:BrowserWorker,private readonly sourceOrder:ReadonlyMap<string,number>=new Map()) {const baseDir=db.path===':memory:'?(process.env.DATA_DIR??'test/album-resources'):dirname(db.path);this.albumResources=new AlbumResources(join(baseDir,'album-cache'),()=>{const row=db.db.prepare('SELECT value_json FROM app_settings WHERE key=?').get('cacheLimitMb');return (row?Number(JSON.parse(String(row.value_json))):1024)*1024*1024;});if(browser)this.webPlayers=new ControlledWebPlayers(browser,host);}
   private registered(source: string) { const record = this.host.registry.get(source); const persisted=this.db.db.prepare('SELECT enabled FROM source_registry WHERE source=?').get(source); if (!record || !record.enabled || persisted?.enabled===0) throw fail('CONFIG', 409); return record; }
   manifest(source: string) { return this.registered(source).manifest; }
   async invoke(source: string, method: string, params?: unknown, signal?: AbortSignal, deadlineAt?: number) {
@@ -285,6 +297,7 @@ export class SourceCatalog {
   revokeSession(sessionId: string) {this.webPlayers?.revoke(sessionId);void this.albumResources.closeSession(sessionId).catch(()=>{});for(const [key,value]of this.channelPostsCache)if(key.startsWith(JSON.stringify([sessionId]).slice(0,-1)+','))this.channelPostsCache.delete(key);for(const [key,value]of this.reverseCursors)if(value.sessionId===sessionId)this.reverseCursors.delete(key); for (const [key,value] of this.authorizations) if (value.sessionId === sessionId) this.forgetAuthorization(key); }
   async close(){for(const controller of this.sourceControllers.values())controller.abort();await this.albumResources.close();}
   async revokeSource(source:string, preserveReadCursors = false){
+    this.invalidateHome(source);
     this.sourceControllers.get(source)?.abort();this.sourceControllers.set(source,new AbortController());const closing=[this.webPlayers?.revokeSource(source),this.albumResources.closeSource(source)];
     for(const [key,value]of this.authorizations)if(value.source===source)this.forgetAuthorization(key);for(const [key,value]of this.channelPostsCache)if(value.source===source)this.channelPostsCache.delete(key);for(const [key,value]of this.reverseCursors)if(value.source===source)this.reverseCursors.delete(key);if(!preserveReadCursors)for(const [key,value]of this.voiceCursors)if(value.source===source)this.voiceCursors.delete(key);
     const belongs=(key:string)=>{try{return JSON.parse(key)[0]===source;}catch{return false;}};for(const key of this.detailThumbnails.keys())if(belongs(key))this.detailThumbnails.delete(key);for(const key of this.detailImages.keys())if(belongs(key))this.detailImages.delete(key);for(const key of this.articles.keys())if(belongs(key))this.articles.delete(key);for(const key of this.covers.keys())if(belongs(key))this.covers.delete(key);for(const [key,value]of this.albumCursors)if(belongs(value.fingerprint))this.albumCursors.delete(key);for(const key of this.tagDictCache.keys())if(key.startsWith(source+':'))this.tagDictCache.delete(key);this.discoveryCache.clear();
@@ -550,25 +563,16 @@ export class SourceCatalog {
   }
   async discovery(source?:string,signal?:AbortSignal,category?:string,categories?:string[],forceRefresh=false){
     const records=this.host.registry.list().filter(value=>value.enabled&&value.manifest.capabilities?.feed&&(!source||value.source===source)&&(!category||value.manifest.category===category)&&(categories===undefined||categories.includes(value.manifest.category))&&this.db.db.prepare('SELECT enabled FROM source_registry WHERE source=?').get(value.source)?.enabled!==0);
-    const cacheKey=JSON.stringify([source??null,category??null,categories?.slice().sort()??null,records.map(r=>[r.source,r.manifest.version]).sort()]);
-    if(!forceRefresh){
-      const mem=this.discoveryCache.get(cacheKey);
-      if(mem&&Date.now()-mem.at<10*60_000)return mem.result;
-      if(!source&&this.db.path!==':memory:'){
-        try{
-          const diskFile=join(this.cacheDirectory,'discovery-'+createHash('sha256').update(cacheKey).digest('hex').slice(0,20)+'.json');
-          const diskRaw=JSON.parse(await readFile(diskFile,'utf8')) as {at:number;result:{shelves:Row[];items:Row[];sources:Row[]}};
-          if(diskRaw&&Date.now()-diskRaw.at<30*60_000&&Array.isArray(diskRaw.result?.shelves)&&diskRaw.result.shelves.length>0){
-            for(const shelf of diskRaw.result.shelves){
-              if(typeof shelf.source==='string'&&Array.isArray(shelf.items)){
-                for(const item of shelf.items)try{this.persistWork(shelf.source,item);}catch{}
-              }
-            }
-            this.discoveryCache.set(cacheKey,diskRaw);
-            return diskRaw.result;
-          }
-        }catch{}
-      }
+    const reusable = () => {
+      const pref = this.db.db.prepare('SELECT value_json FROM app_settings WHERE key=?').get('incognito');
+      return !pref || JSON.parse(String(pref.value_json)) !== true;
+    };
+    const cacheable = reusable();
+    const partition = () => JSON.stringify([source,category,categories?.slice().sort(),records.map(r=>[this.homeScope(r.source,''),r.manifest.version])]);
+    const cacheKey = partition();
+    if (cacheable && !forceRefresh) {
+      const mem = this.discoveryCache.get(cacheKey);
+      if (mem && Date.now()-mem.at < 10*60_000) return mem.result;
     }
     const shelves:Row[]=[],statuses:Row[]=[];
     for(let start=0;start<records.length;start+=4){const results=await Promise.all(records.slice(start,start+4).map(async record=>{try{
@@ -580,12 +584,11 @@ export class SourceCatalog {
       for(const value of results){if('error'in value){const error=toPluginError(value.error);statuses.push({source:value.source,status:'error',code:error.code,retryable:error.retryable,...(error.details?{details:error.details}:{})});}else{statuses.push({source:value.source,status:'ready'});shelves.push(...value.shelves!);}}
     }
     const result={shelves,items:shelves.flatMap(s=>s.items as Row[]),sources:statuses};
-    if(shelves.length>0){
-      const payload={at:Date.now(),result};
-      this.discoveryCache.set(cacheKey,payload);
-      if(!source&&this.db.path!==':memory:'){
-        const diskFile=join(this.cacheDirectory,'discovery-'+createHash('sha256').update(cacheKey).digest('hex').slice(0,20)+'.json');
-        void mkdir(this.cacheDirectory,{recursive:true}).then(()=>writeFile(diskFile,JSON.stringify(payload),'utf8')).catch(()=>{});
+    if (cacheable && reusable() && cacheKey === partition()) {
+      this.discoveryCache.delete(cacheKey);
+      if (shelves.length && !statuses.some(row => row.status === 'error')) {
+        if (this.discoveryCache.size >= 32) this.discoveryCache.delete(this.discoveryCache.keys().next().value!);
+        this.discoveryCache.set(cacheKey,{at:Date.now(),result});
       }
     }
     return result;

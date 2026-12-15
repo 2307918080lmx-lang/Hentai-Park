@@ -81,6 +81,7 @@ public sealed class AppSettings
             [SettingsDomain.Subscriptions] =
             [
                 "subscriptionUpdateHours", "subscriptionNotifications", "subscriptionNotificationPreview",
+                "tavernApiBase", "tavernModel", "tavernTemperature", "tavernMaxTokens",
             ],
             [SettingsDomain.Search] =
             [
@@ -548,6 +549,23 @@ public sealed class AppSettings
         get => GetInt32("subscriptionUpdateHours", 6);
         set => Set("subscriptionUpdateHours", Math.Max(0, value));
     }
+
+    public bool SubscriptionNotifications
+    {
+        get => GetBool("subscriptionNotifications", false);
+        set => Set("subscriptionNotifications", value);
+    }
+
+    public bool SubscriptionNotificationPreview
+    {
+        get => GetBool("subscriptionNotificationPreview", false);
+        set => Set("subscriptionNotificationPreview", value);
+    }
+
+    public string TavernApiBase { get => GetString("tavernApiBase", "https://api.openai.com/v1"); set => Set("tavernApiBase", value.Trim()); }
+    public string TavernModel { get => GetString("tavernModel", string.Empty); set => Set("tavernModel", value.Trim()); }
+    public double TavernTemperature { get => Math.Clamp(GetDouble("tavernTemperature", 0.8), 0, 2); set => Set("tavernTemperature", Math.Clamp(value, 0, 2)); }
+    public int TavernMaxTokens { get => Math.Clamp(GetInt32("tavernMaxTokens", 2048), 1, 32768); set => Set("tavernMaxTokens", Math.Clamp(value, 1, 32768)); }
 
     public Task AddBlockedTagAsync(string value)
     {

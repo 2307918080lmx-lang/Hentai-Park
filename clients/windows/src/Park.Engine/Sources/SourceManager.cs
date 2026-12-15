@@ -266,6 +266,27 @@ public sealed partial class SourceManager
         return null;
     }
 
+    public async Task<IReadOnlyList<FeedChoice>> FilterChoicesAsync(string source, JsonObject request, CancellationToken ct)
+    {
+        var record = RequireSource(source);
+        var response = await InvokeRawAsync(record, "filterOptions", [request.DeepClone()], ct);
+        if (response is not JsonArray rows || rows.Count > 500)
+            throw new SourceError("PARSE", "站点返回了无效结果");
+        var choices = new List<FeedChoice>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in rows)
+        {
+            if (row is not JsonObject obj || obj["value"] is not JsonValue raw ||
+                !(raw.TryGetValue<string>(out _) || (raw.TryGetValue<double>(out var n) && double.IsFinite(n))) ||
+                !seen.Add(raw.ToString()) || obj["label"] is not JsonValue text ||
+                !text.TryGetValue<string>(out var label) || string.IsNullOrWhiteSpace(label) ||
+                label.Length > 256 || label.Any(char.IsControl))
+                throw new SourceError("PARSE", "站点返回了无效结果");
+            choices.Add(new FeedChoice(raw.ToString(), label));
+        }
+        return choices;
+    }
+
     public async Task<WorkPage> FetchFeedAsync(
         string sourceKey,
         string? feedKey = null,

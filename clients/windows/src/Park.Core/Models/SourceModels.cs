@@ -79,7 +79,8 @@ public sealed record FilterOptionDef(
     IReadOnlyList<string>? DependsOn = null,
     double Step = 1,
     double? Minimum = null,
-    double? Maximum = null);
+    double? Maximum = null,
+    bool KeywordDependent = false);
 
 public sealed record FeedDefinition(
     string Key,
@@ -308,7 +309,8 @@ public sealed record SourceManifest(
                 choices,
                 item["dynamic"]?.GetValue<bool>() ?? false,
                 ReadStringList(item["dependsOn"]), item["step"]?.GetValue<double>() ?? 1,
-                item["min"]?.GetValue<double>(), item["max"]?.GetValue<double>()));
+                item["min"]?.GetValue<double>(), item["max"]?.GetValue<double>(),
+                item["keywordDependent"]?.GetValue<bool>() ?? false));
         }
         return result;
     }

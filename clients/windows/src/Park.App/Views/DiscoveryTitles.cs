@@ -21,7 +21,21 @@ internal sealed class DiscoveryTitles
 
     internal DiscoveryTitles()
     {
-        var button = new DropDownButton { Content = L.Tr("内容翻译") };
+        var c = ParkTheme.Current;
+        var button = new DropDownButton
+        {
+            Content = L.Tr("内容翻译"),
+            Background = c.ContainerHighest,
+            Foreground = c.OnSurface,
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(12, 6, 10, 6),
+            MinHeight = 34,
+        };
+        button.Resources["ButtonBackgroundPointerOver"] = c.ContainerHighestPointerOver;
+        button.Resources["ButtonBackgroundPressed"] = c.ContainerHighestPressed;
+        button.Resources["ButtonForegroundPointerOver"] = c.OnSurface;
+        button.Resources["ButtonForegroundPressed"] = c.OnSurface;
         var menu = new MenuFlyout();
         var translate = new MenuFlyoutItem { Text = L.Tr("翻译当前页面") };
         var original = new MenuFlyoutItem { Text = L.Tr("显示原文（仅当前页面）") };

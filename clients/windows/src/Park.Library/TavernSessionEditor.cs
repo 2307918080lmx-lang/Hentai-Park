@@ -30,6 +30,29 @@ public sealed class TavernSessionEditor:IDisposable
             if((current["userName"]?.ToString()??"")!=expectedName||(current["persona"]?.ToString()??"")!=expectedDescription)throw new InvalidOperationException("session_changed");
             return chat.Change(op.ToJsonString());},ct);
     }
+    public Task BeginReplyAsync(string mode, string text, CancellationToken ct = default) =>
+        ApplyAsync(chat => chat.Change(JsonSerializer.Serialize(new { action = "begin", mode, text })), ct);
+    public Task<string> PromptAsync(string config, string terms, string mode, CancellationToken ct = default) =>
+        Task.Run(() => temporary.Prompt(config, terms, mode), ct);
+    public Task CheckpointAsync(string text, CancellationToken ct = default) =>
+        ApplyAsync(chat => chat.Change(JsonSerializer.Serialize(new { action = "checkpoint", text })), ct);
+    public Task FinishAsync(string status, string text, CancellationToken ct = default) =>
+        ApplyAsync(chat => chat.Change(JsonSerializer.Serialize(new { action = "finish", status, text })), ct);
+    public Task RecoverAsync(CancellationToken ct = default) =>
+        ApplyAsync(chat => chat.Change(JsonSerializer.Serialize(new { action = "recover" })), ct);
+    /// <summary>Create a persistent branch from a selected message without replacing the source session.</summary>
+    public Task<string> BranchAsync(int messageIndex, CancellationToken ct = default) {
+        if (messageIndex < 0) throw new ArgumentOutOfRangeException(nameof(messageIndex));
+        if (privacy.Enabled)
+            return store.ApplySavedTavernChangeAsync(id,
+                act => AppSettings.Instance.CommitPlaybackIfAllowed(privacy, act),
+                chat => { using var branch = chat.Branch((uint)messageIndex); return branch.Document(); }, ct);
+        return Task.Run(() => {
+            ct.ThrowIfCancellationRequested();
+            using var branch = temporary.Branch((uint)messageIndex);
+            return branch.Document();
+        }, ct);
+    }
     async Task ApplyAsync(Func<TavernChat,string> change,CancellationToken ct){
         ct.ThrowIfCancellationRequested();
         Document=privacy.Enabled

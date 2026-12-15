@@ -22,6 +22,22 @@ public static partial class NativeWindowHelper
     [LibraryImport("user32.dll")]
     internal static partial uint GetDoubleClickTime();
 
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool ShowWindow(nint hWnd, int command);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetForegroundWindow(nint hWnd);
+
+    internal static void Hide(Window window) => ShowWindow(GetHwnd(window), 0);
+    internal static void Show(Window window)
+    {
+        var hwnd = GetHwnd(window);
+        ShowWindow(hwnd, 9);
+        SetForegroundWindow(hwnd);
+    }
+
     [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
     private static partial int MessageBoxW(nint owner, string text, string caption, uint flags);
 

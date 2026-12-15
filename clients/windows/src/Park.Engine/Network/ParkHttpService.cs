@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using Park.Core.Configuration;
 using Park.Core.Models;
+using Park.Engine.Access;
 
 namespace Park.Engine.Network;
 
@@ -130,6 +131,7 @@ public sealed class ParkHttpService : IDisposable
                     bodyBytes is null &&
                     targetUri.Scheme == Uri.UriSchemeHttps &&
                     PublicAddressValidator.HostInDomains(targetUri.Host, declaredDomains) &&
+                    !AccessChallengeEngine.IsFirewallBlocked(res.Status, res.Body) &&
                     (res.Status is 403 or 429 || LooksLikeCloudflareChallenge(res)) &&
                     BrowserFallbackHandler is not null)
                 {
@@ -575,10 +577,7 @@ public sealed class ParkHttpService : IDisposable
     }
 
     private static bool LooksLikeCloudflareChallenge(ParkHttpResponse res) =>
-        res.Status is 403 or 503 &&
-        (res.Headers.ContainsKey("cf-mitigated") ||
-         res.Body.Contains("challenges.cloudflare.com", StringComparison.OrdinalIgnoreCase) ||
-         res.Body.Contains("__cf_chl_opt", StringComparison.OrdinalIgnoreCase));
+        AccessChallengeEngine.IsCloudflareChallenge(res.Status, res.Headers, res.Body);
 
     private static bool IsTransientReason(SourceError err) =>
         err.Diagnostics.TryGetValue("reason", out var r) &&

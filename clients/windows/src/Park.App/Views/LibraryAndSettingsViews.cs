@@ -577,7 +577,7 @@ public static partial class LibraryAndSettingsViews
                 if (item["error"]?.ToString() is {Length:>0} code)
                     row.Children.Add(new TextBlock {Text=L.Tr("检查失败：{code}",new Dictionary<string,object?> {["code"]=code})});
                 row.Children.Add(ParkKit.TonalButton(L.Tr("检查更新"),onClick:()=>_ = Run(async ()=>{
-                    await app.Subscriptions.CheckAsync(id,source,true,ct);
+                    await app.Subscriptions.CheckAsync(id,source,true,ct,notify:true);
                 })));
                 var options=ParkKit.TonalButton(L.Tr("设置"),"\uE713");
                 var commands=new MenuFlyout();
@@ -1165,12 +1165,22 @@ public static partial class LibraryAndSettingsViews
         var subscriptionChecks = new ToggleSwitch { IsOn = AppSettings.Instance.SubscriptionUpdateHours > 0,
             Header = L.Tr("自动检查订阅更新"), OnContent = string.Empty, OffContent = string.Empty };
         subscriptionChecks.Toggled += (_, _) => AppSettings.Instance.SubscriptionUpdateHours = subscriptionChecks.IsOn ? 6 : 0;
+        var subscriptionNotifications = new ToggleSwitch { IsOn = AppSettings.Instance.SubscriptionNotifications,
+            Header = L.Tr("订阅系统通知"), OnContent = string.Empty, OffContent = string.Empty };
+        subscriptionNotifications.Toggled += (_, _) => AppSettings.Instance.SubscriptionNotifications = subscriptionNotifications.IsOn;
+        var subscriptionPreview = new ToggleSwitch { IsOn = AppSettings.Instance.SubscriptionNotificationPreview,
+            Header = L.Tr("通知显示预览"), IsEnabled = subscriptionNotifications.IsOn,
+            OnContent = string.Empty, OffContent = string.Empty };
+        subscriptionNotifications.Toggled += (_, _) => subscriptionPreview.IsEnabled = subscriptionNotifications.IsOn;
+        subscriptionPreview.Toggled += (_, _) => AppSettings.Instance.SubscriptionNotificationPreview = subscriptionPreview.IsOn;
         var subscriptions = ParkKit.TonalButton(L.Tr("订阅与通知设置"), onClick: hostWindow.OpenSubscriptionSettings);
         body.Children.Add(ParkKit.RowGroupCard(L.Tr("网络设置"),
         [
             MakeSettingRow(L.Tr("HTTP 代理"), proxyButton),
             MakeSettingRow(L.Tr("省流量模式"), saving),
             subscriptionChecks,
+            subscriptionNotifications,
+            subscriptionPreview,
             subscriptions,
         ]));
 

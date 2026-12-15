@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml.Controls;
 using Park.App.Shell;
+using Windows.Media;
 using Windows.Media.Playback;
 
 namespace Park.App.Services;
@@ -21,6 +22,7 @@ internal sealed class DesktopAudio : IDisposable
         _dispatcher = element.DispatcherQueue;
         Player.AutoPlay = false;
         Player.CommandManager.IsEnabled = false;
+        SetTransportMetadata(false);
         element.SetMediaPlayer(Player);
         Player.PlaybackSession.PlaybackStateChanged += OnStateChanged;
     }
@@ -38,6 +40,25 @@ internal sealed class DesktopAudio : IDisposable
         Pause();
         _owner = this;
         Player.CommandManager.IsEnabled = true;
+        SetTransportMetadata(true);
+    }
+
+    private void SetTransportMetadata(bool active)
+    {
+        var controls = Player.SystemMediaTransportControls;
+        controls.IsEnabled = active;
+        if (!active)
+        {
+            controls.DisplayUpdater.ClearAll();
+            controls.DisplayUpdater.Update();
+            return;
+        }
+        // System media surfaces are shared with the lock screen and taskbar.
+        // Keep source titles, chapter names and cover art out of that surface.
+        controls.DisplayUpdater.Type = MediaPlaybackType.Music;
+        controls.DisplayUpdater.MusicProperties.Title = "HentaiPark";
+        controls.DisplayUpdater.MusicProperties.Artist = "HentaiPark";
+        controls.DisplayUpdater.Update();
     }
 
     private void OnStateChanged(MediaPlaybackSession session, object args)
@@ -55,6 +76,7 @@ internal sealed class DesktopAudio : IDisposable
         if (_owner is not { } current) return;
         _owner = null;
         current.Player.CommandManager.IsEnabled = false;
+        current.SetTransportMetadata(false);
         current.Player.Pause();
     }
 

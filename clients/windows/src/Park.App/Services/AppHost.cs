@@ -28,6 +28,8 @@ public sealed class AppHost
     public WebViewJsEngine JsEngine { get; private set; } = null!;
     public SourceManager Sources { get; private set; } = null!;
     public SubscriptionChecks Subscriptions { get; private set; } = null!;
+    public WindowsNotifications Notifications { get; private set; } = null!;
+    public TavernModelService TavernModels { get; private set; } = null!;
     public DesktopShutdown Shutdown { get; private set; } = null!;
 
     public BlockRuleEngine CurrentBlockEngine { get; private set; } = new([]);
@@ -75,7 +77,10 @@ public sealed class AppHost
         Images.BrowserImage = (source, uri, headers, ct) =>
             JsEngine.ReadBrowserImageAsync(source, uri, headers, Sources.HostWindowHandle, ct);
         await Sources.InitializeAsync();
+        Notifications = new WindowsNotifications();
+        TavernModels = new TavernModelService();
         Subscriptions = new SubscriptionChecks(Database, Sources);
+        Subscriptions.ExplicitChanged += Notifications.ShowSubscriptionUpdate;
         Subscriptions.Start();
         Backups = new BackupService(Library,Sources.BackupRegistry,
             async () => {
@@ -120,6 +125,8 @@ public sealed class AppHost
             stop: async () =>
             {
                 await JsEngine.DisposeAsync();
+                Notifications.Dispose();
+                TavernModels.Dispose();
                 Downloads.CloseGameStore();
                 Http.Dispose();
                 await Database.DisposeAsync();

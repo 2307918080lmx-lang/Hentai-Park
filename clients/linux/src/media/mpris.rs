@@ -1,5 +1,4 @@
-use gio::prelude::*;
-use gtk::glib;
+use gtk::{gio, glib, prelude::*};
 use std::{cell::RefCell, rc::Rc};
 
 const OBJECT_PATH: &str = "/org/mpris/MediaPlayer2";
@@ -69,7 +68,7 @@ pub(super) struct Hooks {
 }
 
 pub(super) struct Mpris {
-    owner: gio::OwnerId,
+    owner: Option<gio::OwnerId>,
     registrations: Rc<RefCell<Vec<(gio::DBusConnection, gio::RegistrationId)>>>,
 }
 
@@ -78,7 +77,9 @@ impl Drop for Mpris {
         for (connection, registration) in self.registrations.borrow_mut().drain(..) {
             let _ = connection.unregister_object(registration);
         }
-        gio::bus_unown_name(self.owner.clone());
+        if let Some(owner) = self.owner.take() {
+            gio::bus_unown_name(owner);
+        }
     }
 }
 
@@ -190,7 +191,7 @@ pub(super) fn start(hooks: Hooks) -> Option<Rc<Mpris>> {
         |_connection, _| {},
     );
     Some(Rc::new(Mpris {
-        owner,
+        owner: Some(owner),
         registrations,
     }))
 }

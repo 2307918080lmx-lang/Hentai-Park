@@ -2025,7 +2025,7 @@ private struct HomeRefresh: ViewModifier {
             }
         }.task(id: "\(revision)/\(retry)/\(appendRevision)") {
             let append = appendRevision > 0 && loadedRevision == revision
-            let identity = "\(site.key)|\(site.entryFeed?.key ?? \"\")|\(locale)"
+            let identity = "\(site.key)|\(site.entryFeed?.key ?? "")|\(locale)"
             if incognito { HomePreviewCache.clear(site: site.key) }
             if append {
                 guard hasNext, !loadingMore else { return }
@@ -2619,13 +2619,6 @@ private extension Notification.Name {
             }
             if !feedback.isEmpty { Text(feedback) }
         }.disabled(busy)
-    }
-}
-
-private extension Color {
-    init(parkRGB value: UInt32) {
-        self.init(.sRGB, red: Double((value >> 16) & 255) / 255,
-                  green: Double((value >> 8) & 255) / 255, blue: Double(value & 255) / 255)
     }
 }
 

@@ -1,7 +1,7 @@
 import type { MediaAttachment } from './album-resource.js';
 import { createHash, randomBytes } from 'node:crypto';
 import dns from 'node:dns/promises';
-import { mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import { join } from 'node:path';
 import {
@@ -123,6 +123,7 @@ export class MediaProxy {
   private diskCacheDir?: string;
   private diskCacheLimitBytes: () => number = () => 512 * 1024 * 1024;
   private diskWritesSincePrune = 0;
+  private pruningDiskCache = false;
 
   // MP4 ByteRangeCache for fast moov/head probes without duplicate upstream connections
   private readonly rangeCache = new Map<string, { status: number; headers: Array<[string, string]>; bytes: Buffer; used: number; expires: number }>();
@@ -167,27 +168,31 @@ export class MediaProxy {
     const dir = this.diskCacheDir;
     const hash = createHash('sha256').update(cacheKey).digest('hex');
     const file = join(dir, `${hash}.img`);
+    const tmp = join(dir, `${hash}.${randomBytes(4).toString('hex')}.tmp`);
     void (async () => {
       try {
         await mkdir(dir, { recursive: true });
         const payload = Buffer.allocUnsafe(1 + bytes.length);
         payload[0] = code;
         bytes.copy(payload, 1);
-        await writeFile(file, payload);
+        await writeFile(tmp, payload);
+        await rename(tmp, file);
         if (++this.diskWritesSincePrune >= 64) {
           this.diskWritesSincePrune = 0;
           await this.pruneDiskCache();
         }
       } catch {
+        await unlink(tmp).catch(() => {});
         // Best-effort disk cache
       }
     })();
   }
 
   private async pruneDiskCache() {
-    if (!this.diskCacheDir) return;
+    if (!this.diskCacheDir || this.pruningDiskCache) return;
     const limit = Math.max(0, Math.floor(this.diskCacheLimitBytes() * 0.5));
     if (limit <= 0) return;
+    this.pruningDiskCache = true;
     try {
       const names = await readdir(this.diskCacheDir);
       const entries: Array<{ path: string; size: number; mtimeMs: number }> = [];
@@ -209,6 +214,8 @@ export class MediaProxy {
       }
     } catch {
       // Ignore prune errors
+    } finally {
+      this.pruningDiskCache = false;
     }
   }
 
@@ -227,7 +234,7 @@ export class MediaProxy {
       this.imageCache.delete(oldestKey);
     }
     this.imageCache.set(cacheKey, {
-      bytes: Buffer.from(bytes),
+      bytes,
       mime,
       etag,
       expires: this.now() + this.imageCacheLifetime,
@@ -442,6 +449,9 @@ export class MediaProxy {
 
   revokeSession(sessionId: string) {
     this.sessionEpochs.set(sessionId, (this.sessionEpochs.get(sessionId) ?? 0) + 1);
+    while (this.sessionEpochs.size > 2048) {
+      this.sessionEpochs.delete(this.sessionEpochs.keys().next().value!);
+    }
     for (const [token, grant] of this.grants) if (grant.sessionId === sessionId) this.revoke(token);
   }
 
@@ -506,6 +516,12 @@ export class MediaProxy {
       if (diskHit) {
         this.storeMemoryImage(cacheKey, diskHit.bytes, diskHit.mime, diskHit.etag);
         return { ...this.serveCachedImage(diskHit, new Headers(headers), method), signal: grantSignal };
+      }
+      const inflight = this.inflightImages.get(cacheKey);
+      if (inflight) {
+        const resolved = await inflight;
+        readSignal?.throwIfAborted();
+        return { ...this.serveCachedImage(resolved, new Headers(headers), method), signal: grantSignal };
       }
     }
 
@@ -680,13 +696,13 @@ export class MediaProxy {
           const rawBytes = Buffer.concat(chunks);
           let bytes: Buffer;
           let mime: string;
-          if (response.headers.get('x-hp-image-decoded') === '1' && !grant.imageDecrypt) {
+          if (response.headers.get('x-hp-image-decoded') === '1') {
             bytes = rawBytes;
             mime = response.headers.get('content-type') || 'image/jpeg';
           } else {
             try {
               const decoded = decodeImage(rawBytes, grant.imageDecrypt);
-              bytes = Buffer.from(decoded.bytes);
+              bytes = decoded.bytes;
               mime = decoded.mime;
             } catch (error) {
               throw Object.assign(error as Error, { statusCode: 502, publicError: true, causeCategory: 'source' });
@@ -709,18 +725,22 @@ export class MediaProxy {
     const rangeCacheKey = !grant.image && !grant.playlist && range && method === 'GET' ? `${grant.source}|${canonical}|${range}` : undefined;
     if (rangeCacheKey) {
       const hit = this.rangeCache.get(rangeCacheKey);
-      if (hit && hit.expires > this.now()) {
-        hit.used = this.now();
-        return {
-          status: hit.status,
-          headers: new Headers(hit.headers),
-          body: new ReadableStream({
-            start(controller) {
-              controller.enqueue(hit.bytes);
-              controller.close();
-            },
-          }),
-        };
+      if (hit) {
+        if (hit.expires > this.now()) {
+          hit.used = this.now();
+          return {
+            status: hit.status,
+            headers: new Headers(hit.headers),
+            body: new ReadableStream({
+              start(controller) {
+                controller.enqueue(hit.bytes);
+                controller.close();
+              },
+            }),
+          };
+        }
+        this.rangeCacheBytes -= hit.bytes.length;
+        this.rangeCache.delete(rangeCacheKey);
       }
     }
 
@@ -895,11 +915,13 @@ export class MediaProxy {
         if (!id) {
           // Sliding resource window for long-running 24/7 live HLS streams
           if (grant.resources.length >= 25_000) {
-            const evictCount = 5_000;
-            for (let i = 1; i <= evictCount && grant.resources.length > 1; i++) {
-              const evictedUrl = grant.resources.splice(1, 1)[0]!;
-              if (this.playlists.get(token)?.has(evictedUrl)) {
-                grant.resources.push(evictedUrl);
+            const evictCount = Math.min(5_000, grant.resources.length - 1);
+            const playlistSet = this.playlists.get(token);
+            const keptPlaylists: string[] = [];
+            for (let i = 1; i <= evictCount; i++) {
+              const evictedUrl = grant.resources[i]!;
+              if (playlistSet?.has(evictedUrl)) {
+                keptPlaylists.push(evictedUrl);
                 continue;
               }
               resSet.delete(evictedUrl);
@@ -909,6 +931,8 @@ export class MediaProxy {
                 ids.delete(evictedId);
               }
             }
+            grant.resources.splice(1, evictCount);
+            if (keptPlaylists.length) grant.resources.push(...keptPlaylists);
           }
           id = randomBytes(16).toString('base64url');
           ids.set(id, url);
@@ -964,19 +988,32 @@ export class MediaProxy {
       const reader = decodedResponse.body.getReader();
       const chunks: Uint8Array[] = [];
       let size = 0;
+      let overflow = false;
       try {
         for (;;) {
           const next = await reader.read();
           if (next.done) break;
           size += next.value.length;
-          if (size > 2 * 1024 * 1024) break;
+          if (size > 2 * 1024 * 1024) {
+            overflow = true;
+            await reader.cancel().catch(() => {});
+            break;
+          }
           chunks.push(next.value);
         }
       } finally {
         reader.releaseLock();
       }
+      if (overflow) {
+        throw Object.assign(new Error('Range response exceeded declared content-length'), { statusCode: 502, publicError: true, causeCategory: 'source' });
+      }
       const bytes = Buffer.concat(chunks);
       if (bytes.length === contentLen) {
+        const existingRange = this.rangeCache.get(rangeCacheKey);
+        if (existingRange) {
+          this.rangeCacheBytes -= existingRange.bytes.length;
+          this.rangeCache.delete(rangeCacheKey);
+        }
         while (this.rangeCache.size > 0 && (this.rangeCacheBytes + bytes.length > this.rangeCacheMaxBytes || this.rangeCache.size >= 64)) {
           const oldest = this.rangeCache.keys().next().value;
           if (!oldest) break;

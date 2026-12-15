@@ -24,8 +24,8 @@ function openDatabase() {
       };
       request.onblocked = () => resolve(undefined);
       request.onsuccess = () => resolve(request.result);
-      request.onerror = () => resolve(undefined);
-    } catch { resolve(undefined); }
+      request.onerror = () => { database = undefined; resolve(undefined); };
+    } catch { database = undefined; resolve(undefined); }
   });
 }
 function readPersisted(key: string) {
@@ -44,18 +44,22 @@ function writePersisted(value: PersistedFeed, current: () => boolean) {
     try {
       const store = db.transaction(storeName, 'readwrite').objectStore(storeName);
       store.put(value);
-      const entries: Array<{ key: string; written: number }> = [];
-      const request = store.openCursor();
-      request.onsuccess = () => {
-        const cursor = request.result as IDBCursorWithValue | null;
-        if (cursor) {
-          const item = cursor.value as PersistedFeed;
-          entries.push({ key: item.key, written: Number(item.written) || 0 });
-          cursor.continue();
-          return;
-        }
-        entries.sort((a, b) => a.written - b.written);
-        for (const item of entries.slice(0, Math.max(0, entries.length - maxPersistedFeeds))) store.delete(item.key);
+      const countReq = store.count();
+      countReq.onsuccess = () => {
+        if (countReq.result <= maxPersistedFeeds) return;
+        const entries: Array<{ key: string; written: number }> = [];
+        const request = store.openCursor();
+        request.onsuccess = () => {
+          const cursor = request.result as IDBCursorWithValue | null;
+          if (cursor) {
+            const item = cursor.value as PersistedFeed;
+            entries.push({ key: item.key, written: Number(item.written) || 0 });
+            cursor.continue();
+            return;
+          }
+          entries.sort((a, b) => a.written - b.written);
+          for (const item of entries.slice(0, Math.max(0, entries.length - maxPersistedFeeds))) store.delete(item.key);
+        };
       };
     } catch { /* Optional browser cache. */ }
   });

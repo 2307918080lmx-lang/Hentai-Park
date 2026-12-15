@@ -14,20 +14,8 @@ import { PreferenceFields, comicKeys, novelKeys } from './preference-fields.js';
 import { RuntimeSettings } from './runtime-settings.js';
 import { StorageControls } from './storage-controls.js';
 
-export const settingsSectionTitles = {
-  appearance: '外观',
-  reading: '阅读',
-  shortVideo: '短视频',
-  shelf: '收藏与下载',
-  search: '搜索与翻译',
-  network: '网络',
-  privacy: '隐私与安全',
-  subscriptions: '订阅与通知',
-  filter: '内容过滤',
-  storage: '存储',
-  backup: '备份',
-  about: '关于',
-} as const;
+import { settingsSectionTitles } from './app/app-context.js';
+export { settingsSectionTitles };
 
 const SEED_PRESETS = ['#2f6fae', '#6366f1', '#ec4899', '#10b981', '#f59e0b', '#8b5cf6'];
 

@@ -73,7 +73,7 @@ export class SourceCatalog {
   private readonly detailThumbnails=new Map<string,Row[]>();
   private readonly detailImages=new Map<string,Array<{url:string;thumbnail?:string}>>();
   private readonly sourceControllers=new Map<string,AbortController>();
-  private readonly browseInflight=new Map<string,Promise<CatalogPage>>();
+  private readonly browseRequests=new SharedRequests<CatalogPage>();
   private readonly channelPostsCache=new Map<string,{source:string;post:Row;target:string;expires:number}>();
   private readonly parsedPosts=new WeakSet<object>();
   private readonly postContexts=new WeakMap<object,string>();
@@ -160,7 +160,7 @@ export class SourceCatalog {
     const value = {...object(input)}, manifest = this.manifest(source); if (value.source !== undefined && value.source !== source) throw fail('PARSE');
     // The native WorkItem uses the first coverImages entry when cover is absent.
     if (!value.cover && Array.isArray(value.coverImages) && value.coverImages.length) value.cover = typeof value.coverImages[0] === 'string' ? value.coverImages[0] : object(value.coverImages[0]).url;
-    const id = text(value.id ?? value.workId, 'id', 512);const previous=this.db.db.prepare('SELECT metadata_json,cover,summary,source_url,media_kind,category FROM works WHERE source=? AND work_id=?').get(source,id);if(value.cover==='')this.covers.delete(workIdentityKey({source,id}));if(typeof value.cover==='string'&&value.cover){for(const [key,entry]of this.covers)if(entry.expires<Date.now())this.covers.delete(key);if(this.covers.size>=5000)this.covers.delete(this.covers.keys().next().value!);this.covers.set(workIdentityKey({source,id}),{url:value.cover,expires:Date.now()+30*60_000});}const title = text(value.title, 'title');
+    const id = text(value.id ?? value.workId, 'id', 512);const previous=this.db.db.prepare('SELECT metadata_json,cover,summary,source_url,media_kind,category FROM works WHERE source=? AND work_id=?').get(source,id);if(value.cover==='')this.covers.delete(workIdentityKey({source,id}));if(typeof value.cover==='string'&&value.cover){const now=Date.now();if(this.covers.size>=5000){for(const [key,entry]of this.covers)if(entry.expires<now)this.covers.delete(key);while(this.covers.size>=5000)this.covers.delete(this.covers.keys().next().value!);}this.covers.set(workIdentityKey({source,id}),{url:value.cover,expires:now+30*60_000});}const title = text(value.title, 'title');
     const flags=manifest.capabilities??{};const snapshot:CapabilitySnapshot&CapabilitySet={...flags,feed:flags.feed===true,search:flags.search===true,detail:flags.detail===true,chapter:flags.chapter===true||flags.textChapter===true,videos:flags.videos===true,webVideo:flags.webVideo===true,reverseSearch:flags.reverseSearch===true,subscription:flags.subscription===true,ranking:flags.rankings===true,metadata:flags.metadataSearch===true||flags.metadataDetail===true,comments:flags.comments===true,album:flags.album===true,subscriptionUpdates:flags.subscriptionUpdates===true,postShortVideos:manifest.postShortVideos===true,metadataOnly:manifest.metadataOnly===true,reverseSearchOnly:manifest.reverseSearchOnly===true,rankingOnly:manifest.rankingOnly===true,capturedAt:new Date().toISOString(),sourceVersion:manifest.version};const kind = String(value.mediaKind ?? previous?.media_kind ?? manifest.type); if (!sourceContract.mediaKinds.includes(kind as never)) throw fail('PARSE');
     const metadata:Row={...(previous?JSON.parse(String(previous.metadata_json??'{}')):{}),...publicMetadata(value)};if(value.tags!==undefined){if(!Array.isArray(value.tags)||value.tags.length>1000)throw fail('PARSE');const tags:WorkTag[]=[];for(const raw of value.tags){if(typeof raw==='string'){tags.push({label:text(raw,'tag'),source,keyword:raw});continue;}const group=object(raw);const members=Array.isArray(group.tags)?group.tags:[group];for(const member of members){const item=typeof member==='string'?{name:member}:object(member);const label=text(item.name??item.label,'tag.label');const keyword=item.keyword===undefined?undefined:item.keyword===''?'':text(item.keyword,'tag.keyword',512);const filters=item.filters&&typeof item.filters==='object'&&!Array.isArray(item.filters)?item.filters as WorkTag['filters']:undefined;const searchTerm = typeof item.searchTerm === 'string' && item.searchTerm.trim() && item.searchTerm.length <= 512 && !/[\u0000-\u001f\u007f]/.test(item.searchTerm) ? item.searchTerm : undefined;tags.push({label,source,keyword,searchTerm,namespace:typeof group.namespace==='string'?group.namespace:undefined,filters});}}metadata.tags=tags;}
     if (value.tags !== undefined) {
@@ -273,7 +273,7 @@ export class SourceCatalog {
 
   private authorization(source: string, resourceKey: string, url: string|undefined, sessionId: string, refresh?: () => Promise<string|{url:string;hls?:InlineHls;mediaContext?:string}>, hls?:InlineHls,image=false,mediaContext?:string,attachment?:MediaAttachment,playlist=false,scope?:'session') {
     const manifest = this.manifest(source); const domains = [...new Set([...manifest.domains,...(manifest.media?.domains ?? []),...(manifest.imageNetwork?.domains ?? [])])];
-    if(this.authorizations.size>=8192){const now=Date.now();for (const [key, value] of this.authorizations) if (value.expires < now) this.forgetAuthorization(key);}
+    if(this.authorizations.size>=8192){const now=Date.now();for (const [key, value] of this.authorizations) if (value.expires < now) this.forgetAuthorization(key);while(this.authorizations.size>=8192)this.forgetAuthorization(this.authorizations.keys().next().value!);}
     const authorizationId = randomBytes(24).toString('base64url'); this.authorizations.set(authorizationId,{source,resourceKey,url,domains,sessionId,artifact:this.registered(source).packagePath,expires:Date.now()+60*60_000,refresh,hls,image,mediaContext,attachment,playlist,scope});
     return { source,resourceKey,authorizationId,...(image?{directUrl:'/api/v1/media/direct/'+authorizationId}:{}) };
   }
@@ -409,16 +409,14 @@ export class SourceCatalog {
     if(input.link){let url:URL;try{url=new URL(input.link);}catch{throw fail('BAD_REQUEST',400);}if(url.protocol!=='https:'||url.username||url.password||url.port||!manifest.domains.some(d=>url.hostname===d||url.hostname.endsWith('.'+d)))throw fail('BAD_REQUEST',400);}
     const fingerprint=createHash('sha256').update(JSON.stringify(['feed',input.link,input.source,manifest.version,this.registered(input.source).packagePath,key,filters,common,input.limit])).digest('hex');
     const budget = 20_000, deadlineAt = Date.now() + budget;
-    const timeout = AbortSignal.timeout(budget), active = signal ? AbortSignal.any([signal, timeout]) : timeout;
-    const load=()=>this.catalogPage(fingerprint,input.cursor,input.limit,(page,_offset,cursor)=>input.link
-      ? this.invoke(input.source,'searchLink',{url:input.link,page,cursor},active,deadlineAt)
-      : this.invoke(input.source,'feed',{key,page,cursor,options:filters,...(common===undefined?{}:{common})},active,deadlineAt),value=>{const item=this.persistWork(input.source,value,{method:input.link?'searchLink':'feed',params:input.link?{url:input.link}:{key,options:filters,...(common===undefined?{}:{common})}});return {item,identity:JSON.stringify([item.source,item.workId])};},true);
-    if(input.cursor!==undefined)return load();
-    const pending=this.browseInflight.get(fingerprint);
-    if(pending)return pending;
-    const shared=load().finally(()=>this.browseInflight.delete(fingerprint));
-    this.browseInflight.set(fingerprint,shared);
-    return shared;
+    const load=(runSignal?:AbortSignal)=>{
+      const timeout = AbortSignal.timeout(budget), active = runSignal ? AbortSignal.any([runSignal, timeout]) : timeout;
+      return this.catalogPage(fingerprint,input.cursor,input.limit,(page,_offset,cursor)=>input.link
+        ? this.invoke(input.source,'searchLink',{url:input.link,page,cursor},active,deadlineAt)
+        : this.invoke(input.source,'feed',{key,page,cursor,options:filters,...(common===undefined?{}:{common})},active,deadlineAt),value=>{const item=this.persistWork(input.source,value,{method:input.link?'searchLink':'feed',params:input.link?{url:input.link}:{key,options:filters,...(common===undefined?{}:{common})}});return {item,identity:JSON.stringify([item.source,item.workId])};},true);
+    };
+    if(input.cursor!==undefined)return load(signal);
+    return this.browseRequests.run('browse:'+fingerprint,active=>load(active),signal);
   }
   private rankingBoard(source:string,board:string){const manifest=this.manifest(source);const declaration=manifest.rankings?.find(value=>value.key===board);if(!manifest.capabilities?.rankings||!declaration)throw fail('UNSUPPORTED',422);return {manifest,declaration};}
   async rankingOptions(source:string,board:string,signal?:AbortSignal){const {declaration}=this.rankingBoard(source,board);const declared=Array.isArray(declaration.options)?declaration.options:[];const raw=declared.some(o=>object(o).dynamic===true)?await this.invoke(source,'rankings',{board,queryOptions:true},signal):declared;if(!Array.isArray(raw)||raw.length>128)throw fail('PARSE');return {items:raw.flatMap(value=>{const item=object(value);const key=text(item.key,'key',128),label=text(item.label,'label',256);const optType=typeof item.type==='string'?item.type:'select';if(optType!=='select')return [];if(!Array.isArray(item.values)||item.values.length>500)throw fail('PARSE');const values=item.values.map(v=>{const option=object(v);if(typeof option.value!=='string'&&typeof option.value!=='number')throw fail('PARSE');return {value:option.value,label:text(option.label,'label',256)};});return [{key,label,default:item.default,values}];})};}
@@ -609,7 +607,7 @@ export class SourceCatalog {
       const list=bySource.get(src)??[];list.push({source:src,workId:wid});bySource.set(src,list);
     }
     const sourceGroups=[...bySource.values()],items:Row[]=[];let nextGroup=0;
-    await Promise.all(Array.from({length:Math.min(3,sourceGroups.length)},async()=>{while(nextGroup<sourceGroups.length){const group=sourceGroups[nextGroup++]!;for(let i=0;i<group.length;i++){const {source,workId}=group[i]!;signal?.throwIfAborted();if(i>0)await new Promise<void>((res,rej)=>{const t=setTimeout(res,450);signal?.addEventListener('abort',()=>{clearTimeout(t);rej(signal.reason);},{once:true});});try{
+    await Promise.all(Array.from({length:Math.min(3,sourceGroups.length)},async()=>{while(nextGroup<sourceGroups.length){const group=sourceGroups[nextGroup++]!;for(let i=0;i<group.length;i++){const {source,workId}=group[i]!;signal?.throwIfAborted();if(i>0)await new Promise<void>((res,rej)=>{const onAbort=()=>{clearTimeout(t);rej(signal?.reason);};const t=setTimeout(()=>{signal?.removeEventListener('abort',onAbort);res();},450);signal?.addEventListener('abort',onAbort,{once:true});});try{
       const existing=this.db.db.prepare(`SELECT chapter_id,read_state FROM chapters WHERE source=? AND work_id=? AND ${listedChapter}`).all(source,workId);if(setting('updateOnlyMultiChapter',true)&&existing.length<=1||setting('updateSkipUnread',false)&&existing.some(row=>row.read_state!=='read')||setting('updateSkipNotStarted',false)&&!this.db.db.prepare('SELECT 1 FROM history WHERE source=? AND work_id=? LIMIT 1').get(source,workId)){items.push({source,workId,status:'skipped'});continue;}
       const before=this.work(source,workId),oldIds=new Set(this.db.db.prepare(`SELECT chapter_id FROM chapters WHERE source=? AND work_id=? AND ${listedChapter}`).all(source,workId).map(row=>String(row.chapter_id)));const work=await this.detail(source,workId,signal);let complete=work.chaptersComplete===true,baseline=before.chaptersComplete===true;
       if(work.voiceRoot&&object(work.voiceRoot).type==='directory'){

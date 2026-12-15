@@ -1031,11 +1031,15 @@ export const api = {
     }),
 };
 
-export async function allPages<T>(load: (params: { cursor?: string; limit: number }) => Promise<ApiEnvelope<T>>) {
+export async function allPages<T>(
+  load: (params: { cursor?: string; limit: number }) => Promise<ApiEnvelope<T>>,
+  signal?: AbortSignal,
+) {
   const items: T[] = [];
   const seen = new Set<string>();
   let cursor: string | undefined;
   do {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     const page = await load({ cursor, limit: 200 });
     items.push(...page.items);
     const next = page.page?.nextCursor;
@@ -1076,10 +1080,15 @@ export function subscribeEvents(onEvent: (event: DomainEvent) => void, signal?: 
         signal: active.signal,
       });
       if (response.status === 423) {
+        if (current === generation) active = undefined;
         if (typeof window !== 'undefined') window.dispatchEvent(new Event('hp:app-locked'));
         return;
       }
-      if (response.status === 401) window.dispatchEvent(new Event('hp:unauthorized'));
+      if (response.status === 401) {
+        if (current === generation) active = undefined;
+        if (typeof window !== 'undefined') window.dispatchEvent(new Event('hp:unauthorized'));
+        return;
+      }
       if (!response.ok || !response.body) throw new Error(t('事件连接失败（') + response.status + '）');
       retry = 500;
       const reader = response.body.getReader();

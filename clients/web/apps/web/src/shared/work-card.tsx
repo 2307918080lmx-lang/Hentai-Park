@@ -1,4 +1,4 @@
-import { useContext, useRef, useState, type CSSProperties } from 'react';
+import { memo, useContext, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { AdaptiveSheet } from '@hentai-park/design-system';
 import { workIdentityKey } from '@hentai-park/domain-model';
 import type { ApiWork } from '../api.js';
@@ -9,7 +9,7 @@ import { CategoryEditor } from '../collection-controls.js';
 import { CoverImage } from '../cover-image.js';
 import { t } from '../i18n.js';
 import { TranslatedTag } from '../language-tools.js';
-import { useBackDismissable, useSharedState } from '../native.js';
+import { useBackDismissable, useSharedSelector } from '../native.js';
 import { PreferenceSettingsContext } from '../preferences.js';
 import { DiscoveryTitle } from '../discovery-translation.js';
 import { HistoryCardActions } from './history-card-actions.js';
@@ -23,7 +23,7 @@ function formatCompactMeta(work: ApiWork): string {
   return parts.slice(0, 2).join(' · ');
 }
 
-export function WorkCard({
+export const WorkCard = memo(function WorkCard({
   work,
   navigate,
   manageCollections = false,
@@ -52,11 +52,13 @@ export function WorkCard({
 }) {
   const prefs = useContext(PreferenceSettingsContext);
   const href = hrefFor(work);
-  const shared = useSharedState();
   const categoryNames = useContext(CategoryCatalog).names;
   const sourceNames = useContext(SourceNames);
   const identity = workIdentityKey({ source: work.source, id: work.workId });
-  const collection = shared.collections[identity];
+  const isLive = work.category === 'live';
+  const collection = useSharedSelector((s) => s.collections[identity]);
+  const incognito = useSharedSelector((s) => s.incognito);
+  const progressState = useSharedSelector((s) => (!isLive && s.incognito !== true ? s.progress[identity] : undefined));
   const categories = collection?.categoryIds ?? [];
   const [sheetOpen, setSheetOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -66,7 +68,6 @@ export function WorkCard({
   };
   useBackDismissable(sheetOpen, closeMenu);
 
-  const isLive = work.category === 'live';
   const frameAspect = layout === 'list' ? workCoverAspect(work) : coverAspect ?? workCoverAspect(work);
   const actionHref = openHref ?? href;
   const authorText = Array.isArray(work.authors)
@@ -88,9 +89,8 @@ export function WorkCard({
   const hasDownloaded = !isLive && prefs.badgeDownloaded !== false && work.downloaded === true;
   const hasTopBadges = isLive || isFavorite || hasUnread || hasDownloaded;
 
-  const progressState = !isLive && shared.incognito !== true ? shared.progress[identity] : undefined;
   const computedProgress = (() => {
-    if (isLive || shared.incognito === true) return undefined;
+    if (isLive || incognito === true) return undefined;
     if (typeof progressRatio === 'number' && Number.isFinite(progressRatio)) return Math.max(0, Math.min(1, progressRatio));
     if (!progressState) return undefined;
     if (typeof progressState.page === 'number' && typeof progressState.pageCount === 'number' && progressState.pageCount > 0) {
@@ -284,7 +284,7 @@ export function WorkCard({
       ) : null}
     </article>
   );
-}
+});
 
 export function WorkGrid({
   firstAspect,
@@ -307,14 +307,15 @@ export function WorkGrid({
 }) {
   const settings = useContext(PreferenceSettingsContext);
   const [showBlocked, setShowBlocked] = useState(false);
-  const visible = showBlocked ? items : items.filter((work) => !work.blocked);
-  const batchAspect = firstAspect ?? computeBatchAspect(visible);
+  const visible = useMemo(() => (showBlocked ? items : items.filter((work) => !work.blocked)), [items, showBlocked]);
+  const selectedSet = useMemo(() => (selection ? new Set(selection.keys) : undefined), [selection?.keys]);
+  const hasBlocked = useMemo(() => items.some((work) => work.blocked), [items]);
+  const batchAspect = useMemo(() => firstAspect ?? computeBatchAspect(visible), [firstAspect, visible]);
   const isLandscape = view !== 'list' && batchAspect > 1.15;
   const userCols = view !== 'list' && Number(settings.gridColumns) > 0 ? Math.min(8, Math.max(1, Math.round(Number(settings.gridColumns)))) : 0;
-
   return (
     <>
-      {items.some((work) => work.blocked) ? (
+      {hasBlocked ? (
         <button className="chip" aria-pressed={showBlocked} onClick={() => setShowBlocked((value) => !value)}>
           {showBlocked ? t('应用屏蔽规则') : t('临时显示原始结果')}
         </button>
@@ -337,25 +338,28 @@ export function WorkGrid({
         }
       >
         {visible.length === 0 && items.length > 0 ? <p role="status">{t('结果已被屏蔽规则过滤。')}</p> : null}
-        {visible.map((work) => (
-          <WorkCard
-            key={workIdentityKey({ source: work.source, id: work.workId })}
-            work={work}
-            navigate={navigate}
-            manageCollections={manageCollections}
-            cacheScope={cacheScope}
-            coverAspect={batchAspect}
-            layout={view}
-            selection={
-              selection
-                ? {
-                    selected: selection.keys.includes(workIdentityKey({ source: work.source, id: work.workId })),
-                    toggle: () => selection.toggle(workIdentityKey({ source: work.source, id: work.workId })),
-                  }
-                : undefined
-            }
-          />
-        ))}
+        {visible.map((work) => {
+          const key = workIdentityKey({ source: work.source, id: work.workId });
+          return (
+            <WorkCard
+              key={key}
+              work={work}
+              navigate={navigate}
+              manageCollections={manageCollections}
+              cacheScope={cacheScope}
+              coverAspect={batchAspect}
+              layout={view}
+              selection={
+                selection
+                  ? {
+                      selected: selectedSet!.has(key),
+                      toggle: () => selection.toggle(key),
+                    }
+                  : undefined
+              }
+            />
+          );
+        })}
       </div>
     </>
   );

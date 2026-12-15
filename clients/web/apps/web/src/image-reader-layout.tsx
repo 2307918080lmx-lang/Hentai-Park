@@ -587,7 +587,10 @@ export function ImageReaderLayout({
                 background: String(p.readerBackground),
                 gridColumn: layout === 'double' && step === 1 ? '1 / -1' : undefined,
                 overflow: spread?.half ? 'hidden' : undefined,
-                maxWidth: layout === 'single' && spread?.half ? 'calc(75dvh * ' + aspects[index]! / 2 + ')' : undefined,
+                maxWidth:
+                  layout === 'single' && spread?.half && typeof aspects[index] === 'number' && Number.isFinite(aspects[index])
+                    ? 'calc(75dvh * ' + aspects[index]! / 2 + ')'
+                    : undefined,
               }}
               data-page-index={index}
               tabIndex={0}

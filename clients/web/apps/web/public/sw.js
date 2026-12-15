@@ -29,19 +29,36 @@ self.addEventListener('fetch', (event) => {
   // Never cache authenticated API responses, SSE streams, or private media grants in SW.
   if (url.pathname.startsWith('/api/') || url.pathname === '/health') return;
 
-  if (url.pathname.startsWith('/assets/') || url.pathname === '/app-icon.png' || url.pathname === '/manifest.webmanifest') {
+  if (url.pathname.startsWith('/assets/')) {
     event.respondWith(
       caches.match(request).then(
         (cached) =>
           cached ||
-          fetch(request).then((response) => {
-            if (response.ok) {
-              const clone = response.clone();
-              caches.open(SHELL_CACHE).then((cache) => cache.put(request, clone)).catch(() => undefined);
-            }
-            return response;
-          }),
+          fetch(request)
+            .then((response) => {
+              if (response.ok) {
+                const clone = response.clone();
+                caches.open(SHELL_CACHE).then((cache) => cache.put(request, clone)).catch(() => undefined);
+              }
+              return response;
+            })
+            .catch(() => Response.error()),
       ),
+    );
+    return;
+  }
+
+  if (url.pathname === '/app-icon.png' || url.pathname === '/manifest.webmanifest') {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response.ok) {
+            const clone = response.clone();
+            caches.open(SHELL_CACHE).then((cache) => cache.put(request, clone)).catch(() => undefined);
+          }
+          return response;
+        })
+        .catch(async () => (await caches.match(request)) || Response.error()),
     );
     return;
   }
@@ -50,7 +67,8 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (response.ok) {
+          const contentType = response.headers.get('content-type') || '';
+          if (response.ok && !response.redirected && contentType.includes('text/html')) {
             const clone = response.clone();
             caches.open(SHELL_CACHE).then((cache) => cache.put('/index.html', clone)).catch(() => undefined);
           }

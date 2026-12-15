@@ -18,7 +18,8 @@
 
 ## Descarga y plataformas
 
-**[Descargar](https://github.com/twobirdsfly/Hentai-Park/releases/latest)**
+- **Versión estable**: [v0.15.6](https://github.com/twobirdsfly/Hentai-Park/releases/tag/v0.15.6)
+- **Versión preliminar**: [v0.17.1](https://github.com/twobirdsfly/Hentai-Park/releases/tag/v0.17.1)
 
 HentaiPark nació como una aplicación exclusiva para teléfonos Android. **La versión para teléfonos Android sigue siendo la única que recomiendo para el uso diario.** Es la única cuya interfaz y manejo he probado y afinado en dispositivos reales. La versión para tabletas Android y todos los demás clientes siguen en fase de prototipo.
 

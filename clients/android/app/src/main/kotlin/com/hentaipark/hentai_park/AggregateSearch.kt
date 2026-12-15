@@ -415,7 +415,6 @@ internal fun AggregateSearch(store:ProgressStore,prefs:ReaderPreferences,availab
                                 images = images,
                                 prefs = prefs,
                                 translated = translation.enabled(prefs),
-                                overlayWideTitles = true,
                             ) { row ->
                                 preview=row;selectedId=row.getString("id");selectedSource=key
                             }

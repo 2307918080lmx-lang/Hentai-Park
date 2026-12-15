@@ -99,7 +99,7 @@ internal fun HistoryPage(store: ProgressStore, prefs: ReaderPreferences, works: 
     val locale = remember(prefs.language) { prefs.language.takeIf { it.isNotBlank() }?.let(Locale::forLanguageTag) ?: Locale.getDefault() }
     val dates = remember(locale) { DateFormat.getDateInstance(DateFormat.MEDIUM, locale) }
     val times = remember(locale) { java.text.SimpleDateFormat("HH:mm", locale) }
-    Row(Modifier.fillMaxWidth().padding(end=4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = ParkGap.iconEdge), verticalAlignment = Alignment.CenterVertically) {
         if (selecting) {
             val all = visible.isNotEmpty() && chosen.size == visible.size
             IconButton(onClick=::cancelSelection) { Icon(painterResource(R.drawable.close_action), prefs.tr("取消选择")) }
@@ -216,7 +216,7 @@ internal fun HistoryPage(store: ProgressStore, prefs: ReaderPreferences, works: 
             if (!selecting) WorkScrollToTop(list, prefs, columns, visible.size, hideWhenIdle = !grid)
         }
         if (selecting) Button(enabled = chosen.isNotEmpty() && !saving, onClick = { clearing = false; saveFailed = false; confirming = chosen },
-            modifier = Modifier.fillMaxWidth().padding(12.dp)) { Text(prefs.tr("移除 {value0} 项",mapOf("value0" to chosen.size.toString()))) }
+            modifier = Modifier.fillMaxWidth().padding(horizontal = ParkGap.page, vertical = ParkGap.m)) { Text(prefs.tr("移除 {value0} 项",mapOf("value0" to chosen.size.toString()))) }
     }
     confirming?.let { targets ->
         val label = if (site.isNotEmpty()) name(site) else prefs.tr(domainNames[domain] ?: "全部域")

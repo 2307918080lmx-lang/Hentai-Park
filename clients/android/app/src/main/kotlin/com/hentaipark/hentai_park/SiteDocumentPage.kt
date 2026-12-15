@@ -188,6 +188,7 @@ internal fun SiteDocumentPage(source:String,site:JSONObject,address:String,login
                 if(!stillActive())return@launch
                 val status=sourceCall(context,prefs.proxy){s,r->
                     current.finishVerification(actual, cookieInfo, userAgent)
+                    HomeSnapshots.invalidate(context, source)
                     s.siteAccount(source,r)
                 }
                 if(stillActive() && status.loggedIn)completed()

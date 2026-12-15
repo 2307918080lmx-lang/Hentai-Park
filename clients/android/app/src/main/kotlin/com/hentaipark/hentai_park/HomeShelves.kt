@@ -251,7 +251,7 @@ private fun HomeShelf(home: HomeShelves, store: ProgressStore, prefs: ReaderPref
     val visible = id !in prefs.hiddenHomeSources
     val arguments = remember(site) { site.entryArguments() }
     Row(
-        modifier = Modifier.fillMaxWidth().padding(start = ParkGap.page, end = ParkGap.s),
+        modifier = Modifier.fillMaxWidth().padding(start = ParkGap.page, end = ParkGap.iconEdge),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -278,14 +278,20 @@ private fun HomeShelf(home: HomeShelves, store: ProgressStore, prefs: ReaderPref
     LaunchedEffect(visible) { if (!visible) home.previews.remove(id) }
     if (prefs.dataSaver || !visible || arguments == null) return
     val context = LocalContext.current
-    val session = remember(id, arguments, prefs.proxy, home.revision) {
+    val session = remember(home, id, arguments, prefs.proxy, home.revision) {
         home.previews[id]?.takeIf { it.arguments == arguments && it.proxy == prefs.proxy }
-            ?: HomeFeed(arguments,prefs.proxy).also { home.previews[id] = it }
+            ?: HomeFeed(arguments, prefs.proxy, store.takeUnless { prefs.incognito }).also { home.previews[id] = it }
     }
     val position = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val siteReader = rememberSiteReader(prefs)
-    val retry = { scope.launch { session.load(context,id,retry=true,reader=siteReader) }; Unit }
+    suspend fun load(retry: Boolean = false) {
+        session.load(context, id, retry, siteReader) {
+            // 实时首屏重排后，未滑动过的列表应从新首项开始，不能追随旧首项滚到尾部。
+            if (!position.isScrollInProgress && !position.canScrollBackward) position.requestScrollToItem(0)
+        }
+    }
+    val retry = { scope.launch { load(retry = true) }; Unit }
     val rows by remember(session,home.showBlocked,prefs.filterJson) {
         derivedStateOf {
             if (home.showBlocked || !prefs.hasBlockRules) session.items.toList()
@@ -299,15 +305,15 @@ private fun HomeShelf(home: HomeShelves, store: ProgressStore, prefs: ReaderPref
         snapshotFlow {
             val layout = position.layoutInfo
             val last = layout.visibleItemsInfo.lastOrNull()
-            val nearEnd = rows.isEmpty() || (last != null && last.index >= rows.lastIndex &&
+            val nearEnd = session.needsRefresh || rows.isEmpty() || (last != null && last.index >= rows.lastIndex &&
                 last.offset + last.size - layout.viewportEndOffset < layout.viewportSize.width / 2)
             Triple(position.firstVisibleItemIndex,rows.size,nearEnd)
         }.collect { (index,_,nearEnd) ->
             if (index != first) { first=index; fills=0 }
-            if (nearEnd && fills < 3) { fills++; session.load(context,id) }
+            if (nearEnd && fills < 3) { fills++; load() }
         }
     }
-    var images by remember { mutableStateOf<SourceImages?>(null) }
+    var images by remember(session) { mutableStateOf<SourceImages?>(null) }
     val needsImages by remember(session) {
         derivedStateOf { session.items.any { it.optString("cover").startsWith("https://") } }
     }
@@ -320,12 +326,12 @@ private fun HomeShelf(home: HomeShelves, store: ProgressStore, prefs: ReaderPref
         catch (_: SourceFailure) { images=null }
         finally { images?.close(); images=null }
     }
-    session.error?.let { Failure(it,prefs::tr,retry) }
     if (rows.isEmpty()) {
-        if (session.loading) {
-            WorkShelfSkeleton(site, prefs)
-        } else if (session.error == null) {
-            Failure("暂时没有内容", prefs::tr, retry)
+        when {
+            session.error != null -> Failure(requireNotNull(session.error), prefs::tr, retry)
+            session.restoring -> WorkShelfSkeleton(site, prefs, reserveOnly = true)
+            session.loading || (session.needsRefresh && !session.automaticPaused) -> WorkShelfSkeleton(site, prefs)
+            else -> Failure("暂时没有内容", prefs::tr, retry)
         }
     } else {
         SiteWorkShelf(
@@ -336,15 +342,17 @@ private fun HomeShelf(home: HomeShelves, store: ProgressStore, prefs: ReaderPref
             images = images,
             prefs = prefs,
             translated = home.translation.enabled(prefs),
-            overlayWideTitles = true,
             position = position,
-            initialBatch = remember(session, session.firstBatchSize) { session.items.take(session.firstBatchSize) },
+            initialBatch = remember(session) { derivedStateOf { session.items.take(session.firstBatchSize) } }.value,
             tail = {
                 if (session.more || session.error != null) item("tail/$id") {
                     Box(Modifier.width(104.dp).padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
                         if (session.loading) CircularProgressIndicator(Modifier.size(24.dp))
-                        else OutlinedButton(onClick = retry) {
-                            Text(prefs.tr(if (session.error == null) "加载更多" else "重试"))
+                        else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            session.error?.let { Text(prefs.tr(it), style = MaterialTheme.typography.bodySmall) }
+                            OutlinedButton(onClick = retry) {
+                                Text(prefs.tr(if (session.error == null) "加载更多" else "重试"))
+                            }
                         }
                     }
                 }
@@ -354,22 +362,23 @@ private fun HomeShelf(home: HomeShelves, store: ProgressStore, prefs: ReaderPref
 }
 
 @Composable
-internal fun WorkShelfSkeleton(site: JSONObject, prefs: ReaderPreferences) {
+internal fun WorkShelfSkeleton(site: JSONObject, prefs: ReaderPreferences, reserveOnly: Boolean = false) {
     val category = site.optString("category")
     val aspect = coverFrameAspect(site.optString("type"), category)
     val fontScale = LocalConfiguration.current.fontScale
     BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
         val columns = adaptiveGridColumns(maxWidth.value.toInt(), fontScale, prefs.gridColumns, aspect > 1f)
         val width = shelfWidth(maxWidth, columns)
-        ShelfSkeletonRow(aspect, width, columns, category != "live" && !canOverlayTitle(aspect, width, fontScale))
+        if (reserveOnly) {
+            // 读取本地首屏时保留版位，避免显示骨架后立刻切回已有内容。
+            val text = if (category == "live") 0.dp else 32.dp * fontScale
+            Spacer(Modifier.height(width / aspect + text))
+        } else ShelfSkeletonRow(aspect, width, columns, category != "live")
     }
 }
 
 private fun shelfWidth(available: Dp, columns: Int): Dp =
     ((available - ParkGap.page * 2 - ParkGap.s * (columns - 1)) / columns).coerceAtLeast(48.dp)
-
-private fun canOverlayTitle(aspect: Float, width: Dp, fontScale: Float) =
-    aspect > 1f && fontScale <= 1.3f && width >= 140.dp && width / aspect >= 70.dp * fontScale
 
 @Composable
 internal fun SiteWorkShelf(
@@ -383,7 +392,6 @@ internal fun SiteWorkShelf(
     images: SourceImages?,
     prefs: ReaderPreferences,
     translated: Boolean,
-    overlayWideTitles: Boolean = false,
     initialBatch: List<JSONObject> = rows,
     position: LazyListState = rememberLazyListState(),
     tail: LazyListScope.() -> Unit = {},
@@ -411,7 +419,7 @@ internal fun SiteWorkShelf(
         }
         LazyRow(
             state = position,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = ParkGap.page),
+            modifier = Modifier.fillMaxWidth().pageGutter(),
             horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
             verticalAlignment = Alignment.Top,
         ) {
@@ -419,7 +427,6 @@ internal fun SiteWorkShelf(
                 val title = row.optString("title")
                 val duration = row.optString("duration").ifBlank { row.optString("length") }
                 val badge = if (live) "" else row.optString("badge")
-                val useOverlay = overlayWideTitles && !live && canOverlayTitle(shelfAspect, width, fontScale)
                 val origin = rememberCoverOrigin(source, row)
                 Column(
                     modifier = Modifier
@@ -441,13 +448,10 @@ internal fun SiteWorkShelf(
                         live = live,
                         duration = duration,
                         badge = badge,
-                        overlayTitle = useOverlay,
-                        translated = translatedActive,
                         origin = origin,
-                        progress = progress.fraction(source, row),
                         favorite = progress.isFavorite(source, row.getString("id")),
                     )
-                    if (!live && !useOverlay) {
+                    if (!live) {
                         Spacer(Modifier.height(5.dp))
                         RemoteText(title, translatedActive, prefs, style = titleStyle, maxLines = 2, minLines = 2, cardTitle = true)
                         val meta = workCardMetadata(row, kind, category, prefs)

@@ -77,7 +77,7 @@ internal fun HomeBar(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = ParkGap.page, end = 8.dp),
+            .padding(start = ParkGap.page, end = ParkGap.iconEdge),
     ) {
         val showShortcuts = maxWidth >= brandWidth + 240.dp
         val showSubscriptionLabel = maxWidth >= brandWidth + subscriptionWidth + (if (showShortcuts) 192.dp else 96.dp)
@@ -233,7 +233,7 @@ internal fun DomainLinks(
     openAllSites: () -> Unit,
     select: (String) -> Unit,
 ) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    BoxWithConstraints(Modifier.fillMaxWidth().pageGutter()) {
         val maxLinkWidth = maxWidth * 0.4f
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             DomainTabs(prefs, current, openScope, select, Modifier.weight(1f))
@@ -242,7 +242,7 @@ internal fun DomainLinks(
                 TextButton(
                     onClick = openAllSites,
                     modifier = Modifier.heightIn(min = 48.dp).widthIn(max = maxLinkWidth),
-                    contentPadding = PaddingValues(start = 10.dp, end = ParkGap.m),
+                    contentPadding = PaddingValues(start = 10.dp),
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
                 ) {
                     Text(prefs.tr("全部站点"), Modifier.weight(1f, fill = false),
@@ -276,7 +276,7 @@ private fun DomainTabs(
     }
     LazyRow(
         state = row,
-        modifier = modifier.selectableGroup().padding(start = ParkGap.page, end = if (current.isEmpty()) ParkGap.s else ParkGap.page),
+        modifier = modifier.selectableGroup().padding(end = if (current.isEmpty()) ParkGap.s else 0.dp),
         horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {

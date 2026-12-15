@@ -22,19 +22,18 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONObject
-import uniffi.park_ffi.HistoryPosition
 import uniffi.park_ffi.LibraryWork
 import uniffi.park_ffi.ProgressStore
 
 @Composable
 internal fun RecentHistoryCards(store:ProgressStore,prefs:ReaderPreferences,rows:List<LibraryWork>,
-    positions:Map<Pair<String,String>,HistoryPosition>,sites:Map<String,JSONObject>,translated:Boolean,
+    history:WorkCardProgress,sites:Map<String,JSONObject>,translated:Boolean,
     changed:()->Unit,openExisting:(String,String)->Unit,open:(LibraryWork,Boolean)->Unit) {
+    val positions = history.positions
     var actions by remember { mutableStateOf<LibraryWork?>(null) }
     actions?.let { selected ->
         val work=rows.firstOrNull { it.source==selected.source && it.workId==selected.workId }
@@ -90,44 +89,31 @@ internal fun RecentHistoryCards(store:ProgressStore,prefs:ReaderPreferences,rows
         val portraitWidth = 36.dp
         val portraitHeight = 50.dp
         val metaLines = if (fontScale > 1.3f) 2 else 1
-        val height = if (phone) {
-            // 每张卡片测量标题和副标题，默认 8 项缓存会在一轮测量中逐出下一轮需要的文本。
-            val measure = rememberTextMeasurer(cacheSize = rows.size.coerceIn(1, 20) * 2)
-            with(LocalDensity.current) {
-                rows.fold(60.dp) { tallest, row ->
-                    val coverW = if (isLandscape(row)) landscapeWidth else portraitWidth
-                    val coverH = if (isLandscape(row)) landscapeHeight else portraitHeight
-                    val textMaxPx = (width - coverW - 22.dp).roundToPx()
-                    val bounds = Constraints(maxWidth = textMaxPx)
-                    val title = measure.measure(
-                        row.title,
-                        style = titleStyle,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        constraints = bounds,
-                    )
-                    val time = playbackTime(row)
-                    val stacked = time != null && stackPlayback(time, coverW)
-                    val meta = measure.measure(
-                        if (stacked) "$time\n${sourceName(row)}" else time ?: subtitle(row),
-                        style = subtitleStyle,
-                        maxLines = if (stacked) 2 else metaLines,
-                        overflow = TextOverflow.Ellipsis,
-                        constraints = bounds,
-                    )
-                    val progress = positions.getValue(row.source to row.workId).pageCount > 0
-                    val textHeight = (title.size.height + meta.size.height).toDp() +
-                        14.dp + if (progress) 7.dp else 0.dp
-                    maxOf(tallest, coverH + 12.dp, textHeight)
-                }
-            }
-        } else {
-            76.dp
+        val barGap = 5.dp
+        val barHeight = 3.dp
+        val inset = 8.dp
+        fun resumeFraction(row: LibraryWork) =
+            if (prefs.incognito || row.contentDomain == "live") 0f else history.fraction(row.source, row.workId)
+        // 只给外框预留两行标题。文字按实际行数测量，和封面共用垂直中线。
+        val measure = rememberTextMeasurer()
+        val height = with(LocalDensity.current) {
+            val titlePx = measure.measure("国Mg\n国Mg", style = titleStyle).size.height
+            val linePx = measure.measure("国Mg", style = subtitleStyle).size.height
+            val footerPx = rows.maxOfOrNull { row ->
+                val time = playbackTime(row)
+                val coverW = if (isLandscape(row)) landscapeWidth else portraitWidth
+                val metaPx = if (time == null) linePx * metaLines
+                    else maxOf(linePx, 14.dp.roundToPx()) + if (stackPlayback(time, coverW)) linePx else 0
+                metaPx + if (resumeFraction(row) > 0f) barGap.roundToPx() + barHeight.roundToPx() else 0
+            } ?: 0
+            val textPx = titlePx + 2.dp.roundToPx() + footerPx
+            val contentPx = maxOf(textPx, portraitHeight.roundToPx(), landscapeHeight.roundToPx())
+            (contentPx + 2 * inset.roundToPx()).toDp().coerceAtLeast(if (phone) 60.dp else 76.dp)
         }
         val cardShape = RoundedCornerShape(ParkRadii.small)
         val thumbShape = RoundedCornerShape(ParkRadii.tiny)
         LazyRow(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = ParkGap.page),
+            modifier = Modifier.fillMaxWidth().pageGutter(),
             horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
         ) {
             items(rows, key = { it.source + ":" + it.workId }) { row ->
@@ -146,7 +132,7 @@ internal fun RecentHistoryCards(store:ProgressStore,prefs:ReaderPreferences,rows
                         onClick = { open(row, p.pageCount > 0 || p.position != null) },
                     )
                     Row(
-                        modifier = gestures.heightIn(min = height).padding(horizontal = 8.dp, vertical = 6.dp),
+                        modifier = gestures.height(height).padding(inset),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(
@@ -171,6 +157,7 @@ internal fun RecentHistoryCards(store:ProgressStore,prefs:ReaderPreferences,rows
                                 prefs,
                                 titleStyle,
                                 maxLines = 2,
+                                cardTitle = true,
                             )
                             Spacer(Modifier.height(2.dp))
                             val time = playbackTime(row)
@@ -188,18 +175,33 @@ internal fun RecentHistoryCards(store:ProgressStore,prefs:ReaderPreferences,rows
                                 }
                                 if (stacked) Text(site, style = subtitleStyle, color = colors.onSurfaceVariant,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            } else if (p.pageCount > 0) {
+                                val page = row.historyPage.coerceIn(0L, p.pageCount - 1) + 1
+                                val progress = if (row.media == "novel") {
+                                    "${(page * 100.0 / p.pageCount).toInt()}%"
+                                } else prefs.tr("{value0}/{value1} 页", mapOf(
+                                    "value0" to page.toString(), "value1" to p.pageCount.toString(),
+                                ))
+                                val site = sourceName(row)
+                                val muted = colors.onSurfaceVariant
+                                if (metaLines > 1) {
+                                    Text(site, style = subtitleStyle, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(progress, style = subtitleStyle, color = muted, maxLines = 1)
+                                } else Row {
+                                    Text(site, Modifier.weight(1f, fill = false).alignByBaseline(), style = subtitleStyle, color = muted,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(" · $progress", Modifier.alignByBaseline(), style = subtitleStyle, color = muted, maxLines = 1)
+                                }
                             } else {
                                 Text(subtitle(row), style = subtitleStyle, color = colors.onSurfaceVariant,
                                     maxLines = metaLines, overflow = TextOverflow.Ellipsis)
                             }
-                            if (p.pageCount > 0) {
+                            val fraction = resumeFraction(row)
+                            if (fraction > 0f) {
+                                Spacer(Modifier.height(barGap))
                                 LinearProgressIndicator(
-                                    progress = { ((row.historyPage + 1).toFloat() / p.pageCount).coerceIn(0f, 1f) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 4.dp)
-                                        .height(3.dp)
-                                        .clip(CircleShape),
+                                    progress = { fraction },
+                                    modifier = Modifier.fillMaxWidth().height(barHeight).clip(CircleShape),
                                     trackColor = colors.surfaceContainerHighest,
                                     strokeCap = StrokeCap.Butt,
                                     gapSize = 0.dp,

@@ -89,7 +89,7 @@ internal fun SubscriptionUpdates(store:ProgressStore,prefs:ReaderPreferences,eve
         return
     }
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(end=4.dp), verticalAlignment=Alignment.CenterVertically){
+        Row(Modifier.fillMaxWidth().padding(horizontal = ParkGap.iconEdge), verticalAlignment=Alignment.CenterVertically){
             ParkBackButton(prefs, onClick=back)
             ParkBarTitle(prefs.tr(if(eventsVisible) "订阅更新" else "订阅"))
             if (!eventsVisible) ParkTool(prefs.tr("添加订阅"), R.drawable.add_action) { editor="" }
@@ -225,7 +225,7 @@ internal fun SubscriptionContent(store:ProgressStore,prefs:ReaderPreferences,tar
     fun back() { if (selected!=null) selected=null else close() }
     BackHandler(onBack=::back)
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(end=4.dp),verticalAlignment=Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = ParkGap.iconEdge),verticalAlignment=Alignment.CenterVertically) {
             ParkBackButton(prefs, onClick=::back)
             ParkBarTitle(target.getString("label"))
             if (dimension=="posts" && selected==null) IconButton(onClick={settings=true}) {

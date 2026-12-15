@@ -156,9 +156,9 @@ internal fun Rankings(store: ProgressStore, prefs: ReaderPreferences, sites: Lis
         else SiteBrowser(store,prefs,site,work,preview,initialSearch=query) { preview=it;work=it.getString("id") }
         return
     }
-    if(saveFailed)Text(prefs.tr("保存失败，请重试"),Modifier.padding(horizontal=12.dp))
+    if(saveFailed)Text(prefs.tr("保存失败，请重试"),Modifier.padding(horizontal = ParkGap.page))
     if(settings){
-        Text(prefs.tr("详情站点"),Modifier.padding(12.dp))
+        Text(prefs.tr("详情站点"),Modifier.padding(horizontal = ParkGap.page, vertical = ParkGap.m))
         val details=mapOf("" to prefs.tr("源站优先"))+detailSites.associate { it.getString("key") to it.getString("name") }
         RankingChoice(detailPreference.takeIf { it in details }.orEmpty(),details) { choice ->
             edit({ state ->
@@ -166,7 +166,7 @@ internal fun Rankings(store: ProgressStore, prefs: ReaderPreferences, sites: Lis
                 if(choice.isBlank())values.remove(active.category) else values.put(active.category,choice)
             }) {settings=false}
         }
-        Text(prefs.tr("搜索站点"),Modifier.padding(12.dp))
+        Text(prefs.tr("搜索站点"),Modifier.padding(horizontal = ParkGap.page, vertical = ParkGap.m))
         val choices=mapOf("" to prefs.tr("全部"),"preferred" to prefs.tr("域首选项")) +
             searches.associate { it.getString("key") to it.getString("name") }
         RankingChoice(searchPreference.takeIf { it in choices }.orEmpty(),choices) { choice ->
@@ -176,7 +176,7 @@ internal fun Rankings(store: ProgressStore, prefs: ReaderPreferences, sites: Lis
     }
     key(active.id) {
         if(work==null) {
-            Row(Modifier.padding(horizontal = ParkGap.page).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.pageGutter().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                 RankingChoice(active.category,categories.associateWith { prefs.tr(domainNames[it] ?: it) }) {
                     select(chooseBoard(all,saved,it))
                 }

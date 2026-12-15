@@ -124,7 +124,9 @@ internal fun LibraryUpdates(store:ProgressStore,prefs:ReaderPreferences,changed:
         }
     }
     Column(if (shelfChapter==null) Modifier.fillMaxSize().systemBarsPadding() else Modifier.fillMaxSize()){
-        Row(Modifier.fillMaxWidth().padding(end=4.dp),verticalAlignment=Alignment.CenterVertically){
+        Row(Modifier.fillMaxWidth().padding(
+            start = if (shelfChapter == null) ParkGap.iconEdge else 0.dp, end = ParkGap.iconEdge,
+        ), verticalAlignment = Alignment.CenterVertically) {
             if (shelfChapter==null) {
                 ParkBackButton(prefs, onClick=back)
                 ParkBarTitle(prefs.tr("书库更新"))
@@ -144,7 +146,7 @@ internal fun LibraryUpdates(store:ProgressStore,prefs:ReaderPreferences,changed:
                 Modifier.padding(horizontal=16.dp,vertical=8.dp),style=MaterialTheme.typography.bodySmall,
                 color=MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            Row(Modifier.pageGutter().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 ParkFilterChip(category==null,{category=null},{Text(prefs.tr("全部"))},enabled=!working)
                 for(row in data?.optJSONArray("categories").objects()){
                     val id=row.getLong("id")
@@ -174,7 +176,7 @@ internal fun LibraryUpdates(store:ProgressStore,prefs:ReaderPreferences,changed:
         if (readFailed) Failure("加载失败",prefs::tr){ revision++ }
         if (editError) Text(prefs.tr("保存失败，请重试"),Modifier.padding(horizontal=16.dp),color=MaterialTheme.colorScheme.error)
         if (selected.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().pageGutter().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
                 TextButton(onClick={selected=emptySet()},enabled=!editing){Text(prefs.tr("取消"))}
                 Text(prefs.tr("已选 {value0}",mapOf("value0" to selected.size.toString())))
                 val targets=entries.filter {key(it) in selected}

@@ -202,7 +202,7 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, manage: () -> Unit, review:
             Icon(painterResource(R.drawable.add_action), prefs.tr("添加站点"))
         }
     }) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(filters).padding(horizontal = ParkGap.page),
+        Row(Modifier.fillMaxWidth().pageGutter().horizontalScroll(filters),
             horizontalArrangement = Arrangement.spacedBy(ParkGap.s), verticalAlignment = Alignment.CenterVertically) {
             fun filter(next: String?) {
                 if (next != category) {
@@ -213,7 +213,7 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, manage: () -> Unit, review:
             ParkTab(prefs.tr("全部"), category == null) { filter(null) }
             for (domain in domains) ParkTab(prefs.tr(domainNames[domain] ?: domain), category == domain) { filter(domain) }
         }
-        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = ParkGap.page), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             ParkTool(prefs.tr("批量操作"), R.drawable.select_action, canEdit && !checking && sites.isNotEmpty()) { managing = true }
             ParkTool(prefs.tr("站点设置"), R.drawable.tune) { settings = true }
             if (probe != null) ParkTool(prefs.tr("取消探测"), R.drawable.close_action) { probe?.cancel() }
@@ -256,7 +256,12 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, manage: () -> Unit, review:
                     val tools:@Composable ()->Unit = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Switch(enabled, onCheckedChange={ value ->
-                                write { sourceCall(context,prefs.proxy) { service, request -> service.setPluginEnabled(id,value,request) } }
+                                write {
+                                    sourceCall(context, prefs.proxy) { service, request ->
+                                        service.setPluginEnabled(id, value, request)
+                                        HomeSnapshots.invalidate(context, id)
+                                    }
+                                }
                             }, enabled=!saving && probe == null)
                             Box(Modifier.size(48.dp), contentAlignment=Alignment.Center) {
                                 OrderHandle(list,id,canEdit,prefs.tr("排序")+" "+name,

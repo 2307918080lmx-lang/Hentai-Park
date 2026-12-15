@@ -8,6 +8,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -82,67 +83,82 @@ internal fun BlockSettings(prefs: ReaderPreferences, enabled: Boolean, save: (JS
     fun editTags(next: List<String>, words: JSONObject, done: () -> Unit) {
         save(JSONObject().put("blockedTags", JSONArray(next)).put("blockedTagAliases", words), done)
     }
-    Text(prefs.tr("* 匹配任意长度，? 匹配一个字符；regex: 使用正则。title: 只匹配标题，分类: 只匹配该分类标签。"))
-    RuleList(prefs, enabled, tags, aliases, vocabulary) { next, words, done -> editTags(next, words, done) }
+    SettingsGroup(footer = prefs.tr("* 匹配任意长度，? 匹配一个字符；regex: 使用正则。title: 只匹配标题，分类: 只匹配该分类标签。")) {
+        RuleList(prefs, enabled, tags, aliases, vocabulary) { next, words, done -> editTags(next, words, done) }
+    }
     for ((key, label) in listOf("blockedWorks" to "已屏蔽作品", "blockedAuthors" to "已屏蔽作者")) {
         val entries = rules.optJSONObject(key) ?: continue
-        if (entries.length() > 0) Text(prefs.tr(label), style = MaterialTheme.typography.titleMedium)
-        for (id in entries.keys()) {
-            val name = entries.optJSONObject(id)?.optString("name") ?: entries.optString(id)
-            ListItem(headlineContent = { Text(name) }, trailingContent = {
-                TextButton(enabled = enabled, onClick = {
-                    save(JSONObject().put(key, entries.copyObject().apply { remove(id) }), {})
-                }) { Text(prefs.tr("取消屏蔽")) }
-            })
+        if (entries.length() == 0) continue
+        SettingsGroup(title = prefs.tr(label)) {
+            for ((index, id) in entries.keys().withIndex()) {
+                if (index > 0) SettingsDivider()
+                val name = entries.optJSONObject(id)?.optString("name") ?: entries.optString(id)
+                ListItem(headlineContent = { Text(name) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    trailingContent = {
+                        TextButton(enabled = enabled, onClick = {
+                            save(JSONObject().put(key, entries.copyObject().apply { remove(id) }), {})
+                        }) { Text(prefs.tr("取消屏蔽")) }
+                    })
+            }
         }
     }
-    Text(prefs.tr("预设屏蔽"), style = MaterialTheme.typography.titleMedium)
     val presets = rules.optJSONObject("blockPresets") ?: JSONObject()
-    for (preset in vocabulary.optJSONArray("presets").objects()) {
-        val id = preset.getString("id")
-        val config = presets.optJSONObject(id) ?: JSONObject()
-        fun update(next: JSONObject, done: () -> Unit = {}) {
-            save(JSONObject().put("blockPresets", presets.copyObject().put(id, next)), done)
-        }
-        var expanded by remember(id) { mutableStateOf(false) }
-        ListItem(headlineContent = { Text(prefs.tr(preset.getString("name"))) },
-            leadingContent = {
-                Icon(painterResource(R.drawable.dropdown_arrow), null,
-                    Modifier.size(20.dp).rotate(if (expanded) 180f else 0f))
-            },
-            trailingContent = { Switch(config.optBoolean("on"), enabled = enabled, onCheckedChange = {
-                update(config.copyObject().put("on", it))
-            }) }, modifier = Modifier.clickable { expanded = !expanded })
-        if (expanded) {
-            for ((setting, label, detail) in listOf(Triple("title", "同时匹配标题", "标题命中任意一项也会被屏蔽"),
-                Triple("strong", "扩大匹配范围", "加入宽泛关键词，可能误屏蔽无关作品"))) {
-                PrivacyChoice(prefs.tr(label), prefs.tr(detail), config.optBoolean(setting), enabled) {
-                    update(config.copyObject().put(setting,it))
+    SettingsGroup(title = prefs.tr("预设屏蔽")) {
+        for ((index, preset) in vocabulary.optJSONArray("presets").objects().withIndex()) {
+            if (index > 0) SettingsDivider()
+            val id = preset.getString("id")
+            val config = presets.optJSONObject(id) ?: JSONObject()
+            fun update(next: JSONObject, done: () -> Unit = {}) {
+                save(JSONObject().put("blockPresets", presets.copyObject().put(id, next)), done)
+            }
+            var expanded by remember(id) { mutableStateOf(false) }
+            ListItem(headlineContent = { Text(prefs.tr(preset.getString("name"))) },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                leadingContent = {
+                    Icon(painterResource(R.drawable.dropdown_arrow), null,
+                        Modifier.size(20.dp).rotate(if (expanded) 180f else 0f))
+                },
+                trailingContent = { Switch(config.optBoolean("on"), enabled = enabled, onCheckedChange = {
+                    update(config.copyObject().put("on", it))
+                }) }, modifier = Modifier.clickable { expanded = !expanded })
+            if (expanded) {
+                for ((setting, label, detail) in listOf(Triple("title", "同时匹配标题", "标题命中任意一项也会被屏蔽"),
+                    Triple("strong", "扩大匹配范围", "加入宽泛关键词，可能误屏蔽无关作品"))) {
+                    SettingsDivider()
+                    PrivacyChoice(prefs.tr(label), prefs.tr(detail), config.optBoolean(setting), enabled) {
+                        update(config.copyObject().put(setting,it))
+                    }
                 }
-            }
-            var confirmingReset by remember(id) { mutableStateOf(false) }
-            ParkTool(prefs.tr("恢复默认标签"), R.drawable.restore_order, enabled) { confirmingReset = true }
-            if (confirmingReset) {
-                AlertDialog(onDismissRequest = { confirmingReset = false },
-                    title = { Text(prefs.tr("恢复默认标签")) },
-                    text = { Text(prefs.tr("将替换此组手动修改的标签，是否继续？")) },
-                    dismissButton = { TextButton(onClick = { confirmingReset = false }) { Text(prefs.tr("取消")) } },
-                    confirmButton = { TextButton(enabled = enabled, onClick = {
-                        val defaults = JSONObject()
-                        for (flag in listOf("on", "title", "strong")) defaults.put(flag, config.optBoolean(flag))
-                        update(defaults) { confirmingReset = false }
-                    }) { Text(prefs.tr("确定")) } })
-            }
-            val strong = (config.optJSONArray("strongEntries") ?: preset.optJSONArray("strongEntries")).strings()
-            val ordinary = (config.optJSONArray("entries") ?: preset.optJSONArray("entries")).strings().let {
-                if (config.has("strongEntries")) it else it - strong.toSet()
-            }
-            for ((key, entries) in listOf("entries" to ordinary, "strongEntries" to strong)) {
-                Text(prefs.tr(if (key == "entries") "普通规则" else "扩大范围规则"))
-                RuleList(prefs, enabled, entries, config.optJSONObject("aliases") ?: JSONObject(), null,
-                    if (key == "entries") strong else ordinary) { next, words, done ->
-                    update(config.copyObject().put("strongEntries", JSONArray(strong)).put("entries", JSONArray(ordinary))
-                        .put(key, JSONArray(next)).put("aliases", words), done)
+                var confirmingReset by remember(id) { mutableStateOf(false) }
+                Box(Modifier.padding(horizontal = ParkGap.s)) {
+                    ParkTool(prefs.tr("恢复默认标签"), R.drawable.restore_order, enabled) { confirmingReset = true }
+                }
+                if (confirmingReset) {
+                    AlertDialog(onDismissRequest = { confirmingReset = false },
+                        title = { Text(prefs.tr("恢复默认标签")) },
+                        text = { Text(prefs.tr("将替换此组手动修改的标签，是否继续？")) },
+                        dismissButton = { TextButton(onClick = { confirmingReset = false }) { Text(prefs.tr("取消")) } },
+                        confirmButton = { TextButton(enabled = enabled, onClick = {
+                            val defaults = JSONObject()
+                            for (flag in listOf("on", "title", "strong")) defaults.put(flag, config.optBoolean(flag))
+                            update(defaults) { confirmingReset = false }
+                        }) { Text(prefs.tr("确定")) } })
+                }
+                val strong = (config.optJSONArray("strongEntries") ?: preset.optJSONArray("strongEntries")).strings()
+                val ordinary = (config.optJSONArray("entries") ?: preset.optJSONArray("entries")).strings().let {
+                    if (config.has("strongEntries")) it else it - strong.toSet()
+                }
+                for ((key, entries) in listOf("entries" to ordinary, "strongEntries" to strong)) {
+                    SettingsDivider()
+                    Text(prefs.tr(if (key == "entries") "普通规则" else "扩大范围规则"),
+                        Modifier.padding(horizontal = ParkGap.l).padding(top = ParkGap.m),
+                        style = MaterialTheme.typography.titleSmall)
+                    RuleList(prefs, enabled, entries, config.optJSONObject("aliases") ?: JSONObject(), null,
+                        if (key == "entries") strong else ordinary) { next, words, done ->
+                        update(config.copyObject().put("strongEntries", JSONArray(strong)).put("entries", JSONArray(ordinary))
+                            .put(key, JSONArray(next)).put("aliases", words), done)
+                    }
                 }
             }
         }
@@ -163,12 +179,18 @@ private fun RuleList(prefs: ReaderPreferences, enabled: Boolean, entries: List<S
         }
         return emptyList()
     }
-    ParkTool(prefs.tr("添加"), R.drawable.add_action, enabled) { edit = "" }
-    for (entry in entries) ListItem(headlineContent = { Text(entry) },
-        supportingContent = { Text(prefs.tr("{count} 个多语言别名", mapOf("count" to words(entry).size.toString()))) },
-        trailingContent = { TextButton(enabled = enabled, onClick = {
-            change(entries - entry, aliases.copyObject().apply { remove(entry) }, {})
-        }) { Text(prefs.tr("取消屏蔽")) } }, modifier = Modifier.clickable(enabled) { edit = entry })
+    Box(Modifier.padding(horizontal = ParkGap.s, vertical = ParkGap.xs)) {
+        ParkTool(prefs.tr("添加"), R.drawable.add_action, enabled) { edit = "" }
+    }
+    for (entry in entries) {
+        SettingsDivider()
+        ListItem(headlineContent = { Text(entry) },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            supportingContent = { Text(prefs.tr("{count} 个多语言别名", mapOf("count" to words(entry).size.toString()))) },
+            trailingContent = { TextButton(enabled = enabled, onClick = {
+                change(entries - entry, aliases.copyObject().apply { remove(entry) }, {})
+            }) { Text(prefs.tr("取消屏蔽")) } }, modifier = Modifier.clickable(enabled) { edit = entry })
+    }
     val original = edit ?: return
     var value by remember(original) { mutableStateOf(original) }
     var translations by remember(original) { mutableStateOf(words(original).joinToString("\n")) }

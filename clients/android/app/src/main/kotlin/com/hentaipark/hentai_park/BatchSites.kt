@@ -44,7 +44,7 @@ internal fun BatchSites(prefs: ReaderPreferences, sites: List<JSONObject>, leave
                     for (site in personal) {
                         sourceCall(context, prefs.proxy) { service, request ->
                             service.previewInstalledPlugin(site.toString(), "uninstall", null, version, request).use {
-                                service.confirmPlugin(it, AndroidRecoveryBrowser, request)
+                                service.applyPluginChange(context, it, request)
                             }
                         }
                         removed = removed + site.getString("key")
@@ -52,7 +52,9 @@ internal fun BatchSites(prefs: ReaderPreferences, sites: List<JSONObject>, leave
                     }
                 } else {
                     sourceCall(context, prefs.proxy) { service, request ->
-                        service.editPlugins(chosen.map { it.getString("key") }, action, category, request)
+                        val sources = chosen.map { it.getString("key") }
+                        service.editPlugins(sources, action, category, request)
+                        sources.forEach { HomeSnapshots.invalidate(context, it) }
                     }
                     prefs.displayOrder.clear()
                 }

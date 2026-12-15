@@ -115,7 +115,7 @@ internal fun ExportLibrary(prefs:ReaderPreferences, back:()->Unit) {
         } catch(_:Exception){failed=true}
     }
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
-        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = ParkGap.iconEdge), verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
             ParkBackButton(prefs, onClick = back)
             ParkBarTitle(prefs.tr("导出文件"))
         }

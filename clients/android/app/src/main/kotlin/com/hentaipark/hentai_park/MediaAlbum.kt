@@ -101,7 +101,9 @@ internal fun MediaAlbum(store: ProgressStore, prefs: ReaderPreferences, source: 
     if(id!=null) {
         val seed=selected ?: works.find { it.getString("id")==id }
         Column {
-            ParkBackButton(prefs) { workId = null; selected = null }
+            Box(Modifier.padding(start = ParkGap.iconEdge)) {
+                ParkBackButton(prefs) { workId = null; selected = null }
+            }
             key(id) { SiteBrowser(store,prefs,source,id,seed) { selected=it;workId=it.getString("id") } }
         }
         return
@@ -120,7 +122,7 @@ internal fun MediaAlbum(store: ProgressStore, prefs: ReaderPreferences, source: 
         try { change();saveFailed=false } catch(e: StorageException) { saveFailed=true }
     } }
     Column(Modifier.fillMaxSize()) {
-        Row(verticalAlignment=Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = ParkGap.iconEdge), verticalAlignment=Alignment.CenterVertically) {
             ParkBackButton(prefs, onClick = back)
             ParkBarTitle(title + " · " + prefs.tr("相册"))
             IconButton(onClick = ::refresh) {

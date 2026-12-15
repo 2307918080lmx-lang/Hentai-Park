@@ -94,7 +94,9 @@ pub fn write(
         .as_millis();
     // 旧入口没有口令参数，不能绕过凭据强制加密或自动备份的本机保护。
     super::envelope::write(&mut dest, scope, None, |writer| {
-        write_at(db, root, writer, scope, library, settings, plugins, stamp, cancelled)
+        write_at(
+            db, root, writer, scope, library, settings, plugins, stamp, cancelled,
+        )
     })
 }
 
@@ -131,7 +133,8 @@ pub(super) fn write_sections(
         let orphaned: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM tavern_edits e
              WHERE NOT EXISTS(SELECT 1 FROM tavern_resources r WHERE r.uid=e.uid))",
-            [], |row| row.get(0),
+            [],
+            |row| row.get(0),
         )?;
         if orphaned {
             return Err(Error::Invalid);

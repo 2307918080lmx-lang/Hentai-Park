@@ -22,7 +22,10 @@ impl TranslationState {
             self.ready.push_back(entry);
             return Ok(Some(text));
         }
-        if self.limited_until.is_some_and(|deadline| deadline > Instant::now()) {
+        if self
+            .limited_until
+            .is_some_and(|deadline| deadline > Instant::now())
+        {
             return Err(SourceFailure::Limit);
         }
         Ok(None)
@@ -57,7 +60,11 @@ impl SourceService {
             return Err(SourceFailure::Cancelled);
         }
         let key = (target, text);
-        let state = || self.translations.lock().map_err(|_| SourceFailure::Unavailable);
+        let state = || {
+            self.translations
+                .lock()
+                .map_err(|_| SourceFailure::Unavailable)
+        };
         let gate = {
             let mut cache = state()?;
             if let Some(hit) = cache.lookup(&key)? {
@@ -114,13 +121,20 @@ impl SourceService {
                 _ => SourceFailure::Unavailable,
             })?;
         if response.status.as_u16() == 429 {
-            let wait = response.headers.get("retry-after")
+            let wait = response
+                .headers
+                .get("retry-after")
                 .and_then(|header| header.to_str().ok())
                 .and_then(|text| text.trim().parse::<u64>().ok())
-                .unwrap_or(30).clamp(30, 86_400);
+                .unwrap_or(30)
+                .clamp(30, 86_400);
             let mut cache = state()?;
             let deadline = Instant::now() + Duration::from_secs(wait);
-            cache.limited_until = Some(cache.limited_until.map_or(deadline, |old| old.max(deadline)));
+            cache.limited_until = Some(
+                cache
+                    .limited_until
+                    .map_or(deadline, |old| old.max(deadline)),
+            );
             return Err(SourceFailure::Limit);
         }
         if !response.status.is_success() {

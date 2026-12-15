@@ -236,7 +236,7 @@ internal fun CategoryManager(store: ProgressStore, prefs: ReaderPreferences, lea
                 icon={Icon(painterResource(R.drawable.add_action),prefs.tr("新建分类"))},text={Text(prefs.tr("新建分类"))})
         }) { insets ->
       Column(Modifier.fillMaxSize().padding(insets)) {
-        Row(Modifier.fillMaxWidth().heightIn(min=56.dp),verticalAlignment=Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(horizontal = ParkGap.iconEdge), verticalAlignment = Alignment.CenterVertically) {
             ParkBackButton(prefs, enabled = !busy, onClick = leave)
             ParkBarTitle(prefs.tr("分类"))
         }

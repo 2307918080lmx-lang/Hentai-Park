@@ -1,5 +1,6 @@
 mod downloads;
 mod live;
+mod mpris;
 mod player;
 mod sequence;
 pub use sequence::paged_short_videos;
@@ -74,7 +75,7 @@ pub fn is_blocked(app: &App, source: &str, item: &serde_json::Value) -> bool {
         }
     }
     let string = |key: &str| item[key].as_str().unwrap_or_default().to_owned();
-    app.filter
+    app.filter()
         .work_match(
             source.into(),
             string("id"),

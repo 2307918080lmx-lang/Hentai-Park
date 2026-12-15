@@ -22,11 +22,20 @@ fn hash(value: &str) -> String {
 pub fn selection(sources: &[VideoSource], index: usize, episode: &str) -> Result<Value> {
     let chosen = sources.get(index).ok_or(Error::Unavailable)?;
     extension(chosen, false)?;
-    let matches = sources.iter().enumerate().filter(|(_, s)| {
-        s.quality == chosen.quality && s.selection_format == chosen.selection_format && s.label == chosen.label
-    }).collect::<Vec<_>>();
+    let matches = sources
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| {
+            s.quality == chosen.quality
+                && s.selection_format == chosen.selection_format
+                && s.label == chosen.label
+        })
+        .collect::<Vec<_>>();
     let origin = chosen.url.origin();
-    let ordinal = matches.iter().position(|(i, _)| *i == index).ok_or(Error::Unavailable)?;
+    let ordinal = matches
+        .iter()
+        .position(|(i, _)| *i == index)
+        .ok_or(Error::Unavailable)?;
     Ok(json!({
         "quality": chosen.quality, "format": chosen.selection_format, "label": chosen.label,
         "address": hash(&format!("{}{}", origin.ascii_serialization(), chosen.url.path())),
@@ -210,7 +219,10 @@ pub async fn game_file(
     cancel: &CancellationToken,
     progress: Option<GameProgress<'_>>,
 ) -> Result<PathBuf> {
-    direct_file(transport, session, line, dir, "file", cancel, true, None, progress).await
+    direct_file(
+        transport, session, line, dir, "file", cancel, true, None, progress,
+    )
+    .await
 }
 
 enum DirectFailure {
@@ -238,11 +250,17 @@ async fn direct_file(
     let mut retries = crate::read_retry::MediaReadRetries::default();
     loop {
         // 每次先关闭上次的文件和响应，再用当前文件长度及校验标记决定是否续传。
-        match direct_attempt(transport, session, line, dir, name, cancel, game, selection, progress).await {
+        match direct_attempt(
+            transport, session, line, dir, name, cancel, game, selection, progress,
+        )
+        .await
+        {
             Ok(path) => return Ok(path),
             Err(DirectFailure::Permanent(error)) => return Err(error),
             Err(DirectFailure::Transfer(error)) if game => return Err(net(error)),
-            Err(DirectFailure::Transfer(error)) => retries.wait(error, cancel).await.map_err(net)?,
+            Err(DirectFailure::Transfer(error)) => {
+                retries.wait(error, cancel).await.map_err(net)?
+            }
         }
     }
 }
@@ -262,7 +280,14 @@ async fn direct_attempt(
     let journal = format!("{name}.part.json");
     let info = file(dir, &journal)?;
     // 同一路径的不同线路也可能共用 ETag 或 Last-Modified。只在同一逻辑选择内续传。
-    let address = hash(&json!([line.url.origin().ascii_serialization(), line.url.path(), selection]).to_string());
+    let address = hash(
+        &json!([
+            line.url.origin().ascii_serialization(),
+            line.url.path(),
+            selection
+        ])
+        .to_string(),
+    );
     let old: Value = fs::read(&info)
         .ok()
         .filter(|b| b.len() < 4096)
@@ -319,9 +344,17 @@ async fn direct_attempt(
         return Err(Error::Unavailable.into());
     }
     if game {
-        let mime = response.headers.get(header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok()).unwrap_or_default().to_ascii_lowercase();
-        if response.status.as_u16() != 200 || mime.starts_with("text/") || mime.contains("json") || mime.contains("html") {
+        let mime = response
+            .headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if response.status.as_u16() != 200
+            || mime.starts_with("text/")
+            || mime.contains("json")
+            || mime.contains("html")
+        {
             return Err(Error::Unavailable.into());
         }
     }
@@ -382,7 +415,11 @@ async fn direct_attempt(
     if !game {
         response.idle_timeout(timeout);
     }
-    while let Some(data) = response.next_chunk().await.map_err(DirectFailure::Transfer)? {
+    while let Some(data) = response
+        .next_chunk()
+        .await
+        .map_err(DirectFailure::Transfer)?
+    {
         if data.is_empty() {
             continue;
         }
@@ -394,9 +431,12 @@ async fn direct_attempt(
             return Err(Error::Unavailable.into());
         }
         io(output.write_all(&data))?;
-        if let Some(report)=progress {
-            if last_report.is_none_or(|at:std::time::Instant|at.elapsed()>=Duration::from_millis(500)){
-                report(offset,length)?;last_report=Some(std::time::Instant::now());
+        if let Some(report) = progress {
+            if last_report
+                .is_none_or(|at: std::time::Instant| at.elapsed() >= Duration::from_millis(500))
+            {
+                report(offset, length)?;
+                last_report = Some(std::time::Instant::now());
             }
         }
     }
@@ -507,7 +547,9 @@ async fn track(
         let path = file(&pieces, &name)?;
         let receipt = io(journal.get(i))?;
         let expected = receipt.as_deref().or_else(|| {
-            old_hashes.and_then(|map| map.get(&i.to_string())).and_then(Value::as_str)
+            old_hashes
+                .and_then(|map| map.get(&i.to_string()))
+                .and_then(Value::as_str)
         });
         let existing = if let Some(expected) = expected {
             fs::metadata(&path)
@@ -588,7 +630,10 @@ pub async fn save(
     selection: Option<&Value>,
     cancel: &CancellationToken,
 ) -> Result<PathBuf> {
-    save_with_browser(transport, session, line, dir, name, playlist, selection, "", None, cancel).await
+    save_with_browser(
+        transport, session, line, dir, name, playlist, selection, "", None, cancel,
+    )
+    .await
 }
 
 pub async fn save_with_browser(
@@ -604,7 +649,10 @@ pub async fn save_with_browser(
     cancel: &CancellationToken,
 ) -> Result<PathBuf> {
     if !line.hls {
-        return direct_file(&transport, &session, &line, dir, name, cancel, false, selection,None).await;
+        return direct_file(
+            &transport, &session, &line, dir, name, cancel, false, selection, None,
+        )
+        .await;
     }
     file(dir, name)?;
     let client = HlsClient::new_with_browser(transport, session, line, source.to_owned(), browser)?;
@@ -620,5 +668,14 @@ pub async fn save_with_browser(
         atomic(dir, &output, master.as_bytes())?;
         return file(dir, &output);
     }
-    track(&client, client.video_url(), dir, name, playlist, selection, cancel).await
+    track(
+        &client,
+        client.video_url(),
+        dir,
+        name,
+        playlist,
+        selection,
+        cancel,
+    )
+    .await
 }

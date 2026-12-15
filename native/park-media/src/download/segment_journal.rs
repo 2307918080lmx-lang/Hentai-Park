@@ -27,7 +27,8 @@ impl Journal {
     }
 
     fn position(&mut self, index: usize) -> io::Result<()> {
-        let offset = u64::try_from(index).ok()
+        let offset = u64::try_from(index)
+            .ok()
             .and_then(|n| n.checked_add(1))
             .and_then(|n| n.checked_mul(WIDTH as u64))
             .ok_or(io::ErrorKind::InvalidInput)?;
@@ -39,8 +40,9 @@ impl Journal {
         self.position(index)?;
         let mut value = [0; WIDTH];
         match self.0.read_exact(&mut value) {
-            Ok(()) if value.iter().all(u8::is_ascii_hexdigit) =>
-                Ok(String::from_utf8(value.to_vec()).ok()),
+            Ok(()) if value.iter().all(u8::is_ascii_hexdigit) => {
+                Ok(String::from_utf8(value.to_vec()).ok())
+            }
             Ok(()) => Ok(None),
             Err(err) if err.kind() == io::ErrorKind::UnexpectedEof => Ok(None),
             Err(err) => Err(err),

@@ -1,7 +1,12 @@
 use super::*;
 
 /// 与基线旧库和备份共用身份算法及字段限制。
-pub(crate) fn target_identity(source: &str, dim: &str, target: &str, label: &str) -> Result<String> {
+pub(crate) fn target_identity(
+    source: &str,
+    dim: &str,
+    target: &str,
+    label: &str,
+) -> Result<String> {
     if !crate::recovery::valid_key(source)
         || target.is_empty()
         || target.contains('\0')
@@ -23,8 +28,13 @@ pub(crate) fn target_identity(source: &str, dim: &str, target: &str, label: &str
 }
 
 pub fn save_target(
-    db: &mut Connection, original: Option<&str>, source: &str, dimension: &str,
-    target: &str, label: &str, now: i64,
+    db: &mut Connection,
+    original: Option<&str>,
+    source: &str,
+    dimension: &str,
+    target: &str,
+    label: &str,
+    now: i64,
 ) -> Result<bool> {
     let id = target_identity(source, dimension, target, label)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -34,11 +44,18 @@ pub fn save_target(
             params![old, source, dimension], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
         if old == id {
-            tx.execute("UPDATE subscriptions SET label=? WHERE identity=?", params![label, old])?;
+            tx.execute(
+                "UPDATE subscriptions SET label=? WHERE identity=?",
+                params![label, old],
+            )?;
             tx.commit()?;
             return Ok(true);
         }
-        if tx.query_row("SELECT EXISTS(SELECT 1 FROM subscriptions WHERE identity=?)", [&id], |r| r.get(0))? {
+        if tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM subscriptions WHERE identity=?)",
+            [&id],
+            |r| r.get(0),
+        )? {
             return Ok(false);
         }
         tx.execute("DELETE FROM subscriptions WHERE identity=?", [old])?;
@@ -54,24 +71,35 @@ pub fn save_target(
     )?;
     tx.execute(
         "INSERT INTO subscription_checks(identity) VALUES(?) ON CONFLICT(identity) DO UPDATE SET
-         lease_owner='',lease_until=0", [&id],
+         lease_owner='',lease_until=0",
+        [&id],
     )?;
     tx.commit()?;
     Ok(true)
 }
 
 pub fn set_target_option(
-    db: &mut Connection, id: &str, check: Option<bool>, notify: Option<bool>,
+    db: &mut Connection,
+    id: &str,
+    check: Option<bool>,
+    notify: Option<bool>,
 ) -> Result<()> {
-    if check.is_some() == notify.is_some() { return Err(Error::Invalid); }
+    if check.is_some() == notify.is_some() {
+        return Err(Error::Invalid);
+    }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let changed = tx.execute(
         "UPDATE subscriptions SET enabled=COALESCE(?1,enabled),notify=COALESCE(?2,notify) WHERE identity=?3",
         params![check, notify, id],
     )?;
-    if changed == 0 { return Err(Error::Invalid); }
+    if changed == 0 {
+        return Err(Error::Invalid);
+    }
     if check == Some(false) {
-        tx.execute("UPDATE subscription_checks SET lease_owner='',lease_until=0 WHERE identity=?", [id])?;
+        tx.execute(
+            "UPDATE subscription_checks SET lease_owner='',lease_until=0 WHERE identity=?",
+            [id],
+        )?;
     }
     tx.commit()?;
     Ok(())

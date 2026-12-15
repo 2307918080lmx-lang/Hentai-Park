@@ -63,7 +63,8 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
         perform{
             val encoded=if(value is String)JSONObject.quote(value) else value.toString()
             val result=sourceCall(context,prefs.proxy){s,r->
-                if(disabled) s.setPluginOption(source,key,encoded,r) else s.setSourceOption(source,key,encoded,r)
+                (if(disabled) s.setPluginOption(source,key,encoded,r) else s.setSourceOption(source,key,encoded,r))
+                    .also { HomeSnapshots.invalidate(context, source) }
             }
             onSourceChanged()
             options=JSONObject(result)
@@ -73,7 +74,7 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
         confirmManaged=false
         perform {
             try {
-                sourceCall(context,prefs.proxy){s,r->s.setManagedAccount(source,enabled,r)}
+                sourceCall(context,prefs.proxy){s,r->s.setManagedAccount(source,enabled,r); HomeSnapshots.invalidate(context, source)}
                 onSourceChanged()
             }
             finally { refreshAccount() }
@@ -144,57 +145,61 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
             }
         }
         if(!disabled) manifest?.optJSONObject("account")?.let{account->
-            Text(prefs.tr("站点账号"),style=MaterialTheme.typography.titleMedium)
             val fields=account.optJSONArray("fields").objects()
             val signed=state?.loggedIn==true
-            if(signed){
-                Text(state?.name?.takeIf{it.isNotBlank()} ?: prefs.tr("已登录"))
-                OutlinedButton(enabled=!busy,onClick={perform{
-                    sourceCall(context,prefs.proxy){s,r->s.signOut(source,r)}
-                    onSourceChanged()
-                    state=null
-                    refreshAccount()
-                }}){Text(prefs.tr("退出"))}
-            }else if(managedActive){
-                Text(prefs.tr("专用账号尚未就绪。重试会继续使用已保存的账号，不会重复创建。"))
-                Button(enabled=!busy,onClick={changeManaged(true)}) {
-                    Text(prefs.tr(if(busy) "正在准备专用账号…" else "重试专用账号"))
-                }
-            }else if(fields.isNotEmpty() || account.optString("loginUrl").isNotBlank()){
-                val loginUrl=account.optString("loginUrl")
-                Text(prefs.tr("登录信息会发送给原站，登录会话会保存在本机。"))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if(loginUrl.isNotBlank()) ParkTool(prefs.tr("网页登录"), R.drawable.settings_network, !busy) {
-                        webLogin=true
-                        document=loginUrl
+            if (signed || managedActive || fields.isNotEmpty() || account.optString("loginUrl").isNotBlank()) {
+                SettingsGroup(prefs.tr("站点账号")) {
+                    SettingsInset {
+                        if(signed){
+                            Text(state?.name?.takeIf{it.isNotBlank()} ?: prefs.tr("已登录"))
+                            OutlinedButton(enabled=!busy,onClick={perform{
+                                sourceCall(context,prefs.proxy){s,r->s.signOut(source,r); HomeSnapshots.invalidate(context, source)}
+                                onSourceChanged()
+                                state=null
+                                refreshAccount()
+                            }}){Text(prefs.tr("退出"))}
+                        }else if(managedActive){
+                            Text(prefs.tr("专用账号尚未就绪。重试会继续使用已保存的账号，不会重复创建。"))
+                            Button(enabled=!busy,onClick={changeManaged(true)}) {
+                                Text(prefs.tr(if(busy) "正在准备专用账号…" else "重试专用账号"))
+                            }
+                        }else if(fields.isNotEmpty() || account.optString("loginUrl").isNotBlank()){
+                            val loginUrl=account.optString("loginUrl")
+                            Text(prefs.tr("登录信息会发送给原站，登录会话会保存在本机。"))
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if(loginUrl.isNotBlank()) ParkTool(prefs.tr("网页登录"), R.drawable.settings_network, !busy) {
+                                    webLogin=true
+                                    document=loginUrl
+                                }
+                                if(fields.isNotEmpty()) ParkTool(prefs.tr("登录"), R.drawable.nav_account, !busy) { signing = true }
+                            }
+                        }
                     }
-                    if(fields.isNotEmpty()) ParkTool(prefs.tr("登录"), R.drawable.nav_account, !busy) { signing = true }
                 }
             }
         }
         val specs=manifest?.optJSONArray("settings").objects()
         val values=options.optJSONObject("values") ?: JSONObject()
-        if(specs.isNotEmpty())Text(prefs.tr("站点设置"),style=MaterialTheme.typography.titleMedium)
-        for(spec in specs){
-            val key=spec.getString("key")
-            val title=label(spec.optString("label",key))
-            val value=values.opt(key) ?: spec.opt("default")
-            val managed=key=="managedAccount" && manifest?.optJSONObject("account")?.optBoolean("managedAccount")==true
-            val type=spec.optString("type","text")
-            if(type=="switch"){
-                ListItem(headlineContent={Text(title)},trailingContent={Switch(checked=value==true,enabled=!busy && (!managed || !disabled),onCheckedChange={
-                    if(!managed) save(key,it) else if(it) confirmManaged=true else changeManaged(false)
-                })})
-            }else{
-                val current=when{
-                    type=="password" || spec.optBoolean("secret")->if(key in options.optJSONArray("configured").strings()) "••••••" else prefs.tr("未设置")
-                    type=="select"->spec.settingChoices().find{it.opt("value")==value}?.optString("label")?.let(::label).orEmpty()
-                    else->value?.takeUnless{it==JSONObject.NULL}?.toString().orEmpty()
+        if (specs.isNotEmpty()) SettingsGroup(prefs.tr("站点设置")) {
+            specs.forEachIndexed { index, spec ->
+                if (index > 0) SettingsDivider()
+                val key=spec.getString("key")
+                val title=label(spec.optString("label",key))
+                val value=values.opt(key) ?: spec.opt("default")
+                val managed=key=="managedAccount" && manifest?.optJSONObject("account")?.optBoolean("managedAccount")==true
+                val type=spec.optString("type","text")
+                if(type=="switch"){
+                    SettingsSwitch(title, value == true, !busy && (!managed || !disabled)) {
+                        if(!managed) save(key,it) else if(it) confirmManaged=true else changeManaged(false)
+                    }
+                }else{
+                    val current=when{
+                        type=="password" || spec.optBoolean("secret")->if(key in options.optJSONArray("configured").strings()) "••••••" else prefs.tr("未设置")
+                        type=="select"->spec.settingChoices().find{it.opt("value")==value}?.optString("label")?.let(::label).orEmpty()
+                        else->value?.takeUnless{it==JSONObject.NULL}?.toString().orEmpty()
+                    }
+                    SettingAction(title, current.takeIf(String::isNotBlank), !busy) { edit = spec }
                 }
-                ListItem(headlineContent = { Text(title) },
-                    supportingContent = current.takeIf(String::isNotBlank)?.let { { Text(it) } },
-                    trailingContent = { SettingChevron() },
-                    modifier = Modifier.clickable(enabled = !busy) { edit = spec })
             }
         }
         PluginMaintenance(source,prefs,leave){retry++}
@@ -226,7 +231,7 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
         fun submit() {
             val submitted=input.toMap();input.clear();signing=false
             perform{
-                state=sourceCall(context,prefs.proxy){s,r->s.signIn(source,submitted,r)}
+                state=sourceCall(context,prefs.proxy){s,r->s.signIn(source,submitted,r).also { HomeSnapshots.invalidate(context, source) }}
                 if(state?.loggedIn==true)onSignedIn?.invoke()
             }
         }

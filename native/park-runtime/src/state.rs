@@ -60,7 +60,8 @@ impl SourceState {
         let dir = self.file.parent().ok_or(Error::Storage)?;
         let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|_| Error::Storage)?;
         let bytes = serde_json::to_vec(&next).map_err(|_| Error::Storage)?;
-        let sealed = park_storage::privacy::encode(&self.file, &bytes).map_err(|_| Error::Storage)?;
+        let sealed =
+            park_storage::privacy::encode(&self.file, &bytes).map_err(|_| Error::Storage)?;
         temp.write_all(&sealed).map_err(|_| Error::Storage)?;
         temp.flush()
             .and_then(|_| temp.as_file().sync_all())

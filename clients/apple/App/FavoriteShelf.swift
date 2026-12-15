@@ -4,7 +4,7 @@ import SwiftUI
 private extension View {
     @ViewBuilder func shelfSheetSize() -> some View {
         #if os(macOS)
-        self.frame(minWidth: 360, minHeight: 300)
+        self.frame(minWidth: 480, minHeight: 300)
         #else
         self
         #endif
@@ -311,87 +311,202 @@ private extension View {
     let tr: (String) -> String
     let details: (LibraryWork) -> Void
     let open: (LibraryWork, String) -> Void
+    var containerWidth: CGFloat = 390
     @State private var expanded: LibraryWorkID?
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.sizeCategory) private var textSize
 
     var body: some View {
         let textOnly = works.allSatisfy { $0.media == "novel" && (options.stats[$0.source + ":" + $0.workId]?.cover ?? "").isEmpty }
-        let count = options.display.gridColumns
-        let columns = textOnly ? [GridItem(.flexible())] : count == 0
-            ? [GridItem(.adaptive(minimum: 128))]
-            : Array(repeating: GridItem(.flexible(minimum: 30), alignment: .topLeading), count: count)
+        let columns = textOnly
+            ? [GridItem(.flexible())]
+            : ParkAspect.gridColumns(
+                for: containerWidth,
+                aspect: ParkAspect.portrait,
+                accessibility: textSize.isAccessibilityCategory,
+                fixed: options.display.gridColumns
+            )
         if options.grid {
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 12) { entries }
+            LazyVGrid(columns: columns, alignment: .leading, spacing: ParkGap.l) { entries }
+                .padding(.horizontal, ParkGap.page)
         } else {
-            entries
+            LazyVStack(alignment: .leading, spacing: 0) { entries }
+                .padding(.horizontal, ParkGap.page)
         }
     }
 
     private var entries: some View {
         ForEach(works, id: \.libraryID) { work in
-                let info = options.stats[work.source + ":" + work.workId]
-                let selected = options.selected.contains(work.libraryID)
-                let localOnly = work.source == "local" || work.media == "bundle"
-                let canOpenLocal = work.downloaded && !work.invalidDownload && !work.chapters.isEmpty
-                VStack(alignment: .leading, spacing: 4) {
-                    Button {
-                        if options.selecting {
-                            options.setSelected(work.libraryID, to: !selected)
-                        } else if localOnly {
-                            expanded = expanded == work.libraryID ? nil : work.libraryID
-                        } else { details(work) }
-                    } label: {
-                        if options.grid {
-                            VStack(alignment: .leading, spacing: 4) {
-                                if let cover = info?.cover, !cover.isEmpty {
-                                    ShelfCover(session: session, source: work.source, address: cover)
-                                }
-                                title(work, selected: selected)
-                            }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                        } else {
-                            HStack {
-                                if let cover = info?.cover, !cover.isEmpty {
-                                    ShelfCover(session: session, source: work.source, address: cover)
-                                        .frame(width: 44, height: 56)
-                                }
-                                title(work, selected: selected)
-                            }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                        }
-                    }.buttonStyle(.borderless).accessibilityLabel(Text(work.title))
-                        .accessibilityAddTraits(selected ? [.isSelected] : [])
-                        .disabled(!options.selecting && localOnly && !canOpenLocal)
-                    if options.display.badgeSource { Text(work.source).font(.caption) }
-                    if options.display.badgeUnread, let info, !info.oneShot, info.unread > 0 {
-                        Text(tr("未读") + " " + String(info.unread)).font(.caption)
+            let info = options.stats[work.source + ":" + work.workId]
+            let selected = options.selected.contains(work.libraryID)
+            let localOnly = work.source == "local" || work.media == "bundle"
+            let canOpenLocal = work.downloaded && !work.invalidDownload && !work.chapters.isEmpty
+            let placeholder = ParkAspect.placeholderSymbol(mediaType: work.media, category: work.contentDomain)
+            VStack(alignment: .leading, spacing: 6) {
+                Button {
+                    if options.selecting {
+                        ParkHaptics.selection()
+                        options.setSelected(work.libraryID, to: !selected)
+                    } else if localOnly {
+                        expanded = expanded == work.libraryID ? nil : work.libraryID
+                    } else {
+                        details(work)
                     }
-                    if options.display.badgeDownloaded, info?.downloaded == true { Text(tr("已下载")).font(.caption) }
-                    if !options.selecting, canOpenLocal {
-                        if !localOnly {
-                            Button(tr(expanded == work.libraryID ? "收起" : "下载的章节")) {
-                                expanded = expanded == work.libraryID ? nil : work.libraryID
-                            }.buttonStyle(.borderless)
-                        }
-                        if expanded == work.libraryID {
-                            ForEach(work.chapters, id: \.id) { chapter in
-                                Button(chapter.title) { open(work, chapter.id) }.buttonStyle(.borderless)
+                } label: {
+                    if options.grid {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ZStack(alignment: .topLeading) {
+                                ParkCoverImage(
+                                    session: session,
+                                    source: work.source,
+                                    address: info?.cover ?? "",
+                                    aspect: ParkAspect.portrait,
+                                    placeholder: placeholder
+                                )
+                                if options.selecting {
+                                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                        .font(.title3)
+                                        .foregroundColor(selected ? .accentColor : .white)
+                                        .padding(6)
+                                        .background(Circle().fill(ParkPalette.scrim))
+                                        .padding(6)
+                                }
+                                if options.display.badgeUnread, let info, !info.oneShot, info.unread > 0 {
+                                    HStack {
+                                        Spacer()
+                                        Text(String(info.unread))
+                                            .font(.caption2.weight(.semibold).monospacedDigit())
+                                            .foregroundColor(.white)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Capsule().fill(Color.accentColor))
+                                            .padding(6)
+                                    }
+                                }
+                            }
+                            Text(work.title)
+                                .font(.system(.subheadline, design: .serif).weight(.medium))
+                                .foregroundColor(ParkPalette.onSurface(scheme))
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, minHeight: 36, alignment: .topLeading)
+                            HStack(spacing: 4) {
+                                if options.display.badgeSource {
+                                    Text(work.source)
+                                        .font(.caption2)
+                                        .foregroundColor(ParkPalette.onSurfaceVariant(scheme))
+                                        .lineLimit(1)
+                                }
+                                if options.display.badgeDownloaded, info?.downloaded == true {
+                                    Image(systemName: "arrow.down.circle.fill")
+                                        .font(.caption2)
+                                        .foregroundColor(.accentColor)
+                                }
                             }
                         }
-                    }
-                }.accessibilityElement(children: .contain)
-                    .contextMenu {
-                        Toggle(isOn: Binding(get: { options.selected.contains(work.libraryID) },
-                                             set: { options.setSelected(work.libraryID, to: $0) })) {
-                            Label(work.title, systemImage: "checkmark.circle")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    } else {
+                        HStack(alignment: .center, spacing: ParkGap.m) {
+                            if options.selecting {
+                                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                    .foregroundColor(selected ? .accentColor : ParkPalette.onSurfaceVariant(scheme))
+                            }
+                            ParkCoverImage(
+                                session: session,
+                                source: work.source,
+                                address: info?.cover ?? "",
+                                aspect: ParkAspect.portrait,
+                                placeholder: placeholder,
+                                maxDecodeSize: 240,
+                                cornerRadius: 8
+                            )
+                            .frame(width: 46, height: 64)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(work.title)
+                                    .font(.system(.body, design: .serif).weight(.medium))
+                                    .foregroundColor(ParkPalette.onSurface(scheme))
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                HStack(spacing: 6) {
+                                    if options.display.badgeSource {
+                                        Text(work.source)
+                                            .font(.caption)
+                                            .foregroundColor(ParkPalette.onSurfaceVariant(scheme))
+                                    }
+                                    if !work.categoryNames.isEmpty {
+                                        Text(work.categoryNames.prefix(2).joined(separator: " · "))
+                                            .font(.caption)
+                                            .foregroundColor(ParkPalette.onSurfaceVariant(scheme))
+                                            .lineLimit(1)
+                                    }
+                                    if options.display.badgeDownloaded, info?.downloaded == true {
+                                        Text(tr("已下载"))
+                                            .font(.caption2.weight(.medium))
+                                            .foregroundColor(.accentColor)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+                                    }
+                                }
+                            }
+                            Spacer(minLength: 0)
+                            if options.display.badgeUnread, let info, !info.oneShot, info.unread > 0 {
+                                Text(String(info.unread))
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(Capsule().fill(Color.accentColor))
+                            }
                         }
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    .accessibilityAction(named: Text(tr("批量选择") + " · " + work.title)) {
-                        options.setSelected(work.libraryID, to: !options.selected.contains(work.libraryID))
-                    }
-        }
-    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(work.title))
+                .accessibilityAddTraits(selected ? [.isSelected] : [])
+                .disabled(!options.selecting && localOnly && !canOpenLocal)
 
-    @ViewBuilder private func title(_ work: LibraryWork, selected: Bool) -> some View {
-        if options.selecting { Label(work.title, systemImage: selected ? "checkmark.circle.fill" : "circle") }
-        else { Text(work.title) }
+                if !options.selecting, canOpenLocal {
+                    if !localOnly {
+                        Button(tr(expanded == work.libraryID ? "收起" : "下载的章节")) {
+                            expanded = expanded == work.libraryID ? nil : work.libraryID
+                        }
+                        .font(.caption)
+                        .foregroundColor(.accentColor)
+                        .buttonStyle(.plain)
+                    }
+                    if expanded == work.libraryID {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(work.chapters, id: \.id) { chapter in
+                                Button(chapter.title) { open(work, chapter.id) }
+                                    .font(.footnote)
+                                    .foregroundColor(ParkPalette.onSurface(scheme))
+                                    .buttonStyle(.plain)
+                                    .padding(.vertical, 3)
+                            }
+                        }
+                        .padding(.leading, options.grid ? 0 : 58)
+                    }
+                }
+                if !options.grid {
+                    Divider().background(ParkPalette.outlineVariant(scheme))
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .contextMenu {
+                Toggle(isOn: Binding(get: { options.selected.contains(work.libraryID) },
+                                     set: { options.setSelected(work.libraryID, to: $0) })) {
+                    Label(work.title, systemImage: "checkmark.circle")
+                }
+            }
+            .accessibilityAction(named: Text(tr("批量选择") + " · " + work.title)) {
+                options.setSelected(work.libraryID, to: !options.selected.contains(work.libraryID))
+            }
+        }
     }
 }
 
@@ -412,26 +527,75 @@ enum DownloadTileAction: Equatable {
     let session: ProgressSession
     let work: LibraryWork
     let allowRemote: Bool
+    var aspect: CGFloat = ParkAspect.portrait
+    @Environment(\.blurCovers) private var globalBlur
+    @Environment(\.colorScheme) private var scheme
     @State private var descriptor: (String, Bool)?
+    @State private var offlinePixels: CGImage?
+
+    private var placeholder: String {
+        ParkAspect.placeholderSymbol(mediaType: work.media, category: work.contentDomain)
+    }
 
     var body: some View {
         Group {
-            if allowRemote, let descriptor {
-                ShelfCover(session: session, source: work.source, address: descriptor.0)
-                    .blur(radius: descriptor.1 ? 14 : 0)
+            if let offlinePixels {
+                Color.clear
+                    .aspectRatio(aspect, contentMode: .fit)
+                    .overlay {
+                        ZStack {
+                            ParkPalette.surfaceHigh(scheme)
+                            Image(decorative: offlinePixels, scale: 1)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .blur(radius: globalBlur ? 14 : 0)
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: ParkRadii.small, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: ParkRadii.small, style: .continuous)
+                            .stroke(ParkPalette.outlineVariant(scheme), lineWidth: 0.5)
+                    )
+            } else if allowRemote, let descriptor {
+                ParkCoverImage(
+                    session: session,
+                    source: work.source,
+                    address: descriptor.0,
+                    aspect: aspect,
+                    placeholder: placeholder,
+                    coverBlurred: descriptor.1,
+                    maxDecodeSize: 360
+                )
             } else {
-                Image(systemName: "arrow.down.doc").font(.title2).foregroundColor(.secondary)
+                ParkCoverImage(
+                    session: session,
+                    source: work.source,
+                    address: "",
+                    aspect: aspect,
+                    placeholder: placeholder
+                )
             }
-        }.accessibilityHidden(true)
-         .task(id: allowRemote) {
-             descriptor = nil
-             guard allowRemote else { return }
-             do {
-                 let value = try await session.downloadCoverDescriptor(work)
-                 try Task.checkCancellation()
-                 descriptor = value
-             } catch { }
-         }
+        }
+        .accessibilityHidden(true)
+        .task(id: "\(work.source)|\(work.workId)|\(allowRemote)|\(work.chapters.count)") {
+            descriptor = nil
+            offlinePixels = nil
+            if work.downloaded && !work.invalidDownload && work.media == "comic" {
+                if let asset = try? await session.offlineCoverAsset(work),
+                   let decoded = try? await decodedPage(asset, maxSize: 360) {
+                    if !Task.isCancelled {
+                        offlinePixels = decoded
+                        return
+                    }
+                }
+            }
+            guard allowRemote else { return }
+            do {
+                let value = try await session.downloadCoverDescriptor(work)
+                try Task.checkCancellation()
+                descriptor = value
+            } catch { }
+        }
     }
 }
 
@@ -452,6 +616,7 @@ enum DownloadTileAction: Equatable {
 
     private func select() {
         guard !selection.selecting else { return }
+        ParkHaptics.selection()
         selection.selected = [work.libraryID]
         selection.selecting = true
     }
@@ -461,26 +626,17 @@ enum DownloadTileAction: Equatable {
     let session: ProgressSession
     let source: String
     let address: String
-    var placeholder = "book.closed"
-    @Environment(\.blurCovers) private var blurCovers
-    @State private var pixels: CGImage?
+    var placeholder = "book"
+    var aspect: CGFloat = ParkAspect.portrait
 
     var body: some View {
-        Group {
-            if let pixels {
-                Image(decorative: pixels, scale: 1).resizable().scaledToFit().blur(radius: blurCovers ? 14 : 0)
-            } else { Image(systemName: placeholder).foregroundColor(.secondary) }
-        }.frame(maxWidth: .infinity, maxHeight: 150).accessibilityHidden(true)
-            .task(id: address) {
-                pixels = nil
-                guard !address.isEmpty, let library = InstalledSources.library else { return }
-                do {
-                    let asset = try await session.siteImage(library, site: source, address: address)
-                    let image = try await decodedPage(asset, maxSize: 360)
-                    try Task.checkCancellation()
-                    pixels = image
-                } catch { }
-            }
+        ParkCoverImage(
+            session: session,
+            source: source,
+            address: address,
+            aspect: aspect,
+            placeholder: placeholder
+        )
     }
 }
 
@@ -503,11 +659,15 @@ enum DownloadTileAction: Equatable {
     let incognito: Bool
     let tr: (String) -> String
     let manageCategories: () -> Void
+    var openUpdates: (() -> Void)? = nil
+    var openPlaylists: (() -> Void)? = nil
+    var openSubscriptions: (() -> Void)? = nil
+    var locale: String = "en"
+    @Environment(\.colorScheme) private var scheme
     @State private var panel: Panel?
     @State private var draft = ShelfPreferences()
     @State private var searchDraft = ""
     @State private var categoryDraft: Int64?
-    @State private var searching = false
     @State private var removing = false
     @State private var working = false
     @State private var failed = false
@@ -515,46 +675,184 @@ enum DownloadTileAction: Equatable {
     @State private var outcome = ""
 
     private var targets: [LibraryWork] { visible.filter { options.selected.contains($0.libraryID) } }
+    private var hasActiveFilters: Bool {
+        options.display.libraryFilterKind != "all"
+            || !options.display.libraryFilterSources.isEmpty
+            || options.display.libraryFilterUnread
+            || options.display.libraryFilterDownloaded
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: ParkGap.s) {
             if options.failed {
-                action("重试") { Task { await options.refresh(session) } }
+                HStack {
+                    Text(tr("加载失败")).font(.footnote).foregroundColor(ParkPalette.onSurfaceVariant(scheme))
+                    Spacer()
+                    Button(tr("重试")) { Task { await options.refresh(session) } }
+                }
+                .padding(.horizontal, ParkGap.page)
             }
             if options.selecting {
-                action("取消选择") { options.finishSelection() }
-                action("分类") { name = ""; panel = .categories }.disabled(targets.isEmpty)
-                action("迁移到其他站点") {
-                    let selection = targets
-                    if !selection.isEmpty { panel = .migration(selection) }
-                }.disabled(targets.isEmpty)
-                action("标为已读") { apply(.markRead) }.disabled(targets.isEmpty)
-                action("取消收藏") { removing = true }.disabled(targets.isEmpty)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: ParkGap.s) {
+                        ParkFilterPill(label: tr("取消选择"), selected: false, icon: "xmark") {
+                            options.finishSelection()
+                        }
+                        ParkFilterPill(label: tr("分类"), selected: false, icon: "folder") {
+                            name = ""; panel = .categories
+                        }
+                        .disabled(targets.isEmpty)
+                        ParkFilterPill(label: tr("迁移到其他站点"), selected: false, icon: "arrow.right.arrow.left") {
+                            let selection = targets
+                            if !selection.isEmpty { panel = .migration(selection) }
+                        }
+                        .disabled(targets.isEmpty)
+                        ParkFilterPill(label: tr("标为已读"), selected: false, icon: "checkmark.circle") {
+                            apply(.markRead)
+                        }
+                        .disabled(targets.isEmpty)
+                        Button {
+                            removing = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "trash").font(.caption)
+                                Text(tr("取消收藏")).font(.subheadline.weight(.medium))
+                            }
+                            .foregroundColor(.red)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 34)
+                            .background(Capsule().fill(Color.red.opacity(0.14)))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(targets.isEmpty)
+                    }
+                    .padding(.horizontal, ParkGap.page)
+                }
             } else {
-                if searching || !options.term.isEmpty {
-                    HStack {
-                        TextField(tr("搜索"), text: $options.term).textFieldStyle(.roundedBorder)
+                HStack(spacing: ParkGap.s) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.footnote)
+                            .foregroundColor(ParkPalette.onSurfaceVariant(scheme))
+                        TextField(tr("搜索"), text: $options.term)
+                            .textFieldStyle(.plain)
                             .accessibilityIdentifier("shelf-search")
-                        Button(tr("取消")) { options.term = ""; searching = false }
+                        if !options.term.isEmpty {
+                            Button {
+                                options.term = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundColor(ParkPalette.onSurfaceVariant(scheme))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(tr("清空"))
+                        }
                     }
-                } else { action("搜索") { searching = true } }
-                action(options.grid ? "切换为列表" : "切换为网格") {
-                    let next = !options.grid
-                    working = true
-                    Task {
-                        defer { working = false }
-                        do { try await session.setShelfGrid(next); options.grid = next; failed = false }
-                        catch { failed = true }
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 36)
+                    .background(Capsule().fill(ParkPalette.surfaceHigh(scheme)))
+
+                    Button {
+                        let next = !options.grid
+                        ParkHaptics.selection()
+                        working = true
+                        Task {
+                            defer { working = false }
+                            do { try await session.setShelfGrid(next); options.grid = next; failed = false }
+                            catch { failed = true }
+                        }
+                    } label: {
+                        Image(systemName: options.grid ? "list.bullet" : "square.grid.2x2")
+                            .font(.subheadline)
+                            .foregroundColor(ParkPalette.onSurface(scheme))
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(ParkPalette.surfaceHigh(scheme)))
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(tr(options.grid ? "切换为列表" : "切换为网格"))
+
+                    Button {
+                        draft = options.display; searchDraft = options.term; categoryDraft = options.category
+                        failed = false; panel = .filters
+                    } label: {
+                        Image(systemName: hasActiveFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                            .font(.subheadline)
+                            .foregroundColor(hasActiveFilters ? .accentColor : ParkPalette.onSurface(scheme))
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(hasActiveFilters ? Color.accentColor.opacity(0.15) : ParkPalette.surfaceHigh(scheme)))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(tr("筛选与排序"))
+
+                    Menu {
+                        Button { options.selecting = true } label: {
+                            Label(tr("批量选择"), systemImage: "checkmark.circle")
+                        }
+                        Button { manageCategories() } label: {
+                            Label(tr("管理分类"), systemImage: "folder.badge.gearshape")
+                        }
+                        if let openUpdates {
+                            Button { openUpdates() } label: {
+                                Label(tr("书库更新"), systemImage: "arrow.triangle.2.circlepath")
+                            }
+                        }
+                        if let openPlaylists {
+                            Button { openPlaylists() } label: {
+                                Label(tr("播放列表"), systemImage: "play.square.stack")
+                            }
+                            .accessibilityIdentifier("saved-author-playlists")
+                        }
+                        if let openSubscriptions {
+                            Button { openSubscriptions() } label: {
+                                Label(tr("订阅更新"), systemImage: "bell")
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.subheadline)
+                            .foregroundColor(ParkPalette.onSurface(scheme))
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(ParkPalette.surfaceHigh(scheme)))
+                    }
+                    .accessibilityLabel(tr("更多"))
                 }
-                action("筛选与排序") {
-                    draft = options.display; searchDraft = options.term; categoryDraft = options.category
-                    failed = false; panel = .filters
+                .padding(.horizontal, ParkGap.page)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: ParkGap.s) {
+                        ParkFilterPill(label: tr("全部分类"), selected: options.category == nil) {
+                            options.category = nil
+                        }
+                        ForEach(options.categories, id: \.id) { cat in
+                            ParkFilterPill(label: cat.name, selected: options.category == cat.id) {
+                                options.category = cat.id
+                            }
+                        }
+                        if let library = InstalledSources.library {
+                            SiteFavoritesEntry(session: session, library: library, locale: locale,
+                                               incognito: incognito, tr: tr)
+                        }
+                        if let openUpdates {
+                            ParkFilterPill(label: tr("书库更新"), selected: false, icon: "sparkles") {
+                                openUpdates()
+                            }
+                        }
+                    }
+                    .padding(.horizontal, ParkGap.page)
                 }
-                action("批量选择") { options.selecting = true }
-                action("管理分类", manageCategories)
             }
-            if failed { Text(tr("保存失败，请重试")).foregroundColor(.secondary) }
-            if !outcome.isEmpty { Text(outcome) }
+            if failed {
+                Text(tr("保存失败，请重试"))
+                    .font(.caption)
+                    .foregroundColor(.red)
+                    .padding(.horizontal, ParkGap.page)
+            }
+            if !outcome.isEmpty {
+                Text(outcome)
+                    .font(.caption)
+                    .foregroundColor(ParkPalette.onSurfaceVariant(scheme))
+                    .padding(.horizontal, ParkGap.page)
+            }
         }
         .disabled(working)
         .sheet(item: $panel) { sheet in
@@ -574,13 +872,6 @@ enum DownloadTileAction: Equatable {
             Button(tr("取消"), role: .cancel) {}
             Button(tr("取消收藏"), role: .destructive) { apply(.remove) }
         }
-    }
-
-    private func action(_ key: String, _ perform: @escaping () -> Void) -> some View {
-        Button(action: perform) {
-            Text(tr(key)).frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 6).contentShape(Rectangle())
-        }.buttonStyle(.borderless)
     }
 
     private var filterPanel: some View {

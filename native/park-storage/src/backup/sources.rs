@@ -33,7 +33,10 @@ pub(crate) fn cookies_on_disk(root: &Path, key: &str) -> Result<Files> {
             .file_name()
             .into_string()
             .map_err(|_| Error::Invalid)?;
-        files.insert(format!("ie0_ps1/{name}"), crate::privacy::read_text(&entry.path())?);
+        files.insert(
+            format!("ie0_ps1/{name}"),
+            crate::privacy::read_text(&entry.path())?,
+        );
     }
     cookies::repair_index(&mut files).map_err(|_| Error::Invalid)?;
     Ok(files)
@@ -94,7 +97,10 @@ pub(super) fn snapshot(root: &Path, credentials: bool) -> Result<Value> {
     let mut cookies = Object::new();
     for key in keys {
         let mut state = object(read_json(&root.join(format!("source_state_{key}.json")))?)?;
-        settings.insert(key.clone(), scoped_options(object(state.remove("settings"))?, credentials).into());
+        settings.insert(
+            key.clone(),
+            scoped_options(object(state.remove("settings"))?, credentials).into(),
+        );
         if !registered.contains(&key) {
             if let Some(meta) = state.remove("restoreMetadata") {
                 if meta["key"] != key {

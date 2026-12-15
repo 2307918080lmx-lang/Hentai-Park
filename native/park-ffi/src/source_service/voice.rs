@@ -24,7 +24,14 @@ fn parse(bytes: &[u8], format: &str) -> Result<Vec<VoiceCue>> {
         .collect())
 }
 impl SourceService {
-    fn read_voice_attachment(&self, source: String, work: String, node: String, request: Arc<Request>, subtitles: bool) -> Result<(Vec<u8>, String)> {
+    fn read_voice_attachment(
+        &self,
+        source: String,
+        work: String,
+        node: String,
+        request: Arc<Request>,
+        subtitles: bool,
+    ) -> Result<(Vec<u8>, String)> {
         let (manifest, result) = self.catalog.invoke(
             &source,
             "voiceResource",
@@ -69,7 +76,13 @@ impl SourceService {
         parse(&bytes, &format)
     }
 
-    pub fn voice_attachment(&self, source: String, work: String, node: String, request: Arc<Request>) -> Result<Vec<u8>> {
+    pub fn voice_attachment(
+        &self,
+        source: String,
+        work: String,
+        node: String,
+        request: Arc<Request>,
+    ) -> Result<Vec<u8>> {
         let (bytes, _) = self.read_voice_attachment(source, work, node, request, false)?;
         Ok(bytes)
     }

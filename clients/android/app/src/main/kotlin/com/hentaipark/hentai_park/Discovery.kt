@@ -89,7 +89,7 @@ private val LocalDetailActions = compositionLocalOf<MutableState<DetailToolbar?>
 internal fun DetailBarActions(title: String? = null, content: @Composable () -> Unit) {
     val slot = LocalDetailActions.current
     if (slot == null) {
-        Row(Modifier.fillMaxWidth().padding(start = if (title == null) 0.dp else ParkGap.page),
+        Row(Modifier.fillMaxWidth().padding(start = if (title == null) 0.dp else ParkGap.page, end = ParkGap.iconEdge),
             horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
             if (title != null) ParkBarTitle(title)
             content()
@@ -163,7 +163,7 @@ internal fun Discovery(store: ProgressStore, prefs: ReaderPreferences, initialSo
     val toolbarActions = remember { mutableStateOf<DetailToolbar?>(null) }
     CompositionLocalProvider(LocalReaderToolbar provides changeToolbar, LocalDetailActions provides toolbarActions.takeUnless { readerToolbar }) {
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
-        if(!readerToolbar)Row(Modifier.fillMaxWidth(), verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+        if(!readerToolbar)Row(Modifier.fillMaxWidth().padding(horizontal = ParkGap.iconEdge), verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
             ParkBackButton(prefs) { if (dispatcher != null) dispatcher.onBackPressed() else up() }
             val toolbar = toolbarActions.value
             if (toolbar?.title != null) ParkBarTitle(toolbar.title)
@@ -243,7 +243,7 @@ internal fun Discovery(store: ProgressStore, prefs: ReaderPreferences, initialSo
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = ParkGap.page)
+                .pageGutter()
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
         ) {
@@ -264,7 +264,7 @@ internal fun Discovery(store: ProgressStore, prefs: ReaderPreferences, initialSo
         var saveFailure by remember { mutableStateOf(false) }
         var opening by remember { mutableStateOf(false) }
         val navScope = rememberCoroutineScope()
-        if (saveFailure) Text(prefs.tr("保存失败，请重试"), Modifier.padding(horizontal = 12.dp))
+        if (saveFailure) Text(prefs.tr("保存失败，请重试"), Modifier.padding(horizontal = ParkGap.page))
         LazyColumn(state=directoryList) {
             (domains + ordinary.keys.filterNot { it in domains }).forEach { category ->
                 val rows = ordinary[category].orEmpty()
@@ -878,8 +878,9 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .pageGutter()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = ParkGap.page, vertical = 2.dp),
+                .padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
         ) {
@@ -893,8 +894,8 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = ParkGap.page),
+                .pageGutter()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
         ) {
             SettingChoice(prefs.tr("类型"),voiceForm,mapOf("all" to "全部","audioOnly" to "纯音频","videoOnly" to "带视频","mixed" to "音画混合","unknown" to "未标注").mapValues { prefs.tr(it.value) },true){voiceForm=it}
@@ -1002,13 +1003,11 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
                                     prefs = prefs,
                                     aspect = gridAspect,
                                     origin = origin,
-                                    progress = progress.fraction(source, row),
                                     favorite = progress.isFavorite(source, workId),
                                     sourceBlurred = row.optBoolean("coverBlurred"),
                                     live = !authorGrid && live,
                                     duration = duration,
                                     badge = badge,
-                                    overlayTitle = false,
                                 )
                                 if (authorGrid) {
                                     Spacer(Modifier.height(6.dp))
@@ -1105,11 +1104,8 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
                             val thumbModifier = Modifier.width(if (aspect > 1f) 96.dp else 64.dp).aspectRatio(aspect)
                                 .clip(RoundedCornerShape(8.dp))
                                 .border(coverBorderStroke(MaterialTheme.colorScheme), RoundedCornerShape(8.dp))
-                            Box(thumbModifier) {
-                                OnlinePicture(images, url, item.optString("title"), prefs, cover = true,
-                                    sourceBlurred = item.optBoolean("coverBlurred"), modifier = Modifier.fillMaxSize())
-                                if (!live) WorkCardProgressBar(progress.fraction(source, item), Modifier.align(Alignment.BottomCenter))
-                            }
+                            OnlinePicture(images, url, item.optString("title"), prefs, cover = true,
+                                sourceBlurred = item.optBoolean("coverBlurred"), modifier = thumbModifier)
                         }
                     },
                     modifier=Modifier.combinedClickable(enabled=allowed, onClick=open, onLongClick={ workMenu=item }))

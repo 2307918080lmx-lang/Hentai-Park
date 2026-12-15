@@ -21,6 +21,7 @@ import './refactor-ux.css';
 import appIcon from './app-icon.png';
 import { allPages, api, request, subscribeEvents, type Session } from './api.js';
 import {
+  AppNavigate,
   CategoryCatalog,
   type LibraryCategory,
   KeepAliveView,
@@ -38,6 +39,7 @@ import { configureCoverCache } from './cover-image.js';
 import { DesktopBack, DesktopScrollTop } from './desktop-navigation.js';
 import { languageNames, pluginText, setLanguage, t, useLanguage } from './i18n.js';
 import {
+  consumeBackDismissForNavigation,
   downloadKey,
   recordInternalPush,
   resolveThemePreference,
@@ -114,8 +116,11 @@ function SessionGate() {
     };
   }, [session?.authenticated, session?.locked, check]);
 
+  const priorSession = useRef<string | undefined>(undefined);
   useEffect(() => {
-    clearBrowseSessions();
+    if (!session) return;
+    if (!session.authenticated || (priorSession.current && priorSession.current !== session.sessionId)) clearBrowseSessions();
+    priorSession.current = session.sessionId;
   }, [session?.sessionId, session?.authenticated]);
 
   const refresh = useCallback(() => {
@@ -403,7 +408,7 @@ function WebOnboarding({ initial, session, onComplete }: { initial: Record<strin
 function App({ mode: _mode }: { mode: Session['mode'] }) {
   const language = useLanguage();
   const preferences = usePreferences();
-  const sourceNameVersion = useServerVersion(['plugin.installed']);
+  const sourceNameVersion = useServerVersion(['plugin.installed','account.updated','sync.required']);
   const sourceNameState = useAsync(() => allPages(api.sources), [], undefined, { refreshKey: sourceNameVersion });
   const sourceNames = Object.fromEntries(
     (sourceNameState.data ?? []).map((item) => [
@@ -462,6 +467,17 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
 
   const [syncError, setSyncError] = useState('');
   const [notice, setNotice] = useState('');
+  const browserNotice = useRef('');
+
+  useEffect(() => {
+    if (!notice || notice === browserNotice.current || shared.incognito || !shared.notificationsEnabled) return;
+    browserNotice.current = notice;
+    // Never request permission from a background event.  A user who already
+    // granted browser notifications receives only a generic message, so work
+    // titles and source names cannot leak to a lock screen.
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    try { new Notification('HentaiPark', { body: t('订阅有新内容'), tag: 'hentai-park-subscriptions' }); } catch { /* browser denied the optional API */ }
+  }, [notice, shared.incognito, shared.notificationsEnabled]);
 
   useEffect(() => {
     const handler = (event: Event) => setSyncError(String((event as CustomEvent).detail ?? t('同步失败')));
@@ -486,8 +502,14 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
 
   const currentPath = location.split('?')[0]!.split('#')[0]!;
   const isConsuming = /^\/(?:read|watch)\//.test(currentPath);
+  const isKeepAliveRoot =
+    currentPath === '/' ||
+    currentPath === '/discover' ||
+    currentPath === '/library' ||
+    currentPath === '/downloads' ||
+    currentPath === '/settings';
 
-  useScrollRestoration(location, shared.incognito, !isConsuming);
+  useScrollRestoration(location, shared.incognito, !isConsuming && !isKeepAliveRoot);
   usePageLifecycle(
     useCallback((visible: boolean) => window.dispatchEvent(new CustomEvent('hp:page-visibility', { detail: { visible } })), []),
   );
@@ -556,14 +578,27 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
                 return [key, { key, status: item.status, updatedAt: Date.parse(item.updatedAt ?? '') || 0 }];
               }),
             ),
-            progress: Object.fromEntries(
-              history.map((item) => [
-                item.chapterId
-                  ? chapterIdentityKey({ source: item.source, workId: item.workId, chapterId: item.chapterId })
-                  : workIdentityKey({ source: item.source, id: item.workId }),
-                { position: item.position ?? 0, page: item.page ?? undefined, updatedAt: Date.parse(item.updatedAt ?? '') || 0 },
-              ]),
-            ),
+            progress: (() => {
+              const map: Record<string, { position: number; duration?: number; page?: number; pageCount?: number; updatedAt: number }> = {};
+              for (const item of history) {
+                const entry = {
+                  position: item.position ?? 0,
+                  duration: item.duration ?? undefined,
+                  page: item.page ?? undefined,
+                  pageCount: item.pageCount ?? undefined,
+                  updatedAt: Date.parse(item.updatedAt ?? '') || 0,
+                };
+                const workKey = workIdentityKey({ source: item.source, id: item.workId });
+                if (item.chapterId) {
+                  map[chapterIdentityKey({ source: item.source, workId: item.workId, chapterId: item.chapterId })] = entry;
+                }
+                const prevWork = map[workKey];
+                if (!prevWork || entry.updatedAt >= prevWork.updatedAt) {
+                  map[workKey] = entry;
+                }
+              }
+              return map;
+            })(),
             incognito: settings.settings.incognito === true,
             notificationsEnabled: settings.settings.notificationsEnabled === true,
             blockedWords: Array.isArray(settings.settings.blockedWords)
@@ -681,7 +716,7 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
   const navigate = useCallback((to: string, replace = false) => {
     if (to === currentRoute()) return;
     if (!window.dispatchEvent(new CustomEvent('hp:before-navigate', { cancelable: true }))) return;
-    if (window.history.state?.hpDismissId) {
+    if (consumeBackDismissForNavigation(replace)) {
       // 弹层已经占了一次历史记录。进入目标后，后退应直接抵达打开弹层的页面。
       window.history.replaceState({ hpFrom: currentRoute() }, '', to);
     } else if (replace) {
@@ -705,10 +740,11 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
     !(window.location.pathname === '/settings' && new URLSearchParams(window.location.search).has('section'));
 
   return (
-    <PreferenceContext.Provider value={preferences.settings}>
-      <SourceCatalog.Provider value={sourceNameState}>
-        <SourceNames.Provider value={sourceNames}>
-          <CategoryCatalog.Provider value={categoryCatalog}>
+    <AppNavigate.Provider value={navigate}>
+      <PreferenceContext.Provider value={preferences.settings}>
+        <SourceCatalog.Provider value={sourceNameState}>
+          <SourceNames.Provider value={sourceNames}>
+            <CategoryCatalog.Provider value={categoryCatalog}>
             <div
               data-navigation-collapsed={navigationCollapsed}
               className={'app-shell' + (rootNavigation ? ' has-root-navigation' : '') + (isConsuming ? ' is-consuming' : '')}
@@ -875,8 +911,8 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
                   ) : null}
                   <div id="page-content" tabIndex={-1}>
                     <DesktopBack location={location} navigate={navigate} />
-                    <RouterSwitch location={location} navigate={navigate} />
-                    <DesktopScrollTop />
+                    <RouterSwitch location={location} navigate={navigate} incognito={shared.incognito} />
+                    <DesktopScrollTop location={location} />
                   </div>
                 </main>
               </div>
@@ -888,10 +924,11 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
                 />
               ) : null}
             </div>
-          </CategoryCatalog.Provider>
-        </SourceNames.Provider>
-      </SourceCatalog.Provider>
-    </PreferenceContext.Provider>
+            </CategoryCatalog.Provider>
+          </SourceNames.Provider>
+        </SourceCatalog.Provider>
+      </PreferenceContext.Provider>
+    </AppNavigate.Provider>
   );
 }
 
@@ -988,7 +1025,8 @@ function ConnectionNotice() {
 
 function GlobalStatus({ syncError, navigate }: { syncError: string; navigate: (to: string) => void }) {
   const shared = useSharedState();
-  const updates = useAsync(() => api.subscriptions({ limit: 1 }), []);
+  const subVersion = useServerVersion(['subscription.updated', 'subscription.contentSeen', 'backup.restored']);
+  const updates = useAsync(() => api.subscriptions({ limit: 1 }), [], undefined, { refreshKey: subVersion });
   const unread = Number(updates.data?.unreadCount ?? 0);
   const pending = Object.values(shared.downloads).filter((task) => !['completed', 'cancelled'].includes(task.status)).length;
   return (
@@ -1027,7 +1065,7 @@ function NavLink({ route, active, navigate }: { route: Route; active: boolean; n
       onClick={(event) => navigateClick(event, navigate, href)}
     >
       <span aria-hidden="true" className="nav-icon">
-        <NavigationIcon name={route.path === '/tavern' ? '/library' : route.path} />
+        <NavigationIcon name={route.path} />
       </span>
       <span className="nav-label">{t(route.label)}</span>
     </a>
@@ -1062,7 +1100,15 @@ function MobileNav({
   );
 }
 
-function RouterSwitch({ location, navigate }: { location: string; navigate: (to: string) => void }) {
+function RouterSwitch({
+  location,
+  navigate,
+  incognito,
+}: {
+  location: string;
+  navigate: (to: string, replace?: boolean) => void;
+  incognito?: boolean;
+}) {
   const [path, search] = location.split('#')[0]!.split('?');
   const params = new URLSearchParams(search?.split('#')[0]);
   const query = params.get('q') ?? '';
@@ -1093,12 +1139,12 @@ function RouterSwitch({ location, navigate }: { location: string; navigate: (to:
   return (
     <>
       {mountedRoots.discover ? (
-        <KeepAliveView active={isDiscoverRoot}>
+        <KeepAliveView active={isDiscoverRoot} storageKey="/discover" incognito={incognito}>
           <DiscoverPage navigate={navigate} />
         </KeepAliveView>
       ) : null}
       {mountedRoots.library ? (
-        <KeepAliveView active={isLibraryRoot}>
+        <KeepAliveView active={isLibraryRoot} storageKey="/library" incognito={incognito}>
           <LibraryPage
             navigate={navigate}
             view={params.get('view') === 'recent' ? 'recent' : 'favorites'}
@@ -1107,12 +1153,12 @@ function RouterSwitch({ location, navigate }: { location: string; navigate: (to:
         </KeepAliveView>
       ) : null}
       {mountedRoots.downloads ? (
-        <KeepAliveView active={isDownloadsRoot}>
+        <KeepAliveView active={isDownloadsRoot} storageKey="/downloads" incognito={incognito}>
           <DownloadsPage active={isDownloadsRoot} navigate={navigate} />
         </KeepAliveView>
       ) : null}
       {mountedRoots.settings ? (
-        <KeepAliveView active={isSettingsRoot}>
+        <KeepAliveView active={isSettingsRoot} storageKey="/settings" incognito={incognito}>
           <SettingsPage navigate={navigate} />
         </KeepAliveView>
       ) : null}

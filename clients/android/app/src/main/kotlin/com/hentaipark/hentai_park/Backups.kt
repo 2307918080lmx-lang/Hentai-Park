@@ -47,6 +47,7 @@ internal fun backupTimestamp() = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT
 internal fun StoragePathRow(prefs: ReaderPreferences, label: String, path: String) {
     val context = LocalContext.current
     ListItem(
+        colors = ListItemDefaults.colors(containerColor = settingsGroupColor()),
         headlineContent = { Text(prefs.tr(label)) },
         supportingContent = { SelectionContainer { Text(path) } },
         trailingContent = {
@@ -146,9 +147,10 @@ internal fun Backups(store: ProgressStore, prefs: ReaderPreferences, restored: (
         }
     }
     SettingsLayout(prefs, prefs.tr("备份与恢复"), back, notices = messages) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
-            item { Column {
-            FlowRow(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = ParkGap.page, vertical = ParkGap.s),
+            verticalArrangement = Arrangement.spacedBy(ParkGap.s)) {
+            item { Column(verticalArrangement = Arrangement.spacedBy(ParkGap.m)) {
+            FlowRow( horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ParkTool(prefs.tr("创建备份"), R.drawable.add_action, active == null) {
                     credentials = false
                     encrypted = true
@@ -160,16 +162,18 @@ internal fun Backups(store: ProgressStore, prefs: ReaderPreferences, restored: (
             }
             if (active!=null) LinearProgressIndicator(Modifier.fillMaxWidth())
             val intervals=mapOf(0 to "关闭",12 to "每 12 小时",24 to "每天",72 to "每 3 天",168 to "每周")
+            SettingsGroup(footer = prefs.tr("新自动备份使用本机密钥加密，仅可在本机恢复。")) {
             SettingChoice(prefs.tr("自动备份"), prefs.backupHours, intervals.mapValues { prefs.tr(it.value) }, enabled = true) {
                 scope.launch { if(runCatching { prefs.backupInterval(it) }.isFailure) error="保存失败，请重试" }
             }
+            SettingsDivider()
             SettingChoice(prefs.tr("保留份数"), prefs.backupKeep, listOf(1,2,3,5,10).associateWith { it.toString() }, enabled = true) {
                 scope.launch { if(runCatching { prefs.backupRetention(it) }.isFailure) error="保存失败，请重试" }
             }
-            Text(prefs.tr("新自动备份使用本机密钥加密，仅可在本机恢复。"), style=MaterialTheme.typography.bodySmall)
+            }
             if(prefs.backupFailed) Text(prefs.tr("导出失败，请重试"), Modifier.padding(horizontal = 16.dp),
                 color = MaterialTheme.colorScheme.error)
-            StoragePathRow(prefs,"备份目录",dir.absolutePath)
+            SettingsGroup { StoragePathRow(prefs,"备份目录",dir.absolutePath) }
             } }
             items(files,key={it.name}) { file ->
                 var menu by remember { mutableStateOf(false) }
@@ -349,7 +353,7 @@ private fun RestoredSourceReview(site: RestoredSource, prefs: ReaderPreferences,
     if(proposal!=null) {
         PluginReview(prefs,proposal,busy,error,next) {
             request {
-                sourceCall(context,prefs.proxy){s,r->s.confirmPlugin(proposal,AndroidRecoveryBrowser,r)}
+                sourceCall(context,prefs.proxy){s,r->s.applyPluginChange(context, proposal, r)}
                 prefs.displayOrder.clear()
                 next()
             }

@@ -367,7 +367,8 @@ pub fn publish(
         crate::recovery::atomic(root, INDEX, &serde_json::to_vec(rows)?).map_err(|_| Error::Invalid)
     };
     save(&rows)?;
-    temp.persist_noclobber(&published_file).map_err(|e| e.error)?;
+    temp.persist_noclobber(&published_file)
+        .map_err(|e| e.error)?;
     rows[i]["status"] = json!("done");
     rows[i]["bytes"] = json!(len);
     rows[i]["total"] = json!(len);

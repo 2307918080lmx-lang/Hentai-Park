@@ -1,12 +1,12 @@
 mod direct;
-mod read_retry;
 pub mod download;
+mod read_retry;
 mod video_source;
 pub use video_source::VideoSource;
 pub mod exports;
 pub mod hls;
-mod images;
 pub mod image_disk;
+mod images;
 mod loopback;
 pub use loopback::PlaybackRoute;
 mod remote_image;
@@ -37,8 +37,15 @@ pub trait BrowserFetcher: Send + Sync {
     ) -> std::result::Result<BrowserResponse, park_net::Error>;
 
     fn fetch_session(
-        &self, source: &str, session: &str, origin: &url::Url, domains: &[String], url: &url::Url,
-        headers: &[(String, String)], limit: usize, cancel: &tokio_util::sync::CancellationToken,
+        &self,
+        source: &str,
+        session: &str,
+        origin: &url::Url,
+        domains: &[String],
+        url: &url::Url,
+        headers: &[(String, String)],
+        limit: usize,
+        cancel: &tokio_util::sync::CancellationToken,
     ) -> std::result::Result<BrowserResponse, park_net::Error> {
         let _ = session;
         self.fetch(source, origin, domains, url, headers, limit, cancel)

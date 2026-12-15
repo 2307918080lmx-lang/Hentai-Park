@@ -130,7 +130,11 @@ impl SourceService {
     }
 
     pub(super) fn repository_resource(
-        &self, address: &str, official: bool, request: &Request, limit: usize,
+        &self,
+        address: &str,
+        official: bool,
+        request: &Request,
+        limit: usize,
     ) -> Result<Vec<u8>> {
         let url = Url::parse(address).map_err(|_| SourceFailure::Unsupported)?;
         if !park_net::public_https(&url) {
@@ -178,21 +182,46 @@ impl SourceService {
     pub fn plugin_registry(&self, request: Arc<Request>) -> Result<String> {
         Ok(self.catalog.management(&budget(&request))?.to_string())
     }
-    pub fn library_source_kinds(&self, keys: Vec<String>, request: Arc<Request>) -> Result<std::collections::HashMap<String, String>> {
+    pub fn library_source_kinds(
+        &self,
+        keys: Vec<String>,
+        request: Arc<Request>,
+    ) -> Result<std::collections::HashMap<String, String>> {
         Ok(self.catalog.library_source_kinds(&keys, budget(&request))?)
     }
     pub fn plugin_manifest(&self, key: String, request: Arc<Request>) -> Result<String> {
-        Ok(self.catalog.management_manifest(&key, budget(&request))?.to_string())
+        Ok(self
+            .catalog
+            .management_manifest(&key, budget(&request))?
+            .to_string())
     }
     pub fn plugin_description(&self, key: String, request: Arc<Request>) -> Result<String> {
         let manifest = self.catalog.management_manifest(&key, budget(&request))?;
-        Ok(serde_json::json!({"name":manifest["name"], "category":manifest["category"]}).to_string())
+        Ok(
+            serde_json::json!({"name":manifest["name"], "category":manifest["category"]})
+                .to_string(),
+        )
     }
-    pub fn clear_site_cookies(&self, key: String, browser: Box<dyn RecoveryBrowser>, request: Arc<Request>) -> Result<()> {
-        Ok(self.catalog.clear_site_cookies(&key, &Browser(browser.as_ref()), budget(&request))?)
+    pub fn clear_site_cookies(
+        &self,
+        key: String,
+        browser: Box<dyn RecoveryBrowser>,
+        request: Arc<Request>,
+    ) -> Result<()> {
+        Ok(self
+            .catalog
+            .clear_site_cookies(&key, &Browser(browser.as_ref()), budget(&request))?)
     }
-    pub fn move_plugin(&self, key: String, anchor: String, after: bool, request: Arc<Request>) -> Result<()> {
-        Ok(self.catalog.move_site(&key, &anchor, after, &budget(&request))?)
+    pub fn move_plugin(
+        &self,
+        key: String,
+        anchor: String,
+        after: bool,
+        request: Arc<Request>,
+    ) -> Result<()> {
+        Ok(self
+            .catalog
+            .move_site(&key, &anchor, after, &budget(&request))?)
     }
     pub fn reset_plugin_order(&self, bundled: Vec<String>, request: Arc<Request>) -> Result<()> {
         Ok(self.catalog.reset_order(&bundled, &budget(&request))?)
@@ -205,31 +234,54 @@ impl SourceService {
     ) -> Result<()> {
         Ok(self.catalog.set_enabled(&key, enabled, &budget(&request))?)
     }
-    pub fn edit_plugins(&self, keys: Vec<String>, action: String, category: Option<String>, request: Arc<Request>) -> Result<()> {
-        if category.as_ref().is_some_and(|key| !park_domain::settings::discovery_domains(&[], "all", "all").contains(key)) {
+    pub fn edit_plugins(
+        &self,
+        keys: Vec<String>,
+        action: String,
+        category: Option<String>,
+        request: Arc<Request>,
+    ) -> Result<()> {
+        if category.as_ref().is_some_and(|key| {
+            !park_domain::settings::discovery_domains(&[], "all", "all").contains(key)
+        }) {
             return Err(SourceFailure::Unsupported);
         }
-        Ok(self.catalog.edit_sites(&keys, &action, category.as_deref(), &budget(&request))?)
+        Ok(self
+            .catalog
+            .edit_sites(&keys, &action, category.as_deref(), &budget(&request))?)
     }
     pub fn plugin_repository(&self, address: String, request: Arc<Request>) -> Result<String> {
         let mut entries = self.repository_entries(&address, &request)?;
         let registry = self.catalog.management(&budget(&request))?;
         for entry in &mut entries {
-            if let Some(old) = registry["sources"].as_array().unwrap().iter()
-                .find(|row| row["key"] == entry["key"] && can_link_repository(row, entry)) {
+            if let Some(old) = registry["sources"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["key"] == entry["key"] && can_link_repository(row, entry))
+            {
                 entry["linkVersion"] = old["version"].clone();
             }
         }
         Ok(Value::Array(entries).to_string())
     }
 
-    pub fn link_plugin_repository(&self, address: String, keys: Vec<String>, request: Arc<Request>) -> Result<()> {
+    pub fn link_plugin_repository(
+        &self,
+        address: String,
+        keys: Vec<String>,
+        request: Arc<Request>,
+    ) -> Result<()> {
         let rows = self.repository_entries(&address, &request)?;
         let registry = self.catalog.management(&budget(&request))?;
         let mut expected = Vec::new();
         for key in keys {
-            let old = registry["sources"].as_array().unwrap().iter()
-                .find(|row| row["key"] == key).ok_or(SourceFailure::Unsupported)?;
+            let old = registry["sources"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["key"] == key)
+                .ok_or(SourceFailure::Unsupported)?;
             let mut candidates = rows.iter().filter(|row| row["key"] == key);
             let entry = candidates.next().ok_or(SourceFailure::Unsupported)?;
             if candidates.next().is_some() || !can_link_repository(old, entry) {
@@ -237,7 +289,9 @@ impl SourceService {
             }
             expected.push(old.clone());
         }
-        Ok(self.catalog.link_repository(&expected, &address, &budget(&request))?)
+        Ok(self
+            .catalog
+            .link_repository(&expected, &address, &budget(&request))?)
     }
 }
 impl SourceService {
@@ -347,7 +401,8 @@ impl SourceService {
         }
         if let Some(old) = p.existing.as_ref().filter(|_| repository_url.is_some()) {
             if park_storage::plugins::is_official(old)
-                || release(value(old, "version")?)? > release(value(&p.manifest, "version")?)? {
+                || release(value(old, "version")?)? > release(value(&p.manifest, "version")?)?
+            {
                 return Err(SourceFailure::Unsupported);
             }
         }
@@ -430,30 +485,41 @@ impl SourceService {
         }
         Ok(Arc::new(PluginUpdates { items, incomplete }))
     }
-    pub fn check_all_plugin_updates(&self, app: String, request: Arc<Request>) -> Result<Arc<PluginUpdates>> {
+    pub fn check_all_plugin_updates(
+        &self,
+        app: String,
+        request: Arc<Request>,
+    ) -> Result<Arc<PluginUpdates>> {
         let official = self.check_plugin_updates(request.clone())?;
         let mut items = official.items();
         let mut incomplete = official.incomplete();
         let registry = self.catalog.management(&budget(&request))?;
         let mut repositories = HashMap::new();
         for old in registry["sources"].as_array().unwrap() {
-            if park_storage::plugins::is_official(old) || old["url"].as_str().is_none_or(str::is_empty) {
+            if park_storage::plugins::is_official(old)
+                || old["url"].as_str().is_none_or(str::is_empty)
+            {
                 continue;
             }
             if request.cancelled.is_cancelled() {
                 return Err(SourceFailure::Cancelled);
             }
             let result = if let Some(address) = old["repositoryUrl"].as_str() {
-                let entries = repositories.entry(address).or_insert_with(|| {
-                    self.repository_entries(address, &request).ok()
-                });
-                entries.as_ref().ok_or(SourceFailure::Unavailable)
+                let entries = repositories
+                    .entry(address)
+                    .or_insert_with(|| self.repository_entries(address, &request).ok());
+                entries
+                    .as_ref()
+                    .ok_or(SourceFailure::Unavailable)
                     .and_then(|rows| repository_update(old, rows))
             } else {
                 self.direct_update(old, &app, &request)
             };
             match result {
-                Ok(Some(entry)) => items.push(Arc::new(PluginChange { old: old.clone(), entry: Some(entry) })),
+                Ok(Some(entry)) => items.push(Arc::new(PluginChange {
+                    old: old.clone(),
+                    entry: Some(entry),
+                })),
                 Ok(None) => (),
                 Err(SourceFailure::Cancelled) => return Err(SourceFailure::Cancelled),
                 Err(_) => incomplete = true,
@@ -509,27 +575,61 @@ impl SourceService {
             origin: if official { "official" } else { "url" }.into(),
         }))
     }
-    pub fn preview_installed_plugin(&self, expected: String, action: String, bundled: Option<Vec<u8>>, app: String, request: Arc<Request>) -> Result<Arc<PluginOffer>> {
-        let old: Value=serde_json::from_str(&expected).map_err(|_| SourceFailure::Unsupported)?;
-        let key=value(&old,"key")?;
-        let registry=self.catalog.management(&budget(&request))?;
-        if !registry["sources"].as_array().is_some_and(|rows| rows.contains(&old)) {return Err(SourceFailure::Unsupported);}
-        let official=park_storage::plugins::is_official(&old);
-        let (bytes,url,origin)=match action.as_str() {
-            "uninstall" if !official => return Ok(Arc::new(PluginOffer { preview:None, removed:Some(old), origin:"url".into() })),
-            "update" if !official => {
-                let address=value(&old,"url")?;
-                (self.repository_bytes(address,false,&request)?,address.to_owned(),"url")
+    pub fn preview_installed_plugin(
+        &self,
+        expected: String,
+        action: String,
+        bundled: Option<Vec<u8>>,
+        app: String,
+        request: Arc<Request>,
+    ) -> Result<Arc<PluginOffer>> {
+        let old: Value = serde_json::from_str(&expected).map_err(|_| SourceFailure::Unsupported)?;
+        let key = value(&old, "key")?;
+        let registry = self.catalog.management(&budget(&request))?;
+        if !registry["sources"]
+            .as_array()
+            .is_some_and(|rows| rows.contains(&old))
+        {
+            return Err(SourceFailure::Unsupported);
+        }
+        let official = park_storage::plugins::is_official(&old);
+        let (bytes, url, origin) = match action.as_str() {
+            "uninstall" if !official => {
+                return Ok(Arc::new(PluginOffer {
+                    preview: None,
+                    removed: Some(old),
+                    origin: "url".into(),
+                }))
             }
-            "restore" if official => (bundled.ok_or(SourceFailure::Unsupported)?,String::new(),"builtin"),
+            "update" if !official => {
+                let address = value(&old, "url")?;
+                (
+                    self.repository_bytes(address, false, &request)?,
+                    address.to_owned(),
+                    "url",
+                )
+            }
+            "restore" if official => (
+                bundled.ok_or(SourceFailure::Unsupported)?,
+                String::new(),
+                "builtin",
+            ),
             _ => return Err(SourceFailure::Unsupported),
         };
-        let mut preview=self.catalog.preview(bytes,url,None,api(),&app,budget(&request))?;
-        if preview.manifest["key"]!=key || preview.existing.as_ref()!=Some(&old) { return Err(SourceFailure::Unsupported); }
+        let mut preview = self
+            .catalog
+            .preview(bytes, url, None, api(), &app, budget(&request))?;
+        if preview.manifest["key"] != key || preview.existing.as_ref() != Some(&old) {
+            return Err(SourceFailure::Unsupported);
+        }
         if !official {
             preview.repository_url = old["repositoryUrl"].as_str().map(str::to_owned);
         }
-        Ok(Arc::new(PluginOffer {preview:Some(preview),removed:None,origin:origin.into()}))
+        Ok(Arc::new(PluginOffer {
+            preview: Some(preview),
+            removed: None,
+            origin: origin.into(),
+        }))
     }
     pub fn confirm_plugin(
         &self,
@@ -541,8 +641,12 @@ impl SourceService {
         if let Some(p) = &offer.preview {
             self.catalog
                 .install(p, &offer.origin, Some(&bridge), budget(&request))?;
-        } else if offer.origin=="url" {
-            self.catalog.uninstall_personal(offer.removed.as_ref().ok_or(SourceFailure::Unsupported)?,Some(&bridge),budget(&request))?;
+        } else if offer.origin == "url" {
+            self.catalog.uninstall_personal(
+                offer.removed.as_ref().ok_or(SourceFailure::Unsupported)?,
+                Some(&bridge),
+                budget(&request),
+            )?;
         } else {
             self.catalog.withdraw(
                 offer.removed.as_ref().ok_or(SourceFailure::Unsupported)?,
@@ -563,17 +667,26 @@ fn can_link_repository(old: &Value, entry: &Value) -> bool {
         let mut segments = url.path_segments()?;
         let owner = segments.next()?.to_ascii_lowercase();
         let repo = segments.next()?.to_ascii_lowercase();
-        if owner.is_empty() || repo.is_empty() || segments.count() < 2 { return None }
+        if owner.is_empty() || repo.is_empty() || segments.count() < 2 {
+            return None;
+        }
         Some((owner, repo))
     }
-    if park_storage::plugins::is_official(old) || !old["repositoryUrl"].is_null() || old["key"] != entry["key"] {
+    if park_storage::plugins::is_official(old)
+        || !old["repositoryUrl"].is_null()
+        || old["key"] != entry["key"]
+    {
         return false;
     }
-    let Some(repo) = github_repository(&old["url"]) else { return false };
+    let Some(repo) = github_repository(&old["url"]) else {
+        return false;
+    };
     let version = |row: &Value| row["version"].as_str().and_then(|s| release(s).ok());
     github_repository(&entry["repositoryUrl"]).as_ref() == Some(&repo)
         && github_repository(&entry["url"]).as_ref() == Some(&repo)
-        && version(old).zip(version(entry)).is_some_and(|(from, to)| to >= from)
+        && version(old)
+            .zip(version(entry))
+            .is_some_and(|(from, to)| to >= from)
 }
 
 fn repository_update(old: &Value, rows: &[Value]) -> Result<Option<Value>> {
@@ -591,7 +704,9 @@ impl SourceService {
     fn direct_update(&self, old: &Value, app: &str, request: &Request) -> Result<Option<Value>> {
         let url = value(old, "url")?;
         let bytes = self.repository_bytes(url, false, request)?;
-        let script = self.catalog.preview(bytes, url.into(), None, api(), app, budget(request))?;
+        let script = self
+            .catalog
+            .preview(bytes, url.into(), None, api(), app, budget(request))?;
         if script.existing.as_ref() != Some(old) {
             return Err(SourceFailure::Unsupported);
         }

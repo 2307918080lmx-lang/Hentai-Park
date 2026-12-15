@@ -1,4 +1,7 @@
-use crate::{prepare, BrowserFetcher, Error, ImageAsset, ImageKey, ImagePool, ImageTicket, PageFile, Priority, Route};
+use crate::{
+    prepare, BrowserFetcher, Error, ImageAsset, ImageKey, ImagePool, ImageTicket, PageFile,
+    Priority, Route,
+};
 use http::{header, HeaderMap, Method};
 use park_net::{Request, Session, Transport};
 use std::collections::HashSet;
@@ -106,7 +109,11 @@ impl ImageNetworkSpec {
         origin.set_fragment(None);
         let mut domains = Vec::new();
         for item in value["domains"].as_array()? {
-            let domain = item.as_str()?.trim().trim_start_matches('.').to_ascii_lowercase();
+            let domain = item
+                .as_str()?
+                .trim()
+                .trim_start_matches('.')
+                .to_ascii_lowercase();
             let probe = Url::parse(&format!("https://{domain}/")).ok()?;
             if domain.is_empty()
                 || domain.chars().any(|c| c.is_control() || c.is_whitespace())
@@ -158,14 +165,7 @@ impl RemoteImages {
         decryption: &serde_json::Value,
     ) -> Result<Arc<Self>, Error> {
         Self::new_with_user_agent(
-            pool,
-            transport,
-            sessions,
-            source,
-            domains,
-            cache,
-            decryption,
-            None,
+            pool, transport, sessions, source, domains, cache, decryption, None,
         )
     }
 
@@ -315,8 +315,13 @@ impl RemoteImages {
                 }
                 let resolved = match resolve(retry, token) {
                     Ok(v) => v,
-                    Err(e @ (Error::Cancelled | Error::ConfirmationRequired | Error::FirewallBlocked
-                        | Error::Limit | Error::Storage)) => return Err(e),
+                    Err(
+                        e @ (Error::Cancelled
+                        | Error::ConfirmationRequired
+                        | Error::FirewallBlocked
+                        | Error::Limit
+                        | Error::Storage),
+                    ) => return Err(e),
                     Err(e) => {
                         last = e;
                         continue;
@@ -343,10 +348,9 @@ impl RemoteImages {
                                 || url.password().is_some()
                                 || url.fragment().is_some()
                                 || (park_net::authorize(&url, &loader.domains).is_err()
-                                    && !loader
-                                        .image_network
-                                        .as_ref()
-                                        .is_some_and(|spec| park_net::authorize(&url, &spec.domains).is_ok()))
+                                    && !loader.image_network.as_ref().is_some_and(|spec| {
+                                        park_net::authorize(&url, &spec.domains).is_ok()
+                                    }))
                             {
                                 return Err(Error::Unavailable);
                             }
@@ -356,7 +360,7 @@ impl RemoteImages {
                 }
                 for url in resolved.urls {
                     if !park_net::public_image_https(&url) {
-                        last=Error::Unavailable;
+                        last = Error::Unavailable;
                         continue;
                     }
                     let host = url.host_str().unwrap_or_default().to_owned();
@@ -366,12 +370,20 @@ impl RemoteImages {
                         .filter(|spec| park_net::authorize(&url, &spec.domains).is_ok());
                     let can_browser = loader.browser.is_some() && browser_spec.is_some();
                     let prefer_browser = can_browser
-                        && loader
-                            .browser_routes
-                            .lock()
-                            .is_ok_and(|routes| routes.contains(&(loader.source.clone(), host.clone())));
+                        && loader.browser_routes.lock().is_ok_and(|routes| {
+                            routes.contains(&(loader.source.clone(), host.clone()))
+                        });
                     if !prefer_browser {
-                        match Self::fetch_native(&loader, &io, &url, &headers, strips, crop, disk.as_ref(), token) {
+                        match Self::fetch_native(
+                            &loader,
+                            &io,
+                            &url,
+                            &headers,
+                            strips,
+                            crop,
+                            disk.as_ref(),
+                            token,
+                        ) {
                             Ok(asset) => return Ok(asset),
                             Err(Error::Cancelled) => return Err(Error::Cancelled),
                             Err(Error::Storage) => return Err(Error::Storage),
@@ -382,7 +394,17 @@ impl RemoteImages {
                         if token.is_cancelled() {
                             return Err(Error::Cancelled);
                         }
-                        match Self::fetch_browser(&loader, browser, spec, &url, &headers, strips, crop, disk.as_ref(), token) {
+                        match Self::fetch_browser(
+                            &loader,
+                            browser,
+                            spec,
+                            &url,
+                            &headers,
+                            strips,
+                            crop,
+                            disk.as_ref(),
+                            token,
+                        ) {
                             Ok(asset) => {
                                 if let Ok(mut routes) = loader.browser_routes.lock() {
                                     routes.insert((loader.source.clone(), host));
@@ -449,7 +471,11 @@ impl RemoteImages {
     ) -> Result<ImageAsset, Error> {
         let header_pairs: Vec<(String, String)> = headers
             .iter()
-            .filter_map(|(k, v)| v.to_str().ok().map(|s| (k.as_str().to_owned(), s.to_owned())))
+            .filter_map(|(k, v)| {
+                v.to_str()
+                    .ok()
+                    .map(|s| (k.as_str().to_owned(), s.to_owned()))
+            })
             .collect();
         let response = match browser.fetch_image(
             &loader.source,
@@ -477,7 +503,8 @@ impl RemoteImages {
         disk: Option<&crate::image_disk::ImageCacheEntry>,
         token: &CancellationToken,
     ) -> Result<ImageAsset, Error> {
-        let mut file = tempfile::NamedTempFile::new_in(&loader.cache).map_err(|_| Error::Storage)?;
+        let mut file =
+            tempfile::NamedTempFile::new_in(&loader.cache).map_err(|_| Error::Storage)?;
         let mut decrypted;
         let data = if let Some(cipher) = &loader.cipher {
             decrypted = raw.to_vec();
@@ -486,7 +513,13 @@ impl RemoteImages {
             raw
         };
         file.write_all(data).map_err(|_| Error::Storage)?;
-        let asset = prepare(PageFile::Temporary(file), strips, crop, &loader.cache, token)?;
+        let asset = prepare(
+            PageFile::Temporary(file),
+            strips,
+            crop,
+            &loader.cache,
+            token,
+        )?;
         if let Some(disk) = disk {
             disk.store(data, token);
         }
@@ -639,7 +672,9 @@ mod tests {
 
         let external_loader = RemoteImages::new_with_browser(
             ImagePool::new(4, 4),
-            Transport::new(None, Transport::public_roots()).unwrap().into(),
+            Transport::new(None, Transport::public_roots())
+                .unwrap()
+                .into(),
             &sessions,
             "risu",
             vec!["risu.example".into()],

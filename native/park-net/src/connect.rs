@@ -15,11 +15,7 @@ pub(crate) trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
 pub(crate) type Socket = Box<dyn Stream>;
 
-async fn tls(
-    io: Socket,
-    host: &str,
-    config: Arc<ClientConfig>,
-) -> Result<(Socket, bool), Error> {
+async fn tls(io: Socket, host: &str, config: Arc<ClientConfig>) -> Result<(Socket, bool), Error> {
     let name = ServerName::try_from(host.to_owned()).map_err(|_| Error::Blocked)?;
     let stream = TlsConnector::from(config)
         .connect(name, io)
@@ -39,10 +35,16 @@ pub(crate) fn proxy_authorization(proxy: &Url) -> Result<Option<String>, Error> 
     if proxy.username().is_empty() && proxy.password().is_none() {
         return Ok(None);
     }
-    let user = percent_decode_str(proxy.username()).decode_utf8().map_err(|_| Error::Blocked)?;
+    let user = percent_decode_str(proxy.username())
+        .decode_utf8()
+        .map_err(|_| Error::Blocked)?;
     let password = percent_decode_str(proxy.password().unwrap_or_default())
-        .decode_utf8().map_err(|_| Error::Blocked)?;
-    if user.is_empty() || user.contains(':') || user.chars().chain(password.chars()).any(char::is_control) {
+        .decode_utf8()
+        .map_err(|_| Error::Blocked)?;
+    if user.is_empty()
+        || user.contains(':')
+        || user.chars().chain(password.chars()).any(char::is_control)
+    {
         return Err(Error::Blocked);
     }
     Ok(Some(STANDARD.encode(format!("{user}:{password}"))))
@@ -94,7 +96,11 @@ pub(crate) enum AddressPolicy {
 }
 
 fn proxy_host_allowed(host: &str, policy: &AddressPolicy) -> bool {
-    if host.is_empty() || host.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace()) {
+    if host.is_empty()
+        || host
+            .bytes()
+            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+    {
         return false;
     }
     if matches!(policy, AddressPolicy::Model) {
@@ -113,7 +119,8 @@ fn proxy_host_allowed(host: &str, policy: &AddressPolicy) -> bool {
 fn filter_public_addresses(addresses: &mut Vec<SocketAddr>, allow_mihomo: bool) {
     addresses.retain(|address| {
         public_address(address.ip())
-            || (allow_mihomo && matches!(address.ip(), IpAddr::V6(ip)
+            || (allow_mihomo
+                && matches!(address.ip(), IpAddr::V6(ip)
                 if ip.segments()[..3] == [0xfdfe, 0xdcba, 0x9876]))
     });
 }
@@ -254,7 +261,8 @@ pub(crate) async fn connect(
     };
     if matches!(policy, AddressPolicy::AllPublic) {
         // Only HTTPS DNS answers can use the proxy pool. Connect to the filtered IPs directly.
-        let allow_mihomo = https && pinned.is_none() && matches!(url.host(), Some(url::Host::Domain(_)));
+        let allow_mihomo =
+            https && pinned.is_none() && matches!(url.host(), Some(url::Host::Domain(_)));
         filter_public_addresses(&mut addresses, allow_mihomo);
     }
     if addresses.is_empty() {
@@ -287,7 +295,9 @@ pub(crate) async fn connect(
                 ));
                 next_pending = iter.next();
                 if next_pending.is_some() {
-                    stagger.as_mut().reset(tokio::time::Instant::now() + Duration::from_millis(250));
+                    stagger
+                        .as_mut()
+                        .reset(tokio::time::Instant::now() + Duration::from_millis(250));
                 }
             } else {
                 break;
@@ -330,7 +340,10 @@ mod tests {
     #[test]
     fn interleave_alternates_families() {
         let v6a = SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 443);
-        let v6b = SocketAddr::new(IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)), 443);
+        let v6b = SocketAddr::new(
+            IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)),
+            443,
+        );
         let v4a = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)), 443);
         let res = interleave_addresses(vec![v6a, v6b, v4a]);
         assert_eq!(res, vec![v6a, v4a, v6b]);
@@ -338,12 +351,18 @@ mod tests {
 
     #[test]
     fn proxy_host_validation_blocks_local_or_private_targets() {
-        assert!(proxy_host_allowed("huangguoai.com", &AddressPolicy::AllPublic));
+        assert!(proxy_host_allowed(
+            "huangguoai.com",
+            &AddressPolicy::AllPublic
+        ));
         assert!(!proxy_host_allowed("localhost", &AddressPolicy::AllPublic));
         assert!(!proxy_host_allowed("foo.local", &AddressPolicy::AllPublic));
         assert!(!proxy_host_allowed("0.0.0.0", &AddressPolicy::AllPublic));
         assert!(!proxy_host_allowed("127.0.0.1", &AddressPolicy::AllPublic));
-        assert!(!proxy_host_allowed("192.168.1.1", &AddressPolicy::AllPublic));
+        assert!(!proxy_host_allowed(
+            "192.168.1.1",
+            &AddressPolicy::AllPublic
+        ));
         assert!(proxy_host_allowed("localhost", &AddressPolicy::Model));
     }
 }

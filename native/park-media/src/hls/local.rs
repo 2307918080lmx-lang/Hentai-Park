@@ -97,7 +97,8 @@ fn media_type(bytes: &[u8; 12], extension: Option<&str>) -> Option<(&'static str
     if bytes[0] == 0xff && bytes[1] & 0xf6 == 0xf0 {
         return Some(("audio.aac", "audio/aac"));
     }
-    if bytes.starts_with(b"ID3") || bytes[0] == 0xff && bytes[1] & 0xe0 == 0xe0 && bytes[1] & 6 != 0 {
+    if bytes.starts_with(b"ID3") || bytes[0] == 0xff && bytes[1] & 0xe0 == 0xe0 && bytes[1] & 6 != 0
+    {
         return Some(("audio.mp3", "audio/mpeg"));
     }
     if &bytes[4..8] == b"ftyp" && extension == Some("m4a") {
@@ -174,7 +175,8 @@ impl PlaybackRoute {
             std::fs::File::open(&path)
                 .and_then(|mut f| f.read_exact(&mut magic))
                 .map_err(|_| Error::Storage)?;
-            let (name, mime) = media_type(&magic, path.extension().and_then(|s| s.to_str())).ok_or(Error::Unavailable)?;
+            let (name, mime) = media_type(&magic, path.extension().and_then(|s| s.to_str()))
+                .ok_or(Error::Unavailable)?;
             resources.insert(name.into(), Resource::File(path, mime));
             name
         };
@@ -241,7 +243,10 @@ async fn serve(
     file.read_exact(&mut magic)
         .await
         .map_err(|_| StatusCode::NOT_FOUND)?;
-    if !meta.is_file() || media_type(&magic, path.extension().and_then(|s| s.to_str())).map(|(_, ty)| ty) != Some(mime) {
+    if !meta.is_file()
+        || media_type(&magic, path.extension().and_then(|s| s.to_str())).map(|(_, ty)| ty)
+            != Some(mime)
+    {
         return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
     let len = meta.len();

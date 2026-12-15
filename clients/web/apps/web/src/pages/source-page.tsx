@@ -1,7 +1,7 @@
 // 按站点、分区与筛选条件加载列表，验证后的重试保留已读页及滚动位置。
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { AdaptiveSheet, StatusMessage, confirmAction, showToast } from '@hentai-park/design-system';
-import { workIdentityKey } from '@hentai-park/domain-model';
+import { useSourceFeed } from '../source-feed.js';
 import { allPages, api, type ApiWork, type Source } from '../api.js';
 import { navigateClick } from '../app/app-context.js';
 import { ContentShelf, categoryLabels } from '../browse-ui.js';
@@ -997,80 +997,26 @@ export function SourcePage({
     (sourceInfo.manifest?.capabilities as Record<string, unknown> | undefined)?.feed === true &&
     (sourceInfo.manifest?.category !== 'shortvideo' || isShortVideoList);
 
-  const [feedRetry, retryFeed] = useState(0);
-  const feed = useAsync(
-    async (signal) => {
-      if (!canLoadFeed) {
-        return { items: [] as ApiWork[], sections: [] as Array<{ key: string; title: string; items: ApiWork[] }>, page: { limit: 24, nextCursor: null } };
-      }
-      return api.works({ source, link: browseLink, feed: browseFeed, filters: browseFilters, cursor: browseCursor, limit: 24 }, signal);
-    },
-    [canLoadFeed, source, browseFeed, browseFilters, browseLink, browseCursor],
-    undefined,
-    { cacheKey: 'source-feed:' + JSON.stringify([source, canLoadFeed, browseFeed, browseFilters, browseLink, browseCursor]), refreshKey: version + '/' + feedRetry },
+  const from = applied.get('from') ?? '';
+  const to = applied.get('to') ?? '';
+  const feed = useSourceFeed(
+    { source, link: browseLink, feed: browseFeed, filters: browseFilters, cursor: browseCursor, limit: 24 },
+    canLoadFeed, prefs.settings.dataSavingMode !== 'super', prefs.settings.incognito === true, version,
+    JSON.stringify([from, to]), work => withinWorkDates(work, from, to),
   );
+  const { cursor, sentinelRef, moreError, loadingMore, loadMore } = feed;
 
-  const [extraItems, setExtraItems] = useState<ApiWork[]>([]);
-  const [cursor, setCursor] = useState<string | null>();
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [moreError, setMoreError] = useState<unknown>();
-  const pageRequest = useRef<AbortController | undefined>(undefined);
-  const sentinelRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    setExtraItems([]);
-    setCursor(feed.data?.page?.nextCursor);
-    setMoreError(undefined);
-    setLoadingMore(false);
-    return () => {
-      pageRequest.current?.abort();
-      pageRequest.current = undefined;
-    };
-  }, [feed.data, source, browseFeed, browseFilters, browseLink, browseCursor]);
-
-  const loadMore = async () => {
-    if (!cursor || pageRequest.current) return;
-    const request = pageRequest.current = new AbortController();
-    setLoadingMore(true);
-    setMoreError(undefined);
-    try {
-      const nextPage = await api.works({
-        source,
-        link: browseLink,
-        feed: browseFeed,
-        filters: browseFilters,
-        cursor,
-        limit: 24,
-      }, request.signal);
-      if (request.signal.aborted) return;
-      setExtraItems((prev) => {
-        const seen = new Set(prev.map((w) => w.workId));
-        return [...prev, ...nextPage.items.filter((w) => !seen.has(w.workId))];
-      });
-      setCursor(nextPage.page?.nextCursor);
-    } catch (err) {
-      if (!request.signal.aborted) setMoreError(err);
-    } finally {
-      if (pageRequest.current === request) {
-        pageRequest.current = undefined;
-        setLoadingMore(false);
-      }
-    }
-  };
-
-  useEffect(() => {
-    const node = sentinelRef.current;
-    // 失败后保留原游标并等用户处理，避免哨兵留在视口内时反复刷新验证请求。
-    if (!node || !cursor || loadingMore || moreError || prefs.settings.dataSavingMode === 'super') return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) void loadMore();
-      },
-      { rootMargin: '320px 0px' },
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [cursor, loadingMore, moreError, prefs.settings.dataSavingMode]);
+  function changeView(view: 'grid' | 'list') {
+    const anchor = Array.from(document.querySelectorAll<HTMLElement>('[data-site-card]'))
+      .find(card => card.getBoundingClientRect().bottom > 0 && card.getBoundingClientRect().top < innerHeight);
+    const top = anchor?.getBoundingClientRect().top;
+    setLayoutOverride(view);
+    if (anchor && top !== undefined) requestAnimationFrame(() => {
+      const target = Array.from(document.querySelectorAll<HTMLElement>('[data-site-card]'))
+        .find(card => card.dataset.siteCard === anchor.dataset.siteCard);
+      if (target) window.scrollBy(0, target.getBoundingClientRect().top - top);
+    });
+  }
 
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -1203,13 +1149,8 @@ export function SourcePage({
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [activeFeed]);
 
-  const matchesDate = (work: ApiWork) => withinWorkDates(work, applied.get('from') ?? '', applied.get('to') ?? '');
-  const sections = (feed.data?.sections ?? []).map(section => ({...section, items: section.items.filter(matchesDate)})).filter(section => section.items.length);
-  const grouped = new Set(
-    sections.flatMap((section) => section.items.map((item) => workIdentityKey({ source: item.source, id: item.workId }))),
-  );
-  const allItems = [...(feed.data?.items ?? []), ...extraItems].filter(matchesDate);
-  const ungrouped = allItems.filter((item) => !grouped.has(workIdentityKey({ source: item.source, id: item.workId })));
+  const sections = feed.data?.sections ?? [];
+  const ungrouped = feed.data?.items ?? [];
   const effectiveLayout = layoutOverride ?? (manifest.browseLayout === 'list' ? 'list' : 'grid');
 
   if (!suppressFeed && details?.enabled && manifest.category === 'shortvideo' && !isShortVideoList) {
@@ -1252,7 +1193,7 @@ export function SourcePage({
           type="button"
           className={`chip ${effectiveLayout === 'grid' ? 'active' : ''}`}
           aria-pressed={effectiveLayout === 'grid'}
-          onClick={() => setLayoutOverride('grid')}
+          onClick={() => changeView('grid')}
         >
           {t('卡片视图')}
         </button>
@@ -1260,7 +1201,7 @@ export function SourcePage({
           type="button"
           className={`chip ${effectiveLayout === 'list' ? 'active' : ''}`}
           aria-pressed={effectiveLayout === 'list'}
-          onClick={() => setLayoutOverride('list')}
+          onClick={() => changeView('list')}
         >
           {t('列表视图')}
         </button>
@@ -1401,9 +1342,9 @@ export function SourcePage({
             {capabilities.feed === true ? (
               <StateView
                 loading={feed.loading}
-                error={feed.error}
-                read={{ source, onRetry: () => retryFeed(value => value + 1) }}
-                empty={!feed.loading && !feed.error && !allItems.length && !sections.length}
+                error={feed.data ? undefined : feed.error}
+                read={{ source, onRetry: feed.retry }}
+                empty={!feed.loading && !feed.error && !cursor && !ungrouped.length && !sections.length}
               >
                 {sections.map((section) => {
                   let sectionIndex: number | undefined;
@@ -1420,7 +1361,7 @@ export function SourcePage({
                       tabIndex={-1}
                     >
                       <h2>{section.title}</h2>
-                      <WorkGrid items={section.items} view="list" navigate={navigate} cacheScope="cards" />
+                      <WorkGrid firstAspect={feed.data?.aspect} items={section.items} view="list" navigate={navigate} cacheScope="cards" />
                     </section>
                   ) : (
                     <ContentShelf
@@ -1428,17 +1369,17 @@ export function SourcePage({
                       local
                       shelf={{ ...section, source, sectionIndex }}
                       navigate={navigate}
-                      renderItem={(work) => <WorkCard work={work} navigate={navigate} cacheScope="cards" />}
+                      renderItem={(work) => <WorkCard coverAspect={feed.data?.aspect} work={work} navigate={navigate} cacheScope="cards" />}
                     />
                   );
                 })}
                 {ungrouped.length ? (
                   <>
                     <h2>{pluginText(manifest, feeds.find((item) => item.key === activeFeed)?.label ?? t('内容列表'))}</h2>
-                    <WorkGrid items={ungrouped} view={effectiveLayout} navigate={navigate} cacheScope="cards" />
+                    <WorkGrid firstAspect={feed.data?.aspect} items={ungrouped} view={effectiveLayout} navigate={navigate} cacheScope="cards" />
                   </>
                 ) : null}
-                <div ref={sentinelRef} style={{ height: 1 }} aria-hidden="true" />
+
               </StateView>
             ) : (
               <p className="muted">
@@ -1453,7 +1394,10 @@ export function SourcePage({
               </p>
             )}
 
+            {feed.data && feed.error ? <StateView error={feed.error} read={{ source, onRetry: feed.retry }}>{null}</StateView> : null}
             {capabilities.feed === true && cursor && !feed.error ? (
+              <>
+              <div ref={sentinelRef} style={{ height: 1 }} aria-hidden="true" />
               <nav className="pagination" aria-label={t('列表分页')}>
                 {moreError ? <>
                   <span role="status">{errorMessage(moreError)}</span>
@@ -1463,6 +1407,7 @@ export function SourcePage({
                   {loadingMore ? t('正在加载') : t(moreError ? '重试' : '加载更多')}
                 </button>
               </nav>
+              </>
             ) : null}
           </>
         ) : null}

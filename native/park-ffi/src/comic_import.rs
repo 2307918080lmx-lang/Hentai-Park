@@ -192,7 +192,9 @@ fn verify_imported_pages(
                 missing.push(name);
                 continue;
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(StorageError::Conflict),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(StorageError::Conflict)
+            }
             Err(_) => return Err(StorageError::IoFailure),
             Ok(meta) if meta.file_type().is_file() && io(target.canonicalize())? == target => {}
             Ok(_) => return Err(StorageError::Conflict),
@@ -210,7 +212,11 @@ fn verify_imported_pages(
     let mut pending = Vec::new();
     for name in missing {
         let mut tmp = io(tempfile::NamedTempFile::new_in(dir))?;
-        stream(&mut io(File::open(staged.join(&name)))?, tmp.as_file_mut(), request)?;
+        stream(
+            &mut io(File::open(staged.join(&name)))?,
+            tmp.as_file_mut(),
+            request,
+        )?;
         io(tmp.as_file().sync_all())?;
         pending.push((name, tmp.into_temp_path()));
     }
@@ -219,8 +225,11 @@ fn verify_imported_pages(
         // Never overwrite a file that appeared since validation. Each publication is atomic;
         // after an interruption, re-import can finish the remaining pages without altering progress.
         tmp.persist_noclobber(dir.join(name)).map_err(|e| {
-            if e.error.kind() == std::io::ErrorKind::AlreadyExists { StorageError::Conflict }
-            else { StorageError::IoFailure }
+            if e.error.kind() == std::io::ErrorKind::AlreadyExists {
+                StorageError::Conflict
+            } else {
+                StorageError::IoFailure
+            }
         })?;
     }
     Ok(())
@@ -457,7 +466,14 @@ impl ProgressStore {
                     return Err(StorageError::Conflict);
                 }
             }
-            verify_imported_pages(&dest.join(&chapter), &files, count, 1, existing.is_some(), &request)?;
+            verify_imported_pages(
+                &dest.join(&chapter),
+                &files,
+                count,
+                1,
+                existing.is_some(),
+                &request,
+            )?;
             if existing.is_some() {
                 return Ok(id);
             }

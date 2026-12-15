@@ -30,14 +30,7 @@ namespace Park.App.Views;
 internal static class VerificationView
 {
     // 仅返回布尔结果，不从页面读取作品、填写内容或 Cookie 值。
-    private const string PageReadyScript = """
-        rule => {
-          if (document.readyState !== 'complete' || !document.body?.textContent.trim() ||
-              window._cf_chl_opt || /^\s*(Just a moment|Attention Required)\b/i.test(document.title) ||
-              document.querySelector('#challenge-form, #cf-challenge-running, #cf-error-details, iframe[src^="https://challenges.cloudflare.com/"]')) return false;
-          return !rule || (!document.querySelector(rule.gate) && !!document.querySelector(rule.ready));
-        }
-        """;
+    private static string PageReadyScript => AccessChallengeEngine.PageReadyCheckScript;
 
     // 未获准恢复的错误继续使用调用页面原有的重试按钮。
     internal static Button? Action(Exception? failure, Func<SiteVerification, Task> retry)

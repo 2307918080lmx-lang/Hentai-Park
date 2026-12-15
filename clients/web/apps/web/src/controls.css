@@ -1,4 +1,5 @@
 /* Shared controls: native HTML semantics with the product's visual language. */
+@layer base {
 :root {
   --control-disabled: #e9edf2;
   --control-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23566174' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
@@ -18,9 +19,11 @@ button { appearance: none; min-height: 40px; padding: 9px 14px; border: 1px soli
 :is(.app-shell,.session-gate) :is(.chip,.button,.primary-link,.secondary-link) { display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; border: 1px solid var(--control-border); border-radius: var(--control-radius); min-height: 40px; padding: 9px 14px; font-size: 14px; font-weight: 500; line-height: 1.35; color: var(--control-text); background: var(--control-surface); }
 :is(.app-shell,.session-gate) .primary-link { color: var(--on-action); border-color: var(--action); background: var(--action); font-weight: 600; }
 :is(.app-shell,.session-gate) .secondary-link { color: var(--control-accent); background: var(--control-soft); border-color: transparent; }
-button:not(:disabled):hover, :is(.app-shell,.session-gate) :is(.chip,.button):not(:disabled):hover { background: var(--control-hover); border-color: var(--control-accent); }
-:is(.app-shell,.session-gate) .primary-link:not(:disabled):hover { background: color-mix(in srgb, var(--action) 85%, #000); border-color: color-mix(in srgb, var(--action) 85%, #000); color: #fff; }
-:is(.app-shell,.session-gate) .secondary-link:not(:disabled):hover { background: var(--control-soft); border-color: var(--control-accent); }
+@media (hover: hover) and (pointer: fine) {
+  button:not(:disabled):hover, :is(.app-shell,.session-gate) :is(.chip,.button):not(:disabled):hover { background: var(--control-hover); border-color: var(--control-accent); }
+  :is(.app-shell,.session-gate) .primary-link:not(:disabled):hover { background: color-mix(in srgb, var(--action) 85%, #000); border-color: color-mix(in srgb, var(--action) 85%, #000); color: #fff; }
+  :is(.app-shell,.session-gate) .secondary-link:not(:disabled):hover { background: var(--control-soft); border-color: var(--control-accent); }
+}
 :is(.app-shell,.session-gate) :is(.chip,.button,.secondary-link)[aria-pressed='true'] { color: var(--control-accent); background: var(--control-soft); border-color: var(--control-accent); }
 button:disabled, :is(.app-shell,.session-gate) :is(.chip,.button,.primary-link,.secondary-link):disabled { cursor: not-allowed; color: var(--browse-muted); border-color: var(--browse-border); background: var(--control-disabled); opacity: 1; }
 :is(.app-shell,.session-gate) :is(input,textarea,select):not([type='checkbox'],[type='radio'],[type='range'],[type='file'],[type='hidden']) { appearance: none; min-height: 44px; max-width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--control-border); border-radius: var(--control-radius); color: var(--control-text); background-color: var(--control-surface); line-height: 1.45; box-shadow: none; }
@@ -385,4 +388,5 @@ details[open] > summary { margin-bottom: 16px; }
  .app-shell .topbar { min-height: 48px; padding: 6px 12px; border-radius: 14px; }
  .app-shell .topbar .breadcrumbs { font-size: 12px; }
  .app-shell .topbar .breadcrumbs strong { font-weight: 650; }
+}
 }

@@ -39,7 +39,9 @@ impl Request {
     pub fn cancel(&self) {
         self.cancelled.cancel();
     }
-    pub fn take_playback_confirmation(&self) -> Option<crate::source_service::PlaybackConfirmation> {
+    pub fn take_playback_confirmation(
+        &self,
+    ) -> Option<crate::source_service::PlaybackConfirmation> {
         self.playback_page.lock().ok()?.take()
     }
 }
@@ -97,10 +99,15 @@ impl ProgressStore {
 
     pub fn reader_mode(&self, key: ChapterKey) -> Result<Option<i32>> {
         use rusqlite::OptionalExtension;
-        Ok(self.lock()?.query_row(
-            "SELECT reader_mode FROM works WHERE source=? AND id=?",
-            [&key.source, &key.work_id], |row| row.get(0),
-        ).optional()?.flatten())
+        Ok(self
+            .lock()?
+            .query_row(
+                "SELECT reader_mode FROM works WHERE source=? AND id=?",
+                [&key.source, &key.work_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten())
     }
 
     pub fn set_reader_mode(&self, key: ChapterKey, mode: Option<i32>) -> Result<()> {
@@ -203,14 +210,19 @@ impl ProgressStore {
             .ok()
             .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
             .unwrap_or_default();
-        let image_concurrency = settings["imageConcurrency"].as_u64()
+        let image_concurrency = settings["imageConcurrency"]
+            .as_u64()
             .unwrap_or(6)
             .clamp(2, 12);
         Ok(Arc::new(Self {
             ledger: Ledger::new(db)?,
             chats: Default::default(),
             images: park_media::ImagePool::new(16, image_concurrency as usize),
-            image_cache_limit:settings["cacheLimitMb"].as_u64().unwrap_or(1024).min(1048576)*1048576,
+            image_cache_limit: settings["cacheLimitMb"]
+                .as_u64()
+                .unwrap_or(1024)
+                .min(1048576)
+                * 1048576,
             root,
         }))
     }
@@ -232,11 +244,22 @@ impl ProgressStore {
             .ledger
             .turn_page(turn, &|| request.cancelled.is_cancelled())?)
     }
-    pub fn turn_reader_page(&self,turn:PageTurn,delete_after_read:bool,request:Arc<Request>)->Result<ChapterProgress>{
-        let (progress,became_read)=self.ledger.turn_page_with_read_event(turn,&||request.cancelled.is_cancelled())?;
+    pub fn turn_reader_page(
+        &self,
+        turn: PageTurn,
+        delete_after_read: bool,
+        request: Arc<Request>,
+    ) -> Result<ChapterProgress> {
+        let (progress, became_read) = self
+            .ledger
+            .turn_page_with_read_event(turn, &|| request.cancelled.is_cancelled())?;
         if delete_after_read && became_read {
-            let key=&progress.key;
-            self.delete_finished_downloads(key.source.clone(),key.work_id.clone(),vec![key.chapter_id.clone()])?;
+            let key = &progress.key;
+            self.delete_finished_downloads(
+                key.source.clone(),
+                key.work_id.clone(),
+                vec![key.chapter_id.clone()],
+            )?;
         }
         Ok(progress)
     }
@@ -251,9 +274,11 @@ impl ProgressStore {
             return Err(StorageError::InvalidProgress);
         }
         self.checked_bundle_file(&parent, &position.key.chapter_id, true)?;
-        Ok(self.ledger.save_position_with_origin(position, Some(&parent), &|| {
-            request.cancelled.is_cancelled()
-        })?)
+        Ok(self
+            .ledger
+            .save_position_with_origin(position, Some(&parent), &|| {
+                request.cancelled.is_cancelled()
+            })?)
     }
     pub fn save_position(
         &self,

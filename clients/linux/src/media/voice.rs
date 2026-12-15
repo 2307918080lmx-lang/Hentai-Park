@@ -715,7 +715,8 @@ pub fn attachments(
 
 fn enqueue_bundle(window: &gtk::ApplicationWindow, app: Rc<App>, source: String, item: Rc<Value>) {
     let store = app.store.clone();
-    let dir = app.preferences["downloadDirectory"]
+    let dir = app
+        .pref("downloadDirectory")
         .as_str()
         .filter(|s| !s.is_empty())
         .map(std::path::PathBuf::from)

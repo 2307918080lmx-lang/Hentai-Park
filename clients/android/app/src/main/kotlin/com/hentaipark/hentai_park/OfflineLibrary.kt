@@ -18,7 +18,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
@@ -50,7 +49,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var homeDomain by rememberSaveable { mutableStateOf("") }
     var sourceRevision by remember { mutableIntStateOf(0) }
-    val shelves = remember(store,prefs,sourceRevision) { HomeShelves() }
+    val shelves = remember(store, prefs, sourceRevision, prefs.incognito, prefs.proxy, HomeSnapshots.revision) { HomeShelves() }
     var confirmHomeTranslation by rememberSaveable { mutableStateOf(false) }
     if (confirmHomeTranslation) PageTranslationSheet(prefs, shelves.translation, { confirmHomeTranslation=false }) { shelves.translation=it }
     var homeScopeSheet by rememberSaveable { mutableStateOf(false) }
@@ -299,7 +298,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
     val libraryPage: @Composable () -> Unit = {
         Column(Modifier.fillMaxSize().systemBarsPadding()) {
             if (selected != null && detail) {
-                Row(Modifier.fillMaxWidth().padding(end=16.dp), verticalAlignment=Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(start = ParkGap.iconEdge, end = ParkGap.page), verticalAlignment=Alignment.CenterVertically) {
                     ParkBackButton(prefs, onClick=::back)
                     Text(selected.title, Modifier.weight(1f).padding(vertical=8.dp),
                         style=MaterialTheme.typography.titleLarge, fontFamily=FontFamily.Serif)
@@ -617,10 +616,10 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                     if (visibleHistory.value?.isFailure==true || recentPositions?.isFailure==true) {
                         item { Failure("加载失败",prefs::tr) { retry++ } };return
                     }
-                    val positions=recentPositions?.getOrNull()?.positions.orEmpty()
+                    val history = recentPositions?.getOrNull() ?: return
                     val rows=entries.asSequence().filter { row ->
                         val domain=row.contentDomain ?: siteByKey[row.source]?.optString("category")
-                        (row.source to row.workId) in positions && (homeDomain.isEmpty() || domain==homeDomain) &&
+                        history.position(row.source, row.workId) != null && (homeDomain.isEmpty() || domain==homeDomain) &&
                             (limitedOverview==null || domain in limitedOverview)
                     }.take(20).toList()
                     if (rows.isEmpty()) return
@@ -638,7 +637,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                             }
                         }
                     }
-                    item { RecentHistoryCards(store,prefs,rows,positions,siteByKey,shelves.translation.enabled(prefs),
+                    item { RecentHistoryCards(store,prefs,rows,history,siteByKey,shelves.translation.enabled(prefs),
                         changed={retry++},openExisting={site,id->
                             val match=catalog.firstOrNull { it.source==site && it.workId==id }
                             if(match!=null) openDetails(match)
@@ -689,7 +688,6 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                     return@RootNavigation
                 }
                 val palette=MaterialTheme.colorScheme
-                val cardColor=if(palette.surface.luminance()<palette.onSurface.luminance()) palette.surfaceContainer else palette.surfaceContainerLowest
                 val libraryGrid = tab in 1..2 && isGrid && (tab != 1 || remember(entries, siteByKey) {
                     entries.none { row ->
                         row.media == "novel" || row.contentDomain == "novel" || siteByKey[row.source]?.optString("type") == "novel"
@@ -765,79 +763,40 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                             item {
                                 var failed by remember { mutableStateOf(false) }
                                 var saving by remember { mutableStateOf(false) }
-                                Box(Modifier.widthIn(max=760.dp).padding(start=16.dp, end=16.dp, top=12.dp)) {
-                                val toggle = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).toggleable(prefs.incognito, enabled=!saving, role=Role.Switch) { enabled ->
-                                        saving = true
-                                        scope.launch {
-                                            try { prefs.setPrivateMode(enabled); failed = false }
-                                            catch (_: StorageException) { failed = true }
-                                            finally { saving = false }
+                                Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(horizontal = ParkGap.page).padding(top = ParkGap.m)) {
+                                    SettingsGroup {
+                                        SettingsSwitch(prefs.tr("无痕模式"), prefs.incognito, !saving,
+                                            prefs.tr("暂停记录历史、阅读进度与已读状态"), R.drawable.visibility_off) { enabled ->
+                                            saving = true
+                                            scope.launch {
+                                                try { prefs.setPrivateMode(enabled); failed = false }
+                                                catch (_: StorageException) { failed = true }
+                                                finally { saving = false }
+                                            }
                                         }
                                     }
-                                if (configuration.smallestScreenWidthDp < 600) {
-                                    val extraScale=(LocalDensity.current.fontScale - 1f).coerceIn(0f,1f)
-                                    val verticalInset = (8f + .6f * extraScale).dp
-                                    val descriptionLine=(16f+.5f*extraScale).sp
-                                    Row(toggle.background(cardColor).heightIn(min=64.dp).padding(start=16.dp,end=20.dp,top=verticalInset,bottom=verticalInset),
-                                        verticalAlignment=Alignment.CenterVertically) {
-                                        Icon(painterResource(R.drawable.visibility_off), null)
-                                        Spacer(Modifier.width(16.dp))
-                                        Column(Modifier.weight(1f)) {
-                                            Text(prefs.tr("无痕模式"), fontSize=14.sp,lineHeight=16.sp,letterSpacing=0.sp)
-                                            Text(prefs.tr("暂停记录历史、阅读进度与已读状态"),fontSize=14.sp,lineHeight=descriptionLine,letterSpacing=0.sp,
-                                                color=palette.onSurfaceVariant)
-                                        }
-                                        Spacer(Modifier.width(16.dp))
-                                        Switch(prefs.incognito, enabled=!saving, onCheckedChange=null)
-                                    }
-                                } else ListItem(modifier=toggle, colors = ListItemDefaults.colors(containerColor = cardColor),
-                                    leadingContent = { Icon(painterResource(R.drawable.visibility_off),null) },
-                                    headlineContent = { Text(prefs.tr("无痕模式")) },
-                                    supportingContent = { Text(prefs.tr("暂停记录历史、阅读进度与已读状态")) },
-                                    trailingContent = { Switch(prefs.incognito, enabled = !saving, onCheckedChange = null) })
+                                    if (failed) Text(prefs.tr("保存失败，请重试"), color = palette.error)
                                 }
-                                if (failed) Text(prefs.tr("保存失败，请重试"), Modifier.padding(horizontal = 16.dp))
                             }
                             for ((group, sections) in settingsGroups) {
-                                item { Text(prefs.tr(group), Modifier.widthIn(max=760.dp).fillMaxWidth().padding(start=20.dp,end=20.dp,top=24.dp,bottom=8.dp),
-                                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                                items(sections) { section ->
-                                    val summary=if(section=="站点") enabledSiteCount?.let { prefs.tr("{count} 个站点已启用", mapOf("count" to it.toString())) }.orEmpty()
-                                        else prefs.sectionSummary(section)
-                                    val top=if(section==sections.first())16.dp else 0.dp
-                                    val bottom=if(section==sections.last())16.dp else 0.dp
-                                    val open = { when(section) { "备份" -> backups=true; "站点" -> siteOrder=true; else -> settings=section } }
-                                    if (configuration.smallestScreenWidthDp < 600) {
-                                        Box(Modifier.padding(horizontal=16.dp)) {
-                                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(top,top,bottom,bottom))
-                                                .background(cardColor).clickable(onClick=open).padding(horizontal=16.dp,vertical=12.dp),
-                                                verticalAlignment=Alignment.CenterVertically) {
-                                                Box(Modifier.size(36.dp).background(palette.secondaryContainer,MaterialTheme.shapes.small),
-                                                    contentAlignment=Alignment.Center) {
-                                                    Icon(painterResource(settingsIcon(section)),null,Modifier.size(21.dp),tint=palette.onSecondaryContainer)
-                                                }
-                                                Spacer(Modifier.width(16.dp))
-                                                Column(Modifier.weight(1f)) {
-                                                    Text(prefs.tr(section),style=MaterialTheme.typography.bodyLarge)
-                                                    if (summary.isNotEmpty()) {
-                                                        Spacer(Modifier.height(2.dp))
-                                                        Text(summary,style=MaterialTheme.typography.bodyMedium, color=palette.onSurfaceVariant,
-                                                            maxLines=1,overflow=TextOverflow.Ellipsis)
+                                item(key = "settings/$group") {
+                                    Box(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(horizontal = ParkGap.page).padding(top = ParkGap.xl)) {
+                                        SettingsGroup(prefs.tr(group)) {
+                                            sections.forEachIndexed { index, section ->
+                                                if (index > 0) SettingsDivider()
+                                                val summary = if (section == "站点") enabledSiteCount?.let {
+                                                    prefs.tr("{count} 个站点已启用", mapOf("count" to it.toString()))
+                                                } else prefs.sectionSummary(section)
+                                                SettingAction(prefs.tr(section), summary?.takeIf(String::isNotBlank), icon = settingsIcon(section)) {
+                                                    when (section) {
+                                                        "备份" -> backups = true
+                                                        "站点" -> siteOrder = true
+                                                        else -> settings = section
                                                     }
                                                 }
-                                                Spacer(Modifier.width(12.dp))
-                                                Icon(painterResource(R.drawable.settings_next),null,Modifier.size(24.dp),tint=palette.onSurfaceVariant)
                                             }
                                         }
-                                    } else ListItem(headlineContent = { Text(prefs.tr(section)) }, supportingContent=summary.takeIf(String::isNotEmpty)?.let {{Text(it,maxLines=1,overflow=TextOverflow.Ellipsis)}},
-                                        leadingContent={
-                                            Box(Modifier.size(36.dp).background(MaterialTheme.colorScheme.secondaryContainer,MaterialTheme.shapes.small),
-                                                contentAlignment=Alignment.Center) {
-                                                Icon(painterResource(settingsIcon(section)),null,Modifier.size(21.dp),tint=MaterialTheme.colorScheme.onSecondaryContainer)
-                                            }
-                                        }, trailingContent={Icon(painterResource(R.drawable.settings_next),null,Modifier.size(18.dp))},
-                                        modifier = Modifier.widthIn(max=760.dp).padding(horizontal = 16.dp).clip(RoundedCornerShape(top,top,bottom,bottom)).clickable(onClick=open), colors = ListItemDefaults.colors(containerColor = cardColor))
-                                    if(section!=sections.last()) HorizontalDivider(Modifier.widthIn(max=760.dp).padding(horizontal=24.dp),color=palette.outlineVariant,thickness=if(configuration.smallestScreenWidthDp < 600) 1.dp else androidx.compose.ui.unit.Dp.Hairline)
+                                    }
                                 }
                             }
                         }
@@ -902,10 +861,6 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                                             LibraryCover(store, row, prefs, Modifier.fillMaxSize(),
                                                 description = if (favorite) null else prefs.tr("继续看"), subduedPlaceholder = true)
                                             if (favorite) Box(Modifier.padding(2.dp)) { FavoriteBadges(prefs,stats) }
-                                            if (progress > 0) LinearProgressIndicator(progress = { progress },
-                                                modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp),
-                                                trackColor = ParkScrims.strong, gapSize = 0.dp,
-                                                strokeCap = androidx.compose.ui.graphics.StrokeCap.Butt, drawStopIndicator = {})
                                             if (selectionMode) Surface(Modifier.align(Alignment.TopEnd).padding(5.dp),
                                                 shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surface) {
                                                 Checkbox(keyOf(row) in selectedWorks, null, modifier = Modifier.size(24.dp))

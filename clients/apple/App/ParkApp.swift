@@ -520,7 +520,7 @@ private enum LibraryDestination {
                     VStack(alignment: .leading) {
                         if geometry.size.width < (textSize.isAccessibilityCategory ? 1280 : 1000) { sectionPicker }
                         section(group)
-                    }.frame(width: min(360, geometry.size.width * 0.36))
+                    }.frame(minWidth: 420, maxWidth: min(520, geometry.size.width * 0.44))
                     Divider()
                     detail(showBack: true).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -1964,6 +1964,16 @@ private struct HomeRefresh: ViewModifier {
     @State private var retry = 0
     @State private var manualRetry = false
     @State private var loading = true
+    @State private var loadingMore = false
+    @State private var hasNext = false
+    @State private var cursor: String?
+    @State private var pageNumber = 1
+    @State private var appendRevision = 0
+    @State private var loadedRevision: Int?
+    @State private var seenIDs = Set<String>()
+    @State private var emptyPages = 0
+    @State private var paused = false
+    @State private var cursorHistory = Set<String>()
     @Environment(\.sizeCategory) private var textSize
 
     private var placeholder: String {
@@ -1992,22 +2002,61 @@ private struct HomeRefresh: ViewModifier {
                             }.frame(width: textSize.isAccessibilityCategory ? 188 : 108)
                         }.buttonStyle(.plain).disabled(!site.detail)
                     }
+                    // Keep the continuation trigger at the end of the horizontal
+                    // shelf.  An onAppear outside this scroll view fires while the
+                    // shelf is merely mounted and can request every page at once.
+                    if !failed {
+                        ParkAutoLoadFooter(hasNext: hasNext, loading: loadingMore, paused: paused,
+                                           error: nil, totalLoaded: works.count, tr: tr) {
+                            guard hasNext, !loadingMore else { return }
+                            appendRevision += 1
+                        }
+                        .frame(width: 132)
+                    }
                 }
             }
             if failed {
                 Text(tr("加载失败"))
                 Button(tr("重试")) {
                     manualRetry = true
+                    appendRevision = 0
                     retry += 1
                 }
             }
-        }.task(id: "\(revision)/\(retry)") {
-            failed = false
-            loading = true
-            defer { if !Task.isCancelled { loading = false } }
+        }.task(id: "\(revision)/\(retry)/\(appendRevision)") {
+            let append = appendRevision > 0 && loadedRevision == revision
+            let identity = "\(site.key)|\(site.entryFeed?.key ?? \"\")|\(locale)"
+            if incognito { HomePreviewCache.clear(site: site.key) }
+            if append {
+                guard hasNext, !loadingMore else { return }
+                loadingMore = true
+            } else {
+                failed = false
+                loading = true
+                if !incognito, let cached = HomePreviewCache.load(site: site.key, identity: identity) {
+                    works = cached
+                    seenIDs = Set(cached.map(\.id))
+                } else {
+                    works = []
+                    seenIDs.removeAll()
+                }
+                loadedRevision = revision
+                pageNumber = 1
+                cursor = nil
+                hasNext = false
+                paused = false
+                emptyPages = 0
+                cursorHistory.removeAll()
+            }
+            defer {
+                if !Task.isCancelled {
+                    loading = false
+                    loadingMore = false
+                }
+            }
             do {
                 func fetch(_ ticket: ManualRead?) async throws -> SiteWorkPage {
-                    try await session.sitePage(library, site: site, keyword: "", page: 1, cursor: nil, confirmation: ticket)
+                    try await session.sitePage(library, site: site, keyword: "", page: append ? pageNumber + 1 : 1, cursor: append ? cursor : nil, confirmation: ticket)
                 }
                 // Automatic previews should not open verification sheets while scrolling.
                 let page: SiteWorkPage
@@ -2018,8 +2067,36 @@ private struct HomeRefresh: ViewModifier {
                     page = try await fetch(nil)
                 }
                 try Task.checkCancellation()
-                works = Array(page.items.prefix(6))
-            } catch { if !Task.isCancelled { failed = true } }
+                let incoming = (page.items + page.sections.flatMap(\.items))
+                    .filter { seenIDs.insert($0.id).inserted }
+                if append {
+                    works.append(contentsOf: incoming)
+                    pageNumber += 1
+                } else {
+                    seenIDs.removeAll()
+                    seenIDs.formUnion(incoming.map(\.id))
+                    if !incoming.isEmpty { works = incoming }
+                    pageNumber = 1
+                }
+                if let nextCursor = page.cursor, cursorHistory.contains(nextCursor) {
+                    paused = true
+                    hasNext = false
+                } else {
+                    if let nextCursor = page.cursor { cursorHistory.insert(nextCursor) }
+                    emptyPages = incoming.isEmpty ? emptyPages + 1 : 0
+                    paused = emptyPages >= 3
+                    cursor = page.cursor
+                    hasNext = page.hasNext && !paused
+                    if !incognito, !works.isEmpty {
+                        HomePreviewCache.save(works: Array(works.prefix(40)), site: site.key, identity: identity)
+                    }
+                }
+            } catch {
+                if !Task.isCancelled {
+                    // A safe snapshot remains readable while the refresh can be retried.
+                    failed = true
+                }
+            }
         }.siteConfirmation(prompt, tr: tr)
         .sheet(item: $selected) { work in
             SiteDetails(session: session, library: library, site: site, workId: work.id, preview: work, locale: locale,
@@ -2028,6 +2105,63 @@ private struct HomeRefresh: ViewModifier {
             .frame(minWidth: 440, minHeight: 360)
             #endif
         }
+    }
+}
+
+private struct HomePreviewCacheEntry: Codable {
+    let id: String
+    let title: String
+    let cover: String?
+    let coverAspect: Double?
+    let mediaKind: String?
+    let badge: String?
+    let badgeColor: String?
+    let uploaded: String?
+}
+
+private struct HomePreviewCacheRecord: Codable {
+    let savedAt: Date
+    let identity: String
+    let items: [HomePreviewCacheEntry]
+}
+
+private enum HomePreviewCache {
+    private static let prefix = "hentai-park.home-preview."
+
+    private static func key(_ site: String) -> String {
+        prefix + site.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+    }
+
+    static func clear(site: String) { UserDefaults.standard.removeObject(forKey: key(site)) }
+
+    static func load(site: String, identity: String) -> [SiteWork]? {
+        guard let data = UserDefaults.standard.data(forKey: key(site)),
+              let record = try? JSONDecoder().decode(HomePreviewCacheRecord.self, from: data),
+              record.identity == identity,
+              Date().timeIntervalSince(record.savedAt) <= 15 * 60 else { return nil }
+        return record.items.prefix(40).compactMap { entry in
+            var object: [String: Any] = ["id": entry.id, "title": entry.title]
+            if let cover = entry.cover { object["cover"] = cover }
+            if let aspect = entry.coverAspect { object["coverAspect"] = aspect }
+            if let media = entry.mediaKind { object["mediaKind"] = media }
+            if let badge = entry.badge { object["badge"] = badge }
+            if let color = entry.badgeColor { object["badgeColor"] = color }
+            if let uploaded = entry.uploaded { object["uploaded"] = uploaded }
+            guard JSONSerialization.isValidJSONObject(object),
+                  let data = try? JSONSerialization.data(withJSONObject: object),
+                  let work = try? JSONDecoder().decode(SiteWork.self, from: data) else { return nil }
+            return work
+        }
+    }
+
+    static func save(works: [SiteWork], site: String, identity: String) {
+        let items = works.prefix(40).map {
+            HomePreviewCacheEntry(id: $0.id, title: $0.title, cover: $0.cover,
+                coverAspect: $0.coverAspect, mediaKind: $0.mediaKind, badge: $0.badge,
+                badgeColor: $0.badgeColor, uploaded: $0.uploaded)
+        }
+        guard let data = try? JSONEncoder().encode(HomePreviewCacheRecord(savedAt: Date(), identity: identity, items: items)) else { return }
+        UserDefaults.standard.set(data, forKey: key(site))
     }
 }
 

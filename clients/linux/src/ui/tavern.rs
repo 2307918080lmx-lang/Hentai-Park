@@ -408,6 +408,12 @@ fn conversation(shell: Rc<Shell>, page: Page, result: UiResult<Arc<TavernChat>>)
         });
     });
     page.body.append(&save);
+    let session_actions = row(8);
+    let branch = gtk::Button::with_label(&shell.tr("从此处创建分支"));
+    let rollback = gtk::Button::with_label(&shell.tr("回滚上一条"));
+    session_actions.append(&branch);
+    session_actions.append(&rollback);
+    page.body.append(&session_actions);
     let c = chat.clone();
     let h = history.clone();
     page.scope.run(
@@ -418,6 +424,48 @@ fn conversation(shell: Rc<Shell>, page: Page, result: UiResult<Arc<TavernChat>>)
             }
         },
     );
+    {
+        let (s, p, c) = (shell.clone(), page.clone(), chat.clone());
+        branch.connect_clicked(move |_| {
+            let (s, p, c) = (s.clone(), p.clone(), c.clone());
+            p.scope.clone().run(
+                move |_| {
+                    let doc = parse(&c.document().map_err(|_| "加载失败")?)?;
+                    let index = rows(&doc["messages"])
+                        .len()
+                        .checked_sub(1)
+                        .ok_or("暂无可分支的消息")?;
+                    c.branch(index as u32).map_err(|_| "操作失败，请重试")
+                },
+                move |result| match result {
+                    Ok(next_chat) => {
+                        let next = s.page(&s.tr("分支会话"), false);
+                        conversation(s, next, Ok(next_chat));
+                    }
+                    Err(e) => s.toast(&s.tr(e)),
+                },
+            );
+        });
+    }
+    {
+        let (s, p, c, h) = (shell.clone(), page.clone(), chat.clone(), history.clone());
+        rollback.connect_clicked(move |_| {
+            let (s, p, c, h) = (s.clone(), p.clone(), c.clone(), h.clone());
+            p.scope.clone().run(
+                move |_| {
+                    let doc = parse(&c.document().map_err(|_| "加载失败")?)?;
+                    let messages = rows(&doc["messages"]);
+                    let index = messages.len().checked_sub(1).ok_or("暂无可回滚的消息")?;
+                    let op = json!({"action":"truncate","index":index,"keep":false,"expected":messages[index]});
+                    parse(&c.change(op.to_string()).map_err(|_| "操作失败，请重试")?)
+                },
+                move |result| match result {
+                    Ok(doc) => messages(&h, &doc),
+                    Err(e) => s.toast(&s.tr(e)),
+                },
+            );
+        });
+    }
     send.connect_clicked(move |button| {
         let (endpoint, model, key, text) = (
             base.text().to_string(),

@@ -39,6 +39,14 @@ internal suspend fun <T> sourceCall(context:Context,proxy:String,run:(SourceServ
         run(service, request)
     }
 
+internal fun SourceService.applyPluginChange(context: Context, offer: PluginOffer, request: Request) {
+    val info = JSONObject(offer.description())
+    val source = info.optJSONObject("manifest")?.optString("key").orEmpty()
+        .ifBlank { info.optJSONObject("existing")?.optString("key").orEmpty() }
+    confirmPlugin(offer, AndroidRecoveryBrowser, request)
+    if (source.isNotBlank()) HomeSnapshots.invalidate(context, source)
+}
+
 internal suspend fun checkInstalledPlugins(context: Context, prefs: ReaderPreferences): Pair<List<PluginChange>, String?> =
     sourceCall(context, prefs.proxy) { service, request ->
         val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
@@ -175,7 +183,7 @@ internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,ch
                             try {
                                 sourceCall(context,prefs.proxy) { service,request ->
                                     service.previewPluginChange(change,version,request).use { candidate ->
-                                        service.confirmPlugin(candidate,AndroidRecoveryBrowser,request)
+                                        service.applyPluginChange(context, candidate, request)
                                     }
                                 }
                                 applied.add(change)
@@ -208,7 +216,11 @@ internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,ch
                         "builtin"->"内置站点";"official"->"官方站点仓库";else->"第三方站点"
                     }),prefs.tr("已停用").takeIf{!row.optBoolean("enabled",true)}).joinToString(" · "))
                 },trailingContent={Switch(checked=row.optBoolean("enabled",true),enabled=!busy,onCheckedChange={enabled->work {
-                    sourceCall(context,prefs.proxy){s,r->s.setPluginEnabled(row.getString("key"),enabled,r)}
+                    sourceCall(context, prefs.proxy) { s, r ->
+                        val source = row.getString("key")
+                        s.setPluginEnabled(source, enabled, r)
+                        HomeSnapshots.invalidate(context, source)
+                    }
                     prefs.displayOrder.clear()
                     revision++
                 }})})
@@ -272,7 +284,7 @@ internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,ch
     offer?.let {candidate->
         PluginReview(prefs,candidate,busy,message,{offer=null}) {
             work {
-                sourceCall(context,prefs.proxy){s,r->s.confirmPlugin(candidate,AndroidRecoveryBrowser,r)}
+                sourceCall(context,prefs.proxy){s,r->s.applyPluginChange(context, candidate, r)}
                 prefs.displayOrder.clear()
                 offer=null;changes=emptyList();revision++
             }
@@ -368,7 +380,7 @@ internal fun PluginMaintenance(source:String,prefs:ReaderPreferences,leave:()->U
             scope.launch {
                 try {
                     val removing=JSONObject(chosen.description()).optBoolean("personal")
-                    sourceCall(context,prefs.proxy){s,r->s.confirmPlugin(chosen,AndroidRecoveryBrowser,r)}
+                    sourceCall(context,prefs.proxy){s,r->s.applyPluginChange(context, chosen, r)}
                     prefs.displayOrder.clear();offer=null
                     if(removing) leave() else {attempt++;updated()}
                 } catch(e:CancellationException){throw e}

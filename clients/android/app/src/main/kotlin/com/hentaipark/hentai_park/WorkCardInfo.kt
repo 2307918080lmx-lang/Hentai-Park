@@ -1,15 +1,9 @@
 package com.hentaipark.hentai_park
 
 import android.icu.text.CompactDecimalFormat
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -25,8 +19,7 @@ internal class WorkCardProgress(
     private val loaded: Set<String> = emptySet(),
 ) {
     fun position(source: String, id: String) = positions[source to id]
-    fun fraction(source: String, row: JSONObject): Float =
-        fractions[source to row.optString("id")] ?: 0f
+    fun fraction(source: String, id: String): Float = fractions[source to id] ?: 0f
     fun isFavorite(source: String, id: String) = (source to id) in favorites
     fun withFavorites(favorites: Set<Pair<String, String>>) =
         WorkCardProgress(positions, fractions, favorites, loaded)
@@ -37,20 +30,16 @@ internal class WorkCardProgress(
         if (ids == loaded) return this
         if (ids.isEmpty()) return Empty
         val nextPositions = positions.filterKeys { it.second in ids }.toMutableMap()
-        val nextFractions = fractions.filterKeys { it.second in ids }.toMutableMap()
         val nextFavorites = favorites.filterTo(mutableSetOf()) { it.second in ids }
         val added = ids.filterNot { it in loaded }
         if (added.isNotEmpty()) {
             for (entry in store.workCardStatuses(source, added, includeHistory)) {
                 val identity = source to entry.work
                 if (entry.favorite) nextFavorites.add(identity)
-                entry.progress?.let {
-                    nextPositions[identity] = it.history
-                    if (it.fraction > 0f) nextFractions[identity] = it.fraction
-                }
+                entry.progress?.let { nextPositions[identity] = it.history }
             }
         }
-        return WorkCardProgress(nextPositions, nextFractions, nextFavorites, ids)
+        return WorkCardProgress(nextPositions, emptyMap(), nextFavorites, ids)
     }
 
     companion object {
@@ -89,19 +78,6 @@ internal fun rememberWorkCardProgress(
             }
         }.value
     }
-}
-
-@Composable
-internal fun WorkCardProgressBar(progress: Float, modifier: Modifier = Modifier) {
-    if (progress <= 0f) return
-    LinearProgressIndicator(
-        progress = { progress },
-        modifier = modifier.fillMaxWidth().height(3.dp),
-        trackColor = ParkScrims.soft,
-        strokeCap = StrokeCap.Butt,
-        gapSize = 0.dp,
-        drawStopIndicator = {},
-    )
 }
 
 internal fun workListMetadata(row: JSONObject, kind: String, category: String, prefs: ReaderPreferences): String {

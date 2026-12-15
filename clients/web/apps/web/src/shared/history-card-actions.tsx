@@ -50,7 +50,19 @@ export function HistoryCardActions({ work }: { work: ApiWork }) {
       const values = Array.isArray(current) ? current : [];
       if (!values.includes(value)) await api.updateSettings({ [key]: [...values, value] }, version);
       window.dispatchEvent(new Event('hp:invalidate'));
-      showToast(t(author ? '已屏蔽作者' : '已屏蔽作品'), 'success');
+      showToast(t(author ? '已屏蔽作者' : '已屏蔽作品'), 'success', {
+        actionLabel: t('撤销'),
+        onAction: async () => {
+          try {
+            const latest = await api.settings();
+            const list = Array.isArray(latest.settings[key]) ? (latest.settings[key] as unknown[]) : [];
+            await api.updateSettings({ [key]: list.filter((item) => item !== value) }, latest.version);
+            window.dispatchEvent(new Event('hp:invalidate'));
+          } catch (reason) {
+            showToast(errorMessage(reason), 'danger');
+          }
+        },
+      });
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {

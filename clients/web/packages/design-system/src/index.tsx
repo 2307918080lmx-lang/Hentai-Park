@@ -245,11 +245,11 @@ export function Skeleton({
   );
 }
 
-export function CoverCardSkeleton({ aspectRatio = '3 / 4' }: { aspectRatio?: string }) {
+export function CoverCardSkeleton({ aspectRatio = '7 / 10' }: { aspectRatio?: string | number }) {
   return (
-    <div className="work-card skeleton-card" aria-hidden="true">
-      <div className="home-skeleton-cover" style={{ aspectRatio }} />
-      <div className="work-meta">
+    <div className="work-card browse-cover-card skeleton-card" aria-hidden="true">
+      <div className="browse-cover-frame home-skeleton-cover" style={{ aspectRatio: String(aspectRatio) }} />
+      <div className="browse-card-body work-meta">
         <div className="home-skeleton-line home-skeleton-line-title" />
         <div className="home-skeleton-line home-skeleton-line-meta" />
       </div>
@@ -488,40 +488,75 @@ export function ConfirmProvider({
   );
 }
 
+export interface ToastAction {
+  actionLabel: string;
+  onAction: () => void | Promise<void>;
+}
+
 export interface ToastItem {
   id: number;
   message: string;
   tone?: 'info' | 'success' | 'warning' | 'danger';
+  action?: ToastAction;
 }
 
 let toastSeq = 0;
 const toastSubscribers = new Set<(item: ToastItem) => void>();
 
-export function showToast(message: string, tone: ToastItem['tone'] = 'info') {
-  const item: ToastItem = { id: ++toastSeq, message, tone };
+export function showToast(message: string, tone: ToastItem['tone'] = 'info', action?: ToastAction) {
+  const item: ToastItem = { id: ++toastSeq, message, tone, action };
   toastSubscribers.forEach((fn) => fn(item));
 }
 
 export function ToastHost() {
   const [items, setItems] = useState<ToastItem[]>([]);
+  const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
+
+  const dismiss = useCallback((id: number) => {
+    const timer = timers.current.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      timers.current.delete(id);
+    }
+    setItems((prev) => prev.filter((x) => x.id !== id));
+  }, []);
+
   useEffect(() => {
     const listener = (item: ToastItem) => {
       setItems((prev) => [...prev.slice(-3), item]);
-      setTimeout(() => {
+      const timer = setTimeout(() => {
+        timers.current.delete(item.id);
         setItems((prev) => prev.filter((x) => x.id !== item.id));
-      }, 3200);
+      }, item.action ? 4800 : 3200);
+      timers.current.set(item.id, timer);
     };
     toastSubscribers.add(listener);
     return () => {
       toastSubscribers.delete(listener);
+      timers.current.forEach((timer) => clearTimeout(timer));
+      timers.current.clear();
     };
   }, []);
+
   if (!items.length) return null;
   return (
     <div className="toast-host" role="status" aria-live="polite">
       {items.map((item) => (
         <div key={item.id} className={`toast-pill toast-${item.tone ?? 'info'}`}>
-          {item.message}
+          <span>{item.message}</span>
+          {item.action ? (
+            <button
+              type="button"
+              className="toast-action"
+              onClick={() => {
+                const action = item.action;
+                dismiss(item.id);
+                void action?.onAction();
+              }}
+            >
+              {item.action.actionLabel}
+            </button>
+          ) : null}
         </div>
       ))}
     </div>

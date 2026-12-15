@@ -1,4 +1,8 @@
-use crate::{connect::{connect_model, http1_tls_config}, transport::ConnectionTask, Error, Transport};
+use crate::{
+    connect::{connect_model, http1_tls_config},
+    transport::ConnectionTask,
+    Error, Transport,
+};
 use bytes::Bytes;
 use http::header;
 use http_body_util::{BodyExt, Full};

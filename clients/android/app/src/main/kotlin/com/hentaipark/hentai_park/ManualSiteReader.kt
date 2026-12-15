@@ -39,12 +39,39 @@ internal class ManualSiteReader {
     }.getOrNull()
 
     suspend fun read(context: Context, proxy: String, load: (SourceService, Request) -> BrowseResult): String {
+        return resolve(context, proxy, interactive = true) { deliver ->
+            sourceCall(context, proxy) { service, request -> deliver(load(service, request)) }
+        }
+    }
+
+    suspend fun homePage(
+        context: Context, proxy: String, source: String, arguments: String, interactive: Boolean,
+    ): String = resolve(context, proxy, interactive) { deliver ->
+        var page: HomeFeedPage? = null
+        try {
+            HomeFeedQueue.run({ page?.canRetry() == true }) {
+                sourceCall(context, proxy) { service, request ->
+                    val current = page ?: service.homeFeedPage(source, arguments, request).also { page = it }
+                    deliver(current.read(request))
+                }
+            }
+        } finally {
+            page?.close()
+        }
+    }
+
+    private suspend fun resolve(
+        context: Context, proxy: String, interactive: Boolean,
+        load: suspend ((BrowseResult) -> Unit) -> Unit,
+    ): String {
         val startedAt = android.os.SystemClock.elapsedRealtime()
         var result: BrowseResult? = null
         try {
-            sourceCall(context, proxy) { service, request -> result = load(service, request) }
+            // Assign before returning from IO so cancellation can't leak the confirmation handle.
+            load { result = it }
             result?.content?.let { return it }
             val page = checkNotNull(result?.confirmation)
+            if (!interactive) throw SourceFailure.ConfirmationRequired()
             val origin = originKey(page.url())
             val decision = queue.withLock {
                 if (origin != null) {

@@ -1,5 +1,6 @@
 use super::*;
 use park_ffi::PluginOffer;
+mod home;
 mod maintenance;
 mod rankings;
 mod reverse;
@@ -44,6 +45,7 @@ pub(super) fn discover(shell: Rc<Shell>) {
                 }));
             }
             p.body.append(&shortcuts);
+            home::render(&shell, &p, rows(&data));
             let search = gtk::SearchEntry::new();
             search.set_placeholder_text(Some(&shell.tr("搜索站点")));
             p.body.append(&search);

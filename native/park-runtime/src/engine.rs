@@ -63,7 +63,12 @@ impl Invocation {
         self
     }
     pub fn check(&self) -> Result<(), Error> {
-        if self.cancelled.is_cancelled() || self.read_scope.as_ref().is_some_and(|scope| !scope.active()) {
+        if self.cancelled.is_cancelled()
+            || self
+                .read_scope
+                .as_ref()
+                .is_some_and(|scope| !scope.active())
+        {
             Err(Error::Cancelled)
         } else if Instant::now() >= self.deadline {
             Err(Error::Timeout)
@@ -392,7 +397,9 @@ mod tests {
             .expect("polyfills.js");
         let mut html = String::from("<!doctype html><html><body>");
         for i in 0..70000 {
-            html.push_str(&format!(r#"<div class="pageList" data-pageNo="{i}"></div> "#));
+            html.push_str(&format!(
+                r#"<div class="pageList" data-pageNo="{i}"></div> "#
+            ));
         }
         html.push_str(r#"<div class="product-list-title"><a href="/tora_r/ec/item/040031000001/">Title</a></div></body></html>"#);
         struct Cap(String);
@@ -401,7 +408,9 @@ mod tests {
                 if op == "persist" {
                     return Ok(Value::Null);
                 }
-                Ok(json!({"status":200,"url":"https://ec.toranoana.jp/","headers":{"content-type":"text/html"},"body":self.0}))
+                Ok(
+                    json!({"status":200,"url":"https://ec.toranoana.jp/","headers":{"content-type":"text/html"},"body":self.0}),
+                )
             }
         }
         let script = r#"Park.register({
@@ -424,7 +433,11 @@ mod tests {
         )
         .unwrap();
         let out = eng
-            .invoke("feed", &[json!("a"), json!({})], Invocation::new(Duration::from_secs(60)))
+            .invoke(
+                "feed",
+                &[json!("a"), json!({})],
+                Invocation::new(Duration::from_secs(60)),
+            )
             .unwrap();
         assert_eq!(out["ok"], true, "unexpected failure: {out}");
         assert_eq!(out["value"]["count"], 1);

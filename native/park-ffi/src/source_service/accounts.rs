@@ -26,15 +26,27 @@ pub struct SiteCookie {
 #[uniffi::export]
 impl SiteDocumentSession {
     pub fn request_headers(&self) -> Result<HashMap<String, String>> {
-        self.0.request_headers().map_err(|_| SourceFailure::Unavailable)
+        self.0
+            .request_headers()
+            .map_err(|_| SourceFailure::Unavailable)
     }
     pub fn user_agent(&self) -> Option<String> {
         self.0.user_agent()
     }
-    pub fn active(&self)->bool {self.0.active()}
-    pub fn allows(&self,address:String)->bool {url::Url::parse(&address).is_ok_and(|u|self.0.allowed(&u))}
-    pub fn for_webview(&self)->Result<Vec<SiteCookie>> {
-        Ok(self.0.seed().map_err(|_|SourceFailure::Unavailable)?.into_iter().map(|(address,header)|SiteCookie{address,header}).collect())
+    pub fn active(&self) -> bool {
+        self.0.active()
+    }
+    pub fn allows(&self, address: String) -> bool {
+        url::Url::parse(&address).is_ok_and(|u| self.0.allowed(&u))
+    }
+    pub fn for_webview(&self) -> Result<Vec<SiteCookie>> {
+        Ok(self
+            .0
+            .seed()
+            .map_err(|_| SourceFailure::Unavailable)?
+            .into_iter()
+            .map(|(address, header)| SiteCookie { address, header })
+            .collect())
     }
     pub fn finish_verification(
         &self,
@@ -47,16 +59,29 @@ impl SiteDocumentSession {
             .finish_verification(&url, &cookies, &user_agent)
             .map_err(|_| SourceFailure::Unavailable)
     }
-    pub fn finish_login(&self,address:String,cookies:Vec<String>)->Result<()> {
-        let url=url::Url::parse(&address).map_err(|_|SourceFailure::Unsupported)?;
-        self.0.finish_login(&url,&cookies).map_err(|_|SourceFailure::Unavailable)
+    pub fn finish_login(&self, address: String, cookies: Vec<String>) -> Result<()> {
+        let url = url::Url::parse(&address).map_err(|_| SourceFailure::Unsupported)?;
+        self.0
+            .finish_login(&url, &cookies)
+            .map_err(|_| SourceFailure::Unavailable)
     }
 }
 #[uniffi::export]
 impl SourceService {
-    pub fn site_document(&self,source:String,address:String,login:bool,request:Arc<Request>)->Result<Arc<SiteDocumentSession>> {
-        let url=url::Url::parse(&address).map_err(|_|SourceFailure::Unsupported)?;
-        Ok(Arc::new(SiteDocumentSession(self.catalog.site_window(&source,&url,login,plugins::budget(&request))?)))
+    pub fn site_document(
+        &self,
+        source: String,
+        address: String,
+        login: bool,
+        request: Arc<Request>,
+    ) -> Result<Arc<SiteDocumentSession>> {
+        let url = url::Url::parse(&address).map_err(|_| SourceFailure::Unsupported)?;
+        Ok(Arc::new(SiteDocumentSession(self.catalog.site_window(
+            &source,
+            &url,
+            login,
+            plugins::budget(&request),
+        )?)))
     }
     pub fn source_options(&self, source: String, request: Arc<Request>) -> Result<String> {
         Ok(self
@@ -75,12 +100,20 @@ impl SourceService {
         let value = source_option_value(&json_value)?;
         Ok(self
             .catalog
-            .source_options(&source, Some((&name, value)), false, plugins::budget(&request))?
+            .source_options(
+                &source,
+                Some((&name, value)),
+                false,
+                plugins::budget(&request),
+            )?
             .to_string())
     }
 
     pub fn plugin_options(&self, source: String, request: Arc<Request>) -> Result<String> {
-        Ok(self.catalog.source_options(&source, None, true, plugins::budget(&request))?.to_string())
+        Ok(self
+            .catalog
+            .source_options(&source, None, true, plugins::budget(&request))?
+            .to_string())
     }
 
     pub fn set_plugin_option(
@@ -91,7 +124,15 @@ impl SourceService {
         request: Arc<Request>,
     ) -> Result<String> {
         let value = source_option_value(&json_value)?;
-        Ok(self.catalog.source_options(&source, Some((&name, value)), true, plugins::budget(&request))?.to_string())
+        Ok(self
+            .catalog
+            .source_options(
+                &source,
+                Some((&name, value)),
+                true,
+                plugins::budget(&request),
+            )?
+            .to_string())
     }
 
     pub fn site_account(&self, source: String, request: Arc<Request>) -> Result<SiteAccount> {
@@ -109,8 +150,17 @@ impl SourceService {
         })
     }
 
-    pub fn set_managed_account(&self, source: String, enabled: bool, request: Arc<Request>) -> Result<()> {
-        downloads::checked(self.catalog.set_managed_account(&source, enabled, plugins::budget(&request))?)?;
+    pub fn set_managed_account(
+        &self,
+        source: String,
+        enabled: bool,
+        request: Arc<Request>,
+    ) -> Result<()> {
+        downloads::checked(self.catalog.set_managed_account(
+            &source,
+            enabled,
+            plugins::budget(&request),
+        )?)?;
         Ok(())
     }
 

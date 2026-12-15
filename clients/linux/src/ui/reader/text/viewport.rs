@@ -28,7 +28,8 @@ impl Translation {
             store: app.store.clone(),
             service: app.service.clone(),
             locale: app.locale(),
-            engine: app.preferences["translateEngine"]
+            engine: app
+                .pref("translateEngine")
                 .as_str()
                 .unwrap_or("google")
                 .into(),

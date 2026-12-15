@@ -111,7 +111,9 @@ pub(super) fn controls(shell: Rc<Shell>, page: Page) {
                 let handler = p
                     .body
                     .connect_unmap(move |_| signal.store(true, Ordering::Relaxed));
-                let dir = s.app.preferences["downloadDirectory"]
+                let dir = s
+                    .app
+                    .pref("downloadDirectory")
                     .as_str()
                     .filter(|v| !v.is_empty())
                     .map(std::path::PathBuf::from)

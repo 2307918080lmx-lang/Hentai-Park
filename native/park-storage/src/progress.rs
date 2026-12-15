@@ -273,9 +273,14 @@ impl Ledger {
         turn: PageTurn,
         cancelled: &impl Fn() -> bool,
     ) -> Result<ChapterProgress> {
-        self.turn_page_with_read_event(turn,cancelled).map(|(progress,_)|progress)
+        self.turn_page_with_read_event(turn, cancelled)
+            .map(|(progress, _)| progress)
     }
-    pub fn turn_page_with_read_event(&self,turn:PageTurn,cancelled:&impl Fn()->bool)->Result<(ChapterProgress,bool)> {
+    pub fn turn_page_with_read_event(
+        &self,
+        turn: PageTurn,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<(ChapterProgress, bool)> {
         if turn.page_index < 0 || turn.page_index >= turn.page_count || turn.updated_ms < 0 {
             return Err(Error::InvalidProgress);
         }
@@ -284,14 +289,14 @@ impl Ledger {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let key = &turn.key;
         let old = lookup(&tx, self.layout, key)?;
-        let already_read=old.as_ref().is_some_and(|row| row.read);
+        let already_read = old.as_ref().is_some_and(|row| row.read);
         if let Some(old) = old {
             if old.page_updated_ms >= Some(turn.updated_ms) {
                 return if old.page_updated_ms == Some(turn.updated_ms)
                     && old.page_index == turn.page_index
                     && old.page_count == turn.page_count
                 {
-                    Ok((old,false))
+                    Ok((old, false))
                 } else {
                     Err(Error::Conflict)
                 };
@@ -324,7 +329,10 @@ impl Ledger {
                 turn.page_count
             ],
         )?;
-        Ok((commit_progress(tx, self.layout, key, cancelled)?,finished && !already_read))
+        Ok((
+            commit_progress(tx, self.layout, key, cancelled)?,
+            finished && !already_read,
+        ))
     }
     pub fn save_position(
         &self,

@@ -17,7 +17,9 @@ type Result<T> = std::result::Result<T, Error>;
 
 fn read(path: &Path) -> Result<Option<Vec<u8>>> {
     match fs::symlink_metadata(path) {
-        Ok(info) if info.is_file() => crate::privacy::read(path).map(Some).map_err(|_| Error::IoFailure),
+        Ok(info) if info.is_file() => crate::privacy::read(path)
+            .map(Some)
+            .map_err(|_| Error::IoFailure),
         Ok(_) => Err(Error::InvalidJournal),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         Err(_) => Err(Error::IoFailure),
@@ -202,9 +204,14 @@ pub fn set_enabled(root: &Path, key: &str, enabled: bool) -> Result<()> {
 }
 
 /// 调用方持有登记表写锁。只更新顺序，保留并发安装或配置留下的全部字段。
-pub fn order_sources(root: &Path, change: impl FnOnce(&mut Vec<Value>) -> Result<()>) -> Result<()> {
+pub fn order_sources(
+    root: &Path,
+    change: impl FnOnce(&mut Vec<Value>) -> Result<()>,
+) -> Result<()> {
     let mut list = registry(root)?;
-    let rows = list["sources"].as_array_mut().ok_or(Error::InvalidJournal)?;
+    let rows = list["sources"]
+        .as_array_mut()
+        .ok_or(Error::InvalidJournal)?;
     rows.sort_by_key(|row| row["order"].as_i64().unwrap_or(0));
     change(rows)?;
     for (index, row) in rows.iter_mut().enumerate() {

@@ -12,7 +12,17 @@ pub fn open_host_video(
     system_roots: Vec<Vec<u8>>,
     request: Arc<Request>,
 ) -> Result<Arc<PlaybackSession>> {
-    let lines = host_lines(source, manifest, entries, cache_directory, proxy, system_roots, None, false, &request)?;
+    let lines = host_lines(
+        source,
+        manifest,
+        entries,
+        cache_directory,
+        proxy,
+        system_roots,
+        None,
+        false,
+        &request,
+    )?;
     let selected = preferred_line(&lines.grant).ok_or(SourceFailure::Unsupported)?;
     lines.play(
         i32::try_from(selected).map_err(|_| SourceFailure::Unsupported)?,
@@ -22,7 +32,10 @@ pub fn open_host_video(
 
 pub(super) fn preferred_line(lines: &[VideoSource]) -> Option<usize> {
     lines.iter().position(|line| line.preferred).or_else(|| {
-        lines.iter().enumerate().max_by_key(|(i, line)| (line.quality, std::cmp::Reverse(*i)))
+        lines
+            .iter()
+            .enumerate()
+            .max_by_key(|(i, line)| (line.quality, std::cmp::Reverse(*i)))
             .map(|(index, _)| index)
     })
 }
@@ -31,17 +44,40 @@ pub(super) fn preferred_line(lines: &[VideoSource]) -> Option<usize> {
 #[cfg(target_os = "windows")]
 #[uniffi::export]
 pub fn host_episode_lines(
-    key: ChapterKey, manifest: String, entries: String, cache_directory: String,
-    proxy: String, system_roots: Vec<Vec<u8>>, request: Arc<Request>,
+    key: ChapterKey,
+    manifest: String,
+    entries: String,
+    cache_directory: String,
+    proxy: String,
+    system_roots: Vec<Vec<u8>>,
+    request: Arc<Request>,
 ) -> Result<Arc<VideoLines>> {
-    if key.work_id.is_empty() || key.chapter_id.is_empty() { return Err(SourceFailure::Unsupported); }
-    host_lines(key.source, manifest, entries, cache_directory, proxy, system_roots,
-        Some((key.work_id, key.chapter_id)), false, &request)
+    if key.work_id.is_empty() || key.chapter_id.is_empty() {
+        return Err(SourceFailure::Unsupported);
+    }
+    host_lines(
+        key.source,
+        manifest,
+        entries,
+        cache_directory,
+        proxy,
+        system_roots,
+        Some((key.work_id, key.chapter_id)),
+        false,
+        &request,
+    )
 }
 
 pub(super) fn host_lines(
-    source: String, manifest: String, entries: String, cache_directory: String,
-    proxy: String, system_roots: Vec<Vec<u8>>, episode: Option<(String, String)>, require_live: bool, request: &Request,
+    source: String,
+    manifest: String,
+    entries: String,
+    cache_directory: String,
+    proxy: String,
+    system_roots: Vec<Vec<u8>>,
+    episode: Option<(String, String)>,
+    require_live: bool,
+    request: &Request,
 ) -> Result<Arc<VideoLines>> {
     if manifest.len() > 2 * 1024 * 1024 || entries.len() > 2 * 1024 * 1024 {
         return Err(SourceFailure::Unsupported);
@@ -53,8 +89,12 @@ pub(super) fn host_lines(
         return Err(SourceFailure::Unsupported);
     }
     let live = manifest["type"] == "video" && manifest["category"] == "live";
-    if episode.is_some() && live { return Err(SourceFailure::Unsupported); }
-    if require_live && (!live || manifest["capabilities"]["videos"] != true) { return Err(SourceFailure::Unsupported); }
+    if episode.is_some() && live {
+        return Err(SourceFailure::Unsupported);
+    }
+    if require_live && (!live || manifest["capabilities"]["videos"] != true) {
+        return Err(SourceFailure::Unsupported);
+    }
     let sessions = Arc::new(Sessions::new(std::path::Path::new(&cache_directory)));
     let host = RouteHost::open(cache_directory, sessions, proxy, system_roots)?;
     host.lines(source, &manifest, &entries, live, episode, request, None)

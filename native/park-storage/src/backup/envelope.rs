@@ -31,7 +31,9 @@ impl Write for Packed {
         self.0.extend_from_slice(bytes);
         Ok(bytes.len())
     }
-    fn flush(&mut self) -> io::Result<()> { Ok(()) }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 fn key(header: &[u8; HEADER], password: Option<&str>) -> Result<[u8; 32]> {
@@ -117,7 +119,9 @@ pub(super) fn open(
             break;
         }
         let len = bytes.len();
-        if len > MAX_FILE - HEADER - packed.len() { return Err(Error::Invalid); }
+        if len > MAX_FILE - HEADER - packed.len() {
+            return Err(Error::Invalid);
+        }
         packed.try_reserve(len).map_err(|_| Error::Invalid)?;
         packed.extend_from_slice(bytes);
         file.consume(len);

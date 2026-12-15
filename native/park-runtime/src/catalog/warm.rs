@@ -161,7 +161,11 @@ impl WarmPool {
         rx.recv().map_err(|_| ())
     }
 
-    fn checkout_existing(&self, key: &str, spec: &WarmSpec) -> Option<(u64, mpsc::SyncSender<Job>)> {
+    fn checkout_existing(
+        &self,
+        key: &str,
+        spec: &WarmSpec,
+    ) -> Option<(u64, mpsc::SyncSender<Job>)> {
         let mut stale = None;
         let out = {
             let mut guard = self.state.lock().ok()?;
@@ -221,7 +225,11 @@ impl WarmPool {
         }
     }
 
-    fn spawn_worker(&self, spec: WarmSpec, open: &OpenSpec) -> Option<(u64, mpsc::SyncSender<Job>)> {
+    fn spawn_worker(
+        &self,
+        spec: WarmSpec,
+        open: &OpenSpec,
+    ) -> Option<(u64, mpsc::SyncSender<Job>)> {
         let mut to_stop = Vec::new();
         {
             let mut guard = self.state.lock().ok()?;
@@ -374,10 +382,7 @@ fn worker_main(
                 }
             }
         };
-        let keep = result.is_ok()
-            && runtime
-                .as_ref()
-                .is_some_and(SourceRuntime::is_reusable);
+        let keep = result.is_ok() && runtime.as_ref().is_some_and(SourceRuntime::is_reusable);
         let _ = job.reply.send(result);
         if !keep {
             break;
@@ -385,7 +390,11 @@ fn worker_main(
     }
     drop(runtime);
     if let Ok(mut guard) = pool.lock() {
-        if guard.entries.get(&key).is_some_and(|e| e.id == id && !e.in_use) {
+        if guard
+            .entries
+            .get(&key)
+            .is_some_and(|e| e.id == id && !e.in_use)
+        {
             guard.entries.remove(&key);
         }
     }

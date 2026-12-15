@@ -1221,6 +1221,12 @@ struct MovieReader: View {
   func makeUIViewController(context: Context) -> AVPlayerViewController {
     let controller = AVPlayerViewController()
     controller.updatesNowPlayingInfoCenter = automaticNowPlaying
+    // Use the system PiP handoff whenever the device supports it.  AVPlayer
+    // retains the current time and resumes the same item when PiP returns.
+    controller.allowsPictureInPicturePlayback = AVPictureInPictureController.isPictureInPictureSupported
+    if #available(iOS 14.2, *) {
+      controller.canStartPictureInPictureAutomaticallyFromInline = true
+    }
     controller.player = player
     controller.view.addGestureRecognizer(context.coordinator.hold)
     return controller

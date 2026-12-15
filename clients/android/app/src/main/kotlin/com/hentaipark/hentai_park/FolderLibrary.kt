@@ -132,7 +132,7 @@ internal fun FolderLibrary(prefs: ReaderPreferences, back: () -> Unit) {
     val active = root
     val idle = !busy && !scanning && selected == null
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = ParkGap.iconEdge, end = ParkGap.page - 6.dp), verticalAlignment = Alignment.CenterVertically) {
             ParkBackButton(prefs, onClick=::close)
             ParkBarTitle(prefs.tr("只读文件夹"))
             if (active != null) {

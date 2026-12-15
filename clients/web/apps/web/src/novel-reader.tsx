@@ -1,3 +1,4 @@
+import { ownMediaControls } from './media-session.js';
 import { uuid } from './uuid.js';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -528,12 +529,19 @@ export function NovelReader({ reader, initialOffset, onOffsetChange }: NovelRead
     };
     document.addEventListener('visibilitychange', hidden);
     window.addEventListener('pagehide', stopSpeech);
+    window.addEventListener('hp:stop-narration', stopSpeech);
     return () => {
       document.removeEventListener('visibilitychange', hidden);
       window.removeEventListener('pagehide', stopSpeech);
+      window.removeEventListener('hp:stop-narration', stopSpeech);
       stopSpeech();
     };
   }, [stopSpeech, p.voiceBackgroundPlayback]);
+
+  useEffect(() => {
+    if (!speaking) return;
+    return ownMediaControls({pause:stopSpeech, stop:stopSpeech});
+  }, [speaking, stopSpeech]);
 
   const speak = () => {
     setNoticeTarget('controls');
@@ -549,18 +557,6 @@ export function NovelReader({ reader, initialOffset, onOffsetChange }: NovelRead
     const generation = ++speechGeneration.current;
     speechActive.current = true;
     setSpeaking(true);
-    if ('mediaSession' in navigator) {
-      try {
-        navigator.mediaSession.metadata = new MediaMetadata({
-          title: reader.title ?? '',
-          artist: reader.workTitle ?? 'HentaiPark',
-        });
-        navigator.mediaSession.setActionHandler('pause', stopSpeech);
-        navigator.mediaSession.setActionHandler('stop', stopSpeech);
-      } catch {
-        /* Optional MediaSession */
-      }
-    }
     const updatePos = (offset: number) => {
       if (generation !== speechGeneration.current || !alive.current) return;
       const next = safeOffset(body, offset);

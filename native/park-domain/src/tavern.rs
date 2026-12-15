@@ -9,7 +9,9 @@ pub fn validate_portrait(bytes: &[u8]) -> Result<()> {
     if bytes.is_empty() || bytes.len() > 12 * 1024 * 1024 {
         return Err(InvalidResource);
     }
-    let mut reader = png::Decoder::new(Cursor::new(bytes)).read_info().map_err(|_| InvalidResource)?;
+    let mut reader = png::Decoder::new(Cursor::new(bytes))
+        .read_info()
+        .map_err(|_| InvalidResource)?;
     let info = reader.info();
     if u64::from(info.width) * u64::from(info.height) > 40_000_000 {
         return Err(InvalidResource);
@@ -114,19 +116,30 @@ pub fn append_entries(book: &mut Value, bytes: &[u8]) -> Result<()> {
         }
     }
     let incoming = parse_resource("lorebook", "json", bytes)?;
-    let incoming = incoming.get("entries").unwrap_or(&incoming["data"]["entries"]);
+    let incoming = incoming
+        .get("entries")
+        .unwrap_or(&incoming["data"]["entries"]);
     let target = if book.get("entries").is_some() || !book["data"].is_object() {
         book
     } else {
         &mut book["data"]
     };
-    let target = target.as_object_mut().ok_or(InvalidResource)?
-        .entry("entries").or_insert_with(|| Value::Array(Vec::new()));
-    let identity = |id: &Value| id.as_str().map(str::to_owned).unwrap_or_else(|| id.to_string());
+    let target = target
+        .as_object_mut()
+        .ok_or(InvalidResource)?
+        .entry("entries")
+        .or_insert_with(|| Value::Array(Vec::new()));
+    let identity = |id: &Value| {
+        id.as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| id.to_string())
+    };
     let mut used = HashSet::new();
     for item in entries(target)? {
         for field in ["uid", "id"] {
-            if let Some(id) = item.get(field).filter(|v| !v.is_null()) { used.insert(identity(id)); }
+            if let Some(id) = item.get(field).filter(|v| !v.is_null()) {
+                used.insert(identity(id));
+            }
         }
     }
     let mut next = 0u64;
@@ -136,7 +149,9 @@ pub fn append_entries(book: &mut Value, bytes: &[u8]) -> Result<()> {
         for field in ["uid", "id"] {
             if let Some(id) = addition.get_mut(field).filter(|v| !v.is_null()) {
                 if !used.insert(identity(id)) {
-                    while !used.insert(next.to_string()) { next += 1; }
+                    while !used.insert(next.to_string()) {
+                        next += 1;
+                    }
                     *id = next.into();
                 }
             }
@@ -144,7 +159,9 @@ pub fn append_entries(book: &mut Value, bytes: &[u8]) -> Result<()> {
         match target {
             Value::Array(items) => items.push(addition),
             Value::Object(items) => {
-                while items.contains_key(&slot.to_string()) { slot += 1; }
+                while items.contains_key(&slot.to_string()) {
+                    slot += 1;
+                }
                 items.insert(slot.to_string(), addition);
             }
             _ => return Err(InvalidResource),

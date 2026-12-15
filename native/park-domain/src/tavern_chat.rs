@@ -236,10 +236,20 @@ impl Lore {
     }
 }
 pub fn preview_book(book: &Value, message: &str, mut roll: impl FnMut() -> f64) -> Value {
-    let book = if book["entries"].is_null() { fields(book) } else { book };
+    let book = if book["entries"].is_null() {
+        fields(book)
+    } else {
+        book
+    };
     let mut lore = Lore::default();
     let budget = num(book, "token_budget", 2048).clamp(0, 1_000_000) as usize;
-    lore.scan(book, &[json!({"content": message})], budget * 2, &Value::Null, &mut roll);
+    lore.scan(
+        book,
+        &[json!({"content": message})],
+        budget * 2,
+        &Value::Null,
+        &mut roll,
+    );
     json!({"count": lore.before.len() + lore.after.len(), "explanations": lore.explanations})
 }
 
@@ -291,17 +301,26 @@ pub fn apply(s: &mut Value, op: &Value) -> Result<()> {
         "input" => s["inputDraft"] = string("text")?.into(),
         "rename" => {
             let title = string("title")?.trim();
-            if title.is_empty() { return Err(InvalidResource); }
+            if title.is_empty() {
+                return Err(InvalidResource);
+            }
             s["title"] = title.into();
         }
         "editMessage" | "truncate" => {
-            let index = op["index"].as_u64().and_then(|n| usize::try_from(n).ok()).ok_or(InvalidResource)?;
+            let index = op["index"]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or(InvalidResource)?;
             let messages = s["messages"].as_array_mut().ok_or(InvalidResource)?;
             let message = messages.get(index).ok_or(InvalidResource)?;
-            if op.get("expected") != Some(message) { return Err(InvalidResource); }
+            if op.get("expected") != Some(message) {
+                return Err(InvalidResource);
+            }
             if action == "editMessage" {
                 let content = string("text")?;
-                if content.trim().is_empty() { return Err(InvalidResource); }
+                if content.trim().is_empty() {
+                    return Err(InvalidResource);
+                }
                 messages[index]["content"] = content.into();
                 if let Some(alternatives) = s["alternatives"].as_object_mut() {
                     alternatives.remove(&index.to_string());
@@ -310,7 +329,7 @@ pub fn apply(s: &mut Value, op: &Value) -> Result<()> {
                 let keep = index + usize::from(op["keep"].as_bool().ok_or(InvalidResource)?);
                 messages.truncate(keep);
                 if let Some(alternatives) = s["alternatives"].as_object_mut() {
-                    alternatives.retain(|key,_| key.parse::<usize>().is_ok_and(|i| i < keep));
+                    alternatives.retain(|key, _| key.parse::<usize>().is_ok_and(|i| i < keep));
                 }
             }
         }

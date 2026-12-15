@@ -21,16 +21,78 @@ public sealed class SiteVerification(string source, string operation, Uri origin
     public static bool IsPublicRead(string operation) =>
         operation is "feed" or "search" or "searchLink" or "metadataSearch" or "detail" or "metadataDetail";
 
-    // 只识别明确的挑战头或挑战文档。普通限流、嵌入式组件和封禁页不能靠用户验证恢复。
+    public static bool IsFirewallBlocked(int status, string body)
+    {
+        if (status != 403 || string.IsNullOrEmpty(body) || !body.Contains("cf-error-details", StringComparison.OrdinalIgnoreCase))
+            return false;
+        var sample = body[..Math.Min(body.Length, 65536)];
+        var plain = Regex.Replace(sample, "<[^>]+>", " ");
+        return Regex.IsMatch(plain, """you have been blocked|why have i been blocked|error(?:\s+code)?[\s:]*10(?:0[69]|20)\b""",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    }
+
+    public static bool IsVerificationTitle(string title, string html)
+    {
+        if (string.IsNullOrWhiteSpace(title) || IsFirewallBlocked(403, html)) return false;
+        var trimmed = title.Trim();
+        if (Regex.IsMatch(trimmed, """^(?:Just a moment(?:\.{3}|…)?\s*$|Attention Required!?\s*\|\s*Cloudflare\b)""",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            return true;
+        return html.Contains("cloudflare", StringComparison.OrdinalIgnoreCase) &&
+            Regex.IsMatch(trimmed, """^(?:请稍候|請稍候|请稍等|請稍等|しばらくお待ちください|잠시만 기다리세요|Un momento|Einen Moment|Один момент|لحظة واحدة)[\s.…!！]*$""",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    }
+
+    public static bool IsEmbeddedTurnstileHtml(string body)
+    {
+        if (string.IsNullOrEmpty(body)) return false;
+        var sample = body[..Math.Min(body.Length, 65536)];
+        if (!Regex.IsMatch(sample, """challenges\.cloudflare\.com/turnstile|\bcf-turnstile\b|name\s*=\s*["']cf-turnstile-response["']""",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            return false;
+        if (Regex.IsMatch(sample, """<(?:article|video|audio)\b""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            return false;
+        if (Regex.Matches(sample, """<a\b[^>]*\bhref\s*=""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant).Count >= 25)
+            return false;
+        var withoutScripts = Regex.Replace(sample, """<(?:script|style)\b[^>]*>[\s\S]*?</(?:script|style)>""", " ",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        var plain = Regex.Replace(withoutScripts, "<[^>]+>", " ");
+        var compactLength = 0;
+        var prevSpace = true;
+        foreach (var ch in plain)
+        {
+            if (char.IsWhiteSpace(ch))
+            {
+                if (!prevSpace) { compactLength++; prevSpace = true; }
+            }
+            else
+            {
+                compactLength++;
+                prevSpace = false;
+            }
+            if (compactLength >= 1500) return false;
+        }
+        return true;
+    }
+
+    // 只识别明确的挑战头、挑战文档或极简内嵌 Turnstile 拦截页。普通页面侧边组件、认证/付费页和明确封禁页不触发。
     public static bool IsChallenge(int status, string? type, string? mitigation, string body)
     {
         if (status is not (200 or 403 or 429 or 503)) return false;
         var sample = body[..Math.Min(body.Length, 65536)];
-        if (sample.Contains("cf-error-details", StringComparison.OrdinalIgnoreCase)) return false;
-        if (string.Equals(mitigation, "challenge", StringComparison.OrdinalIgnoreCase)) return true;
-        return type?.StartsWith("text/html", StringComparison.OrdinalIgnoreCase) == true &&
-            Regex.IsMatch(sample, """(?:window\.)?_cf_chl_opt\s*=|<form\b[^>]*\bid\s*=\s*["']challenge-form["']""",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+        if (IsFirewallBlocked(status, sample) || sample.Contains("cf-error-details", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (string.Equals(mitigation?.Trim(), "challenge", StringComparison.OrdinalIgnoreCase)) return true;
+        if (type?.Contains("text/html", StringComparison.OrdinalIgnoreCase) != true) return false;
+        if (Regex.IsMatch(sample, """(?:window\.)?_cf_chl_opt\s*=|\bid\s*=\s*["'](?:challenge-form|cf-challenge-running)["']""",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking))
+            return true;
+        if (status is 403 or 429 or 503)
+        {
+            var titleMatch = Regex.Match(sample, """<title[^>]*>([^<]*)</title>""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            if (titleMatch.Success && IsVerificationTitle(titleMatch.Groups[1].Value, sample)) return true;
+        }
+        return IsEmbeddedTurnstileHtml(sample);
     }
 
     public bool Allows(string address, bool subresource) =>

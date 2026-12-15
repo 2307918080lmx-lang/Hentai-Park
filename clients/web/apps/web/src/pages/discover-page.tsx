@@ -3,7 +3,7 @@ import { EmptyState, StatusMessage, confirmAction, showToast } from '@hentai-par
 import { api, historyScopeKey, type ApiWork, type Source } from '../api.js';
 import { SourceCatalog, navigateClick } from '../app/app-context.js';
 import { FeatureIcon, categoryInScope, categoryLabels, domainHref, domainOrder } from '../browse-ui.js';
-import { clearBrowseSessions } from '../browse-session-cache.js';
+import { refreshBrowseSessions } from '../browse-session-cache.js';
 import { clearCoverImages } from '../cover-image.js';
 import { HomeSourcePicker, useHomePreferences } from '../home-preferences.js';
 import { siteResponseTimes } from '../site-speed.js';
@@ -236,11 +236,10 @@ export function DiscoverPage({
     if (refreshing || !prefs.ready || prefs.settings.dataSavingMode !== 'off') return;
     setRefreshing(true);
     try {
-      const result = await api.discovery({ categories: scope, refresh: true });
-      clearBrowseSessions();
       clearCoverImages();
+      const partial = await refreshBrowseSessions();
       setRetries((v) => v + 1);
-      if (result.sources.some(source => source.status === 'error')) showToast(t('部分站点暂不可用'), 'danger');
+      if (partial) showToast(t('部分站点暂不可用'), 'danger');
       else showToast(t('已刷新推荐内容'), 'success');
     } catch (error) {
       showToast(errorMessage(error), 'danger');
@@ -597,7 +596,7 @@ export function DiscoverPage({
                 visible
                 directory
                 navigate={navigate}
-                renderItem={(work) => <WorkCard work={work} navigate={navigate} cacheScope="cards" />}
+                renderItem={(work,aspect) => <WorkCard work={work} coverAspect={aspect} navigate={navigate} cacheScope="cards" />}
               />
             ))}
           </nav>
@@ -615,7 +614,7 @@ export function DiscoverPage({
                 visible
                 directory
                 navigate={navigate}
-                renderItem={(work) => <WorkCard work={work} navigate={navigate} cacheScope="cards" />}
+                renderItem={(work,aspect) => <WorkCard work={work} coverAspect={aspect} navigate={navigate} cacheScope="cards" />}
               />
             ))}
           </nav>
@@ -674,7 +673,7 @@ export function DiscoverPage({
             <div id={'domain-sources-' + value}>
               {domainSources.map((item, index) => (
                 <HomeSource
-                  key={JSON.stringify([item.source, item.updatedAt, item.manifest, retries, sitesOnly])}
+                  key={JSON.stringify([item.source, item.updatedAt, item.manifest, sitesOnly])}
                   source={item}
                   visible={!homePreferences.loading && (open || index === 0)}
                   directory={sitesOnly}
@@ -682,7 +681,7 @@ export function DiscoverPage({
                   saving={homePreferences.saving}
                   onToggleHidden={() => void homePreferences.toggleHidden(item.source).catch(() => undefined)}
                   navigate={navigate}
-                  renderItem={(work) => <WorkCard work={work} navigate={navigate} cacheScope="cards" />}
+                  renderItem={(work,aspect) => <WorkCard work={work} coverAspect={aspect} navigate={navigate} cacheScope="cards" />}
                 />
               ))}
             </div>

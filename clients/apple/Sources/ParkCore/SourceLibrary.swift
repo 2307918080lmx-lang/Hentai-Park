@@ -85,6 +85,9 @@ public struct InstalledSite: Identifiable, Sendable {
   public let name: String?
   public let category: String?
   public let mediaType: String?
+  public let browseLayout: String?
+  public let brandColor: String?
+  public let reverseCategory: String?
   public let entryFeed: Feed?
   public let search: Bool?
   public let searchSuggestions: Bool
@@ -128,6 +131,9 @@ public struct InstalledSite: Identifiable, Sendable {
     name = site["name"] as? String
     category = site["category"] as? String
     mediaType = site["type"] as? String
+    browseLayout = site["browseLayout"] as? String
+    brandColor = site["color"] as? String
+    reverseCategory = site["reverseCategory"] as? String
     search = site["search"] as? Bool
     searchSuggestions = site["searchSuggestions"] as? Bool == true
     detail = site["detail"] as? Bool == true
@@ -337,6 +343,29 @@ private struct VoiceUploadLabel: Decodable, Sendable {
   }
 }
 
+private struct FlexibleDoubleValue: Decodable, Sendable {
+  let value: Double?
+  init(from decoder: Decoder) throws {
+    let c = try decoder.singleValueContainer()
+    if let d = try? c.decode(Double.self), d.isFinite { value = d }
+    else if let i = try? c.decode(Int64.self) { value = Double(i) }
+    else if let s = try? c.decode(String.self), let d = Double(s.trimmingCharacters(in: .whitespacesAndNewlines)), d.isFinite { value = d }
+    else { value = nil }
+  }
+}
+
+private struct FlexibleIntValue: Decodable, Sendable {
+  let value: Int?
+  init(from decoder: Decoder) throws {
+    let c = try decoder.singleValueContainer()
+    if let i = try? c.decode(Int.self) { value = i }
+    else if let i64 = try? c.decode(Int64.self), let i = Int(exactly: i64) { value = i }
+    else if let d = try? c.decode(Double.self), d.isFinite, d >= Double(Int.min), d <= Double(Int.max) { value = Int(d.rounded()) }
+    else if let s = try? c.decode(String.self), let i = Int(s.trimmingCharacters(in: .whitespacesAndNewlines)) { value = i }
+    else { value = nil }
+  }
+}
+
 public struct SiteWork: Decodable, Identifiable, Sendable {
   public struct Chapter: Decodable, Identifiable, Sendable {
     public let id: String
@@ -347,7 +376,23 @@ public struct SiteWork: Decodable, Identifiable, Sendable {
   public let subtitle: String?
   public let description: String?
   private let uploadLabel:VoiceUploadLabel?
-  public var uploaded:String? {uploadLabel?.text}
+  private let dateLabel:VoiceUploadLabel?
+  public var uploaded:String? { uploadLabel?.text ?? dateLabel?.text }
+  private let rawCoverAspect: FlexibleDoubleValue?
+  public var coverAspect: Double? { rawCoverAspect?.value.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }
+  private let rawDuration: VoiceUploadLabel?
+  public var duration: String? { rawDuration?.text }
+  private let rawPageCount: FlexibleIntValue?
+  public var pageCount: Int? { rawPageCount?.value.flatMap { $0 > 0 ? $0 : nil } }
+  private let rawRating: FlexibleDoubleValue?
+  public var rating: Double? { rawRating?.value.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }
+  private let rawViews: FlexibleIntValue?
+  public var views: Int? { rawViews?.value.flatMap { $0 >= 0 ? $0 : nil } }
+  public let badge: String?
+  public let badgeColor: String?
+  public let language: String?
+  public let mediaKind: String?
+  public let coverBlurred: Bool?
   public fileprivate(set) var allowsComments = true
   public fileprivate(set) var recommendations: [SiteWork] = []
   public fileprivate(set) var commentURL: String?
@@ -403,6 +448,13 @@ public struct SiteWork: Decodable, Identifiable, Sendable {
   private enum CodingKeys: String, CodingKey {
     case id, title, subtitle, description, cover, chapters, chaptersComplete, singleChapterId
     case uploadLabel = "uploaded"
+    case dateLabel = "date"
+    case rawCoverAspect = "coverAspect"
+    case rawDuration = "duration"
+    case rawPageCount = "pages"
+    case rawRating = "rating"
+    case rawViews = "views"
+    case badge, badgeColor, language, mediaKind, coverBlurred
     case tagGroups = "tags"
     case workCode, editions, authors, authorSearch
     case thumbnails, thumbnailsTotal
@@ -411,10 +463,32 @@ public struct SiteWork: Decodable, Identifiable, Sendable {
 }
 
 public struct SiteWorkPage: Sendable {
+  public struct Section: Sendable, Identifiable {
+    public let id: String
+    public let title: String
+    public let items: [SiteWork]
+    public init(id: String, title: String, items: [SiteWork]) {
+      self.id = id
+      self.title = title
+      self.items = items
+    }
+  }
   public let items: [SiteWork]
   public let hasNext: Bool
   public let cursor: String?
   public let receivedCount: Int
+  public let total: Int?
+  public let sections: [Section]
+
+  public init(items: [SiteWork], hasNext: Bool, cursor: String?, receivedCount: Int,
+              total: Int? = nil, sections: [Section] = []) {
+    self.items = items
+    self.hasNext = hasNext
+    self.cursor = cursor
+    self.receivedCount = receivedCount
+    self.total = total
+    self.sections = sections
+  }
 }
 
 public enum SiteReadError: Error {
@@ -978,6 +1052,7 @@ extension ProgressSession {
     struct Response: Decodable {
       let hasNext: Bool?
       let cursor: Cursor?
+      let total: FlexibleIntValue?
     }
     let bytes = Data(raw.utf8)
     let result = try JSONDecoder().decode(Response.self, from: bytes)
@@ -986,32 +1061,52 @@ extension ProgressSession {
       throw SiteReadError.malformed
     }
     let rows = listing["items"] as? [[String: Any]]
-    let sections = listing["sections"] as? [[String: Any]]
-    guard rows != nil || sections != nil else { throw SiteReadError.malformed }
-    let source = try ((rows ?? []) + (sections ?? []).flatMap { section -> [[String: Any]] in
-      guard let items = section["items"] as? [[String: Any]] else { throw SiteReadError.malformed }
-      return items
-    }).map { fields -> SiteWork in
+    let rawSections = listing["sections"] as? [[String: Any]]
+    guard rows != nil || rawSections != nil else { throw SiteReadError.malformed }
+    func decodeWork(_ fields: [String: Any]) throws -> SiteWork {
       let bytes = try JSONSerialization.data(withJSONObject: fields)
       var work = try JSONDecoder().decode(SiteWork.self, from: bytes)
       work.listingSource = sourceKey
       work.listingData = bytes
       return work
     }
+    let topItems = try (rows ?? []).map(decodeWork)
+    var decodedSections: [(id: String, title: String, items: [SiteWork])] = []
+    if let rawSections {
+      for (idx, section) in rawSections.enumerated() {
+        guard let items = section["items"] as? [[String: Any]] else { throw SiteReadError.malformed }
+        let title = (section["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        decodedSections.append((id: "\(idx):\(title)", title: title, items: try items.map(decodeWork)))
+      }
+    }
+    let source = topItems + decodedSections.flatMap(\.items)
     let file = directory.appendingPathComponent("park/settings.json")
-    let items = try await run { _, _ in
-      if revealBlocked { return source }
+    let (items, sections): ([SiteWork], [SiteWorkPage.Section]) = try await run { _, _ in
+      if revealBlocked {
+        let grouped = decodedSections.map { SiteWorkPage.Section(id: $0.id, title: $0.title, items: $0.items) }
+        return (source, grouped)
+      }
       let settings: String
       do { settings = try String(contentsOf: file, encoding: .utf8) } catch let error as CocoaError
         where error.code == .fileReadNoSuchFile
       { settings = "{}" }
       let filter = try ContentFilter(settingsJson: settings)
-      return source.filter { filter.workMatch(source: sourceKey, id: $0.id, title: $0.title, tags: $0.tags ?? [], authors: $0.authors ?? []) == nil }
+      func visible(_ work: SiteWork) -> Bool {
+        filter.workMatch(source: sourceKey, id: work.id, title: work.title, tags: work.tags ?? [], authors: work.authors ?? []) == nil
+      }
+      let filteredItems = source.filter(visible)
+      let filteredSections = decodedSections.compactMap { section -> SiteWorkPage.Section? in
+        let kept = section.items.filter(visible)
+        return kept.isEmpty ? nil : SiteWorkPage.Section(id: section.id, title: section.title, items: kept)
+      }
+      return (filteredItems, filteredSections)
     }
+    let totalCount = result.total?.value.flatMap { $0 >= 0 ? $0 : nil }
     return SiteWorkPage(
       items: items,
       hasNext: result.hasNext == true && (result.cursor == nil || result.cursor?.value != cursor),
-      cursor: result.cursor?.value, receivedCount: source.count)
+      cursor: result.cursor?.value, receivedCount: source.count,
+      total: totalCount, sections: sections)
   }
 
   public func siteDetail(

@@ -178,6 +178,8 @@ public struct SiteBrowseOptions: Sendable {
   public let searchFilters: [PluginOption]
   public let searchCommonFilters: [String: SiteCommonRule]
   public let hasSettings: Bool
+  public let browseLayout: String?
+  public let brandColor: String?
   private let copy: CopyCatalog
 
   init(manifest: String, locale: String) throws {
@@ -185,12 +187,16 @@ public struct SiteBrowseOptions: Sendable {
       let feeds: [Feed]?
       let searchFilters: [PluginOption]?
       let searchCommonFilters: [String: SiteCommonRule]?
+      let browseLayout: String?
+      let color: String?
     }
     let data = Data(manifest.utf8)
     let fields = try JSONDecoder().decode(Fields.self, from: data)
     feeds = fields.feeds ?? []
     searchFilters = fields.searchFilters ?? []
     searchCommonFilters = fields.searchCommonFilters ?? [:]
+    browseLayout = fields.browseLayout
+    brandColor = fields.color
     let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
     hasSettings = object?["account"] is [String: Any] || !(object?["settings"] as? [Any] ?? []).isEmpty
     let words = try object?["i18n"].map { String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) }

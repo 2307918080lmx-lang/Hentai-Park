@@ -3,12 +3,12 @@ mod language;
 mod tag_dictionary;
 pub use tag_dictionary::TagDictionary;
 mod novel;
-pub mod subtitles;
-pub mod updates;
 pub mod settings;
+pub mod subtitles;
 pub mod tavern;
 pub mod tavern_chat;
 pub mod tavern_proposal;
+pub mod updates;
 pub use filter::{BlockFilter, BLOCK_VOCABULARY};
 pub use language::{normalized_search_text, LocalizedCopy, PUBLIC_CONTRACT};
 pub use novel::translation_segments;
@@ -20,7 +20,10 @@ pub fn install_crash_diagnostics() {
     INSTALL.call_once(|| {
         std::panic::set_hook(Box::new(|_| {
             use std::io::Write;
-            let _ = writeln!(std::io::stderr().lock(), "event=runtime.crash code=INTERNAL_ERROR");
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "event=runtime.crash code=INTERNAL_ERROR"
+            );
         }));
     });
 }

@@ -214,6 +214,13 @@ input, textarea { caret-color: var(--control-accent); }
   .is-consuming .reader-heading { margin-block: 4px 12px; font-size: 18px; }
   .is-consuming .reader-controls { margin-bottom: 8px; }
 }
+@media (max-width: 599px) {
+ .is-consuming main.content:has(.reader-kind-video > .media-stage) { width: 100%; padding-top: 0; }
+ .is-consuming .reader-kind-video:has(> .media-stage) { padding: 0; border-radius: 0; }
+ .is-consuming main.content:has(.reader-kind-video > .media-stage) .reader-top,
+ .reader-kind-video > .media-stage > .media-caption { padding-inline: 16px; }
+ .reader-kind-video > .media-stage > .media-caption h1 { font-size: 17px; line-height: 1.45; }
+}
 .domain-heading-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .app-shell .domain-heading-actions > :is(button,a) { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; min-width: 40px; padding: 0 6px; border: 0; border-radius: 8px; background: transparent; color: var(--browse-muted); font-size: 14px; font-weight: 500; text-decoration: none; box-shadow: none; }
 .app-shell .domain-heading-actions > :is(button,a):hover { color: var(--browse-text); background: var(--control-hover); }

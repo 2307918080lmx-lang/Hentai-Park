@@ -53,7 +53,26 @@
 .media-surface-audio .media-volume { grid-column: 1 / 4; grid-row: 2; margin: 0; justify-self: start; }
 .media-surface-audio .media-actions > button[aria-expanded] { grid-column: 4 / 6; grid-row: 2; justify-self: end; }
 .media-surface-audio .media-settings { inset: 8px 8px 8px auto; max-height: none; z-index: 2; }
+.media-compact-icon, .media-settings > .media-volume { display: none; }
 @media (max-width: 599px) {
+ .media-surface:not(.media-surface-audio) {
+  .media-control-layer {
+   display: flex;
+   align-items: center;
+   gap: 2px;
+   padding: 16px 4px 4px;
+  }
+  &:fullscreen .media-control-layer { padding-bottom: max(4px,env(safe-area-inset-bottom)); }
+  .media-progress { flex: 1; min-width: 0; flex-direction: column; gap: 0; }
+  .media-progress input { flex: none; width: 100%; min-height: 32px; height: 32px; margin: 0; padding: 0; }
+  .media-actions { display: contents; }
+  .media-actions button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; }
+  .media-play { order: -1; }
+  .media-actions button > span, .media-actions .media-volume { display: none; }
+  .media-compact-icon { display: block; }
+  .media-settings > .media-volume { display: flex; }
+  .media-settings .media-volume input { flex: 1; min-width: 0; }
+ }
  .media-control-layer { padding-inline: 8px; } .media-volume input { width: 44px; } .media-actions { gap: 2px; } .media-surface { border-radius: 0; } .media-surface-audio { padding: 20px; }
  .media-settings,.media-surface-audio .media-settings { position: fixed; inset: auto 12px max(12px,env(safe-area-inset-bottom)); width: auto; max-height: min(70dvh,520px); z-index: 60; }
  .media-surface-audio .media-actions { gap: 12px; }

@@ -9,7 +9,8 @@ const sites = {
   jable: {home: '/', leaf: '^/categories/[a-zA-Z0-9_%+-]+/$', index: '^/categories/?$'},
   supjav: {home: '/zh', leaf: '^/zh/category/[a-zA-Z0-9_%+-]+/?$', index: '^/zh/category/?$'},
   missav: {home: '/cn/new', leaf: '^/(?:dm\\d*/)?cn/genres/[a-zA-Z0-9_%+-]+/?$', index: '^/(?:dm\\d*/)?cn/genres/?$'},
-  ixxx: {home: '/rating', leaf: '^/c/[a-zA-Z0-9_%+-]+/?$', index: '^/a-z/?$', pageMethod: 'request', absolute: true, listMethod: 'categoryListing', ranges: true},
+  // Use the stable directory endpoint. Localized home menus only link a few featured entries.
+  ixxx: {home: '/a-z', leaf: '^/(?:[a-z]{2,3}(?:-[a-zA-Z]{2,4})?/)?c/[a-zA-Z0-9_%+-]+/?$', pageMethod: 'request', absolute: true, listMethod: 'categoryListing', ranges: true},
   pornpics: {home: '/', leaf: '^/[a-z0-9][a-z0-9-]*/$', selector: '#tiles a.rel-link[href]', pageMethod: 'page', absolute: true, listMethod: 'categoryListing'},
   spankbang: {home: '/', leaf: '^/s/[a-zA-Z0-9_%+-]+/$', index: '^/tags/?$', pageMethod: 'page', absolute: true, listMethod: 'categoryListing', ranges: true},
 };

@@ -348,7 +348,8 @@ pub(super) fn export_button(
                 app.cache.to_string_lossy().into_owned(),
                 app.locale(),
             );
-            let pages = app.preferences["pdfPagesPerFile"]
+            let pages = app
+                .pref("pdfPagesPerFile")
                 .as_i64()
                 .unwrap_or(0)
                 .clamp(0, 5000) as i32;

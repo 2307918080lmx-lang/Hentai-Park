@@ -8,6 +8,10 @@ pub(super) fn open(shell: Rc<Shell>) {
     let query = gtk::SearchEntry::new();
     query.set_placeholder_text(Some(&shell.tr("在所有站点搜索标题")));
     page.body.append(&query);
+    let field = query.clone();
+    page.set_search_focus(move || {
+        field.grab_focus();
+    });
     let excluded = shell.app.exclusions.clone();
     let scope = gtk::Expander::new(Some(&shell.tr("参与搜索的站点")));
     let choices = column(3);
@@ -200,12 +204,8 @@ pub(super) fn search_next(
                             &shell.tr("搜索站点"),
                             json!({"keyword":word}),
                         );
-                        for work in items {
-                            let (s, m) = (shell.clone(), manifest.clone());
-                            list.append(&button(&string(&work, "title"), move || {
-                                browse::detail(s.clone(), m.clone(), work.clone())
-                            }));
-                        }
+                        browse::cards(shell.clone(), &page, &list, manifest, items, None);
+                        section.set_expanded(true);
                         section.set_child(Some(&list));
                         out.append(&section);
                     }
@@ -297,7 +297,18 @@ fn subscriptions(shell: Rc<Shell>) {
                 },
                 move |result| {
                     b.set_sensitive(true);
+                    let succeeded = result.is_ok();
                     msg.set_text(&s.tr(result.err().unwrap_or("完成")));
+                    if succeeded && !add {
+                        // This is an explicit foreground action.  Keep the
+                        // notification generic so shell history never gets a
+                        // work title or source name.
+                        show_system_notification(
+                            &s.window,
+                            &s.tr("订阅更新"),
+                            &s.tr("订阅更新检查完成"),
+                        );
+                    }
                     load_subscriptions(s, p, out);
                 },
             );
@@ -448,7 +459,9 @@ fn updates(s: Rc<Shell>) {
     let check = gtk::Button::with_label(&s.tr("检查更新"));
     check.connect_clicked(move |b| {
         let category = selector.active_id().and_then(|id| id.parse().ok());
-        let dir = sh.app.preferences["downloadDirectory"]
+        let dir = sh
+            .app
+            .pref("downloadDirectory")
             .as_str()
             .filter(|s| !s.is_empty())
             .map(std::path::PathBuf::from)

@@ -264,7 +264,7 @@ impl Chart {
         if self
             .shell
             .app
-            .filter
+            .filter()
             .work_match(
                 string(&self.manifest, "key"),
                 string(item, "id"),

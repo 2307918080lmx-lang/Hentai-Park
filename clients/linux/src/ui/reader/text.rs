@@ -1,5 +1,5 @@
 use super::*;
-use std::time::Duration;
+use std::{cell::RefCell, process::Child, process::Command, time::Duration};
 mod tools;
 mod viewport;
 
@@ -10,7 +10,7 @@ pub(super) fn open(
     title: String,
     offline: bool,
 ) {
-    let window = reader_window(parent, &title);
+    let window = reader_window(parent, &title, app.pref_bool("novelKeepScreenOn"));
     let content = column(6);
     window.set_child(Some(&content));
     let scope = Scope::default();
@@ -33,7 +33,8 @@ fn load(
     let (store, service, identity) = (app.store.clone(), app.service.clone(), key.clone());
     let retry = scope.clone();
     let locale = app.locale();
-    let engine = app.preferences["translateEngine"]
+    let engine = app
+        .pref("translateEngine")
         .as_str()
         .unwrap_or("google")
         .to_owned();
@@ -111,7 +112,7 @@ fn load(
             content.append(&scroll);
             let size = gtk::SpinButton::with_range(12., 42., 1.);
             size.set_value(
-                app.preferences["novelFontSize"]
+                app.pref("novelFontSize")
                     .as_f64()
                     .unwrap_or(18.)
                     .clamp(12., 42.),
@@ -137,10 +138,44 @@ fn load(
             selector.set_selected(
                 themes
                     .iter()
-                    .position(|(id, _)| app.preferences["novelTheme"].as_str() == Some(*id))
+                    .position(|(id, _)| app.pref("novelTheme").as_str() == Some(*id))
                     .unwrap_or(0) as u32,
             );
             bar.append(&selector);
+            let speech: Rc<RefCell<Option<Child>>> = Rc::new(RefCell::new(None));
+            let speak = gtk::Button::with_label(&app.tr("朗读"));
+            speak.set_tooltip_text(Some(&app.tr("系统朗读")));
+            bar.append(&speak);
+            {
+                let speech = speech.clone();
+                let text = doc.text.clone();
+                let app = app.clone();
+                speak.connect_clicked(move |button| {
+                    if let Some(mut child) = speech.borrow_mut().take() {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        button.set_label(&app.tr("朗读"));
+                        return;
+                    }
+                    let spawn = |program: &str| Command::new(program).arg(&text).spawn().ok();
+                    let child = spawn("spd-say").or_else(|| spawn("espeak-ng"));
+                    if let Some(child) = child {
+                        *speech.borrow_mut() = Some(child);
+                        button.set_label(&app.tr("停止朗读"));
+                    } else {
+                        button.set_label(&app.tr("系统朗读不可用"));
+                    }
+                });
+            }
+            {
+                let speech = speech.clone();
+                content.connect_unrealize(move |_| {
+                    if let Some(mut child) = speech.borrow_mut().take() {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                    }
+                });
+            }
             let offsets = Rc::new(offsets);
             let chapter = key.clone();
             let host = content.downgrade();

@@ -2,13 +2,85 @@ use crate::{browser::Host, media, ui};
 use gtk::{gio, glib, prelude::*};
 use park_ffi::{BundledScripts, ContentFilter, CopyCatalog, ProgressStore, Request, SourceService};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
+    cell::RefCell,
     fs, io,
-    os::unix::fs::DirBuilderExt,
+    io::Write,
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Component, Path, PathBuf},
     rc::Rc,
     sync::Arc,
 };
+
+fn lock_pin_path() -> std::path::PathBuf {
+    glib::user_config_dir()
+        .join("hentai-park")
+        .join("app-lock.pin")
+}
+
+fn lock_pin_digest(pin: &str) -> io::Result<String> {
+    let device_key = fs::read(glib::user_config_dir().join("hentai-park/device.key"))?;
+    let mut digest = Sha256::new();
+    digest.update(b"HentaiPark Linux app lock v1\0");
+    digest.update(device_key);
+    digest.update(pin.as_bytes());
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+pub fn has_lock_pin() -> bool {
+    lock_pin_path().is_file()
+}
+
+pub fn verify_lock_pin(pin: &str) -> bool {
+    lock_pin_digest(pin)
+        .ok()
+        .and_then(|expected| {
+            fs::read_to_string(lock_pin_path())
+                .ok()
+                .map(|actual| (expected, actual))
+        })
+        .is_some_and(|(expected, actual)| {
+            let actual = actual.trim().as_bytes();
+            let expected = expected.as_bytes();
+            if actual.len() != expected.len() {
+                return false;
+            }
+            actual
+                .iter()
+                .zip(expected)
+                .fold(0_u8, |difference, (left, right)| {
+                    difference | (left ^ right)
+                })
+                == 0
+        })
+}
+
+pub fn save_lock_pin(pin: &str) -> io::Result<()> {
+    let folder = glib::user_config_dir().join("hentai-park");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&folder)?;
+    let digest = lock_pin_digest(pin)?;
+    let mut file = tempfile::NamedTempFile::new_in(&folder)?;
+    file.as_file_mut().write_all(digest.as_bytes())?;
+    file.as_file().sync_all()?;
+    let mut permissions = file.as_file().metadata()?.permissions();
+    permissions.set_mode(0o600);
+    file.as_file().set_permissions(permissions)?;
+    file.persist(lock_pin_path())
+        .map(|_| ())
+        .map_err(|e| e.error)
+}
+
+pub fn clear_lock_pin() -> io::Result<()> {
+    match fs::remove_file(lock_pin_path()) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
 
 pub struct App {
     pub service: Arc<SourceService>,
@@ -16,9 +88,9 @@ pub struct App {
     pub browser: Host,
     pub data: PathBuf,
     pub cache: PathBuf,
-    pub filter: Arc<ContentFilter>,
-    pub preferences: Value,
-    pub exclusions: Rc<std::cell::RefCell<Vec<Value>>>,
+    filter: RefCell<Arc<ContentFilter>>,
+    preferences: RefCell<Value>,
+    pub exclusions: Rc<RefCell<Vec<Value>>>,
     pub geometry: Value,
     pub polyfills: String,
     copy: Arc<CopyCatalog>,
@@ -31,8 +103,73 @@ impl App {
     pub fn tr(&self, key: &str) -> String {
         self.copy.text(key.into(), Default::default())
     }
+    pub fn pref(&self, key: &str) -> Value {
+        self.preferences.borrow()[key].clone()
+    }
+    pub fn pref_str(&self, key: &str) -> String {
+        self.preferences.borrow()[key]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+    pub fn pref_bool(&self, key: &str) -> bool {
+        self.preferences.borrow()[key] == true
+    }
+    pub fn pref_i64(&self, key: &str) -> Option<i64> {
+        self.preferences.borrow()[key].as_i64()
+    }
+    pub fn pref_u64(&self, key: &str) -> Option<u64> {
+        self.preferences.borrow()[key].as_u64()
+    }
+    pub fn pref_f64(&self, key: &str) -> Option<f64> {
+        self.preferences.borrow()[key].as_f64()
+    }
     pub fn incognito(&self) -> bool {
-        self.preferences["incognito"] == true
+        self.pref_bool("incognito")
+    }
+    pub fn data_saving(&self) -> bool {
+        self.pref_str("dataSavingMode") == "super"
+    }
+    /// Any Android-compatible data-saver mode suppresses automatic home-feed
+    /// work requests. The stricter `data_saving` check is reserved for the
+    /// super mode's site-page search-only behavior.
+    pub fn data_saver(&self) -> bool {
+        self.pref_str("dataSavingMode") != "off"
+    }
+    pub fn download_dir(&self) -> PathBuf {
+        let dir = self.pref_str("downloadDirectory");
+        if dir.is_empty() {
+            self.data.join("downloads")
+        } else {
+            PathBuf::from(dir)
+        }
+    }
+    pub fn filter(&self) -> Arc<ContentFilter> {
+        self.filter.borrow().clone()
+    }
+    pub fn set_pref_in_memory(&self, key: &str, value: Value) {
+        let mut prefs = self.preferences.borrow_mut();
+        if !prefs.is_object() {
+            *prefs = serde_json::json!({});
+        }
+        prefs[key] = value;
+    }
+    pub fn apply_preferences(&self, updates: Vec<(String, Value)>) {
+        let raw = {
+            let mut prefs = self.preferences.borrow_mut();
+            if !prefs.is_object() {
+                *prefs = serde_json::json!({});
+            }
+            for (k, v) in updates {
+                prefs[k] = v;
+            }
+            prefs.to_string()
+        };
+        if let Ok(next) = ContentFilter::new(raw) {
+            *self.filter.borrow_mut() = next;
+        }
+        let mode = self.pref_i64("themeMode").unwrap_or(0);
+        crate::ui::theme::apply(mode);
     }
 }
 
@@ -81,7 +218,10 @@ fn install_device_key() -> io::Result<()> {
     use std::io::{Read, Write};
     use std::os::unix::fs::PermissionsExt;
     let dir = glib::user_config_dir().join("hentai-park");
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)?;
     let path = dir.join("device.key");
     if !path.try_exists()? {
         let mut key = [0u8; 32];
@@ -175,7 +315,7 @@ async fn initialize() -> Result<App, ()> {
     .map_err(|_| ())??;
     let filter = ContentFilter::new(preferences.to_string()).map_err(|_| ())?;
     let copy = catalog(&preferences);
-    let exclusions = Rc::new(std::cell::RefCell::new(
+    let exclusions = Rc::new(RefCell::new(
         preferences["aggregateExcluded"]
             .as_array()
             .cloned()
@@ -187,8 +327,8 @@ async fn initialize() -> Result<App, ()> {
         browser,
         data,
         cache,
-        filter,
-        preferences,
+        filter: RefCell::new(filter),
+        preferences: RefCell::new(preferences),
         exclusions,
         geometry,
         polyfills,
@@ -241,13 +381,7 @@ fn enter(application: &gtk::Application, window: &gtk::ApplicationWindow, state:
     if let Some(context) = webkit6::WebContext::default() {
         context.set_preferred_languages(&[state.locale().as_str()]);
     }
-    if let Some(theme) = gtk::Settings::default() {
-        match state.preferences["themeMode"].as_i64() {
-            Some(1) => theme.set_gtk_application_prefer_dark_theme(false),
-            Some(2) => theme.set_gtk_application_prefer_dark_theme(true),
-            _ => (),
-        }
-    }
+    ui::theme::install(state.pref_i64("themeMode").unwrap_or(0));
     if state.copy.locale() == "ar" {
         gtk::Widget::set_default_direction(gtk::TextDirection::Rtl);
     }
@@ -257,6 +391,7 @@ fn enter(application: &gtk::Application, window: &gtk::ApplicationWindow, state:
 }
 
 fn onboarding(application: gtk::Application, window: gtk::ApplicationWindow, state: Rc<App>) {
+    ui::theme::install(state.pref_i64("themeMode").unwrap_or(0));
     let body = gtk::Box::new(gtk::Orientation::Vertical, 18);
     body.set_valign(gtk::Align::Center);
     body.set_margin_start(32);
@@ -332,9 +467,7 @@ pub fn run() -> glib::ExitCode {
                 return;
             }
             match result.map(Rc::new) {
-                Ok(state) if state.preferences["adultConfirmed"] == true => {
-                    enter(&app, &window, state)
-                }
+                Ok(state) if state.pref_bool("adultConfirmed") => enter(&app, &window, state),
                 Ok(state) => onboarding(app, window, state),
                 Err(()) => {
                     let label = catalog(&Value::Null).text("启动失败".into(), Default::default());

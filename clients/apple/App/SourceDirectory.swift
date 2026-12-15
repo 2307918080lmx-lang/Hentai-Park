@@ -938,9 +938,9 @@ enum SourceResultsMerge {
             ParkWorkCard(session: session, library: library, site: site, work: item, aspect: aspect,
               locale: locale, tr: tr, translationPage: translationPage,
               status: statuses[item.id],
+              isLive: site.category == "live",
               onOpen: { selected = item },
-              onBlocked: { works.removeAll { $0.id == item.id } },
-              isLive: site.category == "live")
+              onBlocked: { works.removeAll { $0.id == item.id } })
           }
         }
       }

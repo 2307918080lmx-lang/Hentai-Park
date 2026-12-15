@@ -24,7 +24,9 @@ mod tests {
     #[test]
     fn read_only_query_is_bound_to_one_original_request() {
         let root = tempfile::tempdir().unwrap();
-        let session = Sessions::new(root.path()).partition("demo", Purpose::Source).unwrap();
+        let session = Sessions::new(root.path())
+            .partition("demo", Purpose::Source)
+            .unwrap();
         let page = Url::parse("https://demo.example.org/search").unwrap();
         let scope = ReadScope::observe();
         scope.browser_query(&page, "q=demo", &session).unwrap();
@@ -34,9 +36,13 @@ mod tests {
         let replay = scope.replay(&page).unwrap();
         assert!(replay.browser_query(&page, "q=changed", &session).is_err());
         let replay = scope.replay(&page).unwrap();
-        assert!(replay.browser_query(&page.join("/other").unwrap(), "q=demo", &session).is_err());
+        assert!(replay
+            .browser_query(&page.join("/other").unwrap(), "q=demo", &session)
+            .is_err());
         let replay = scope.replay(&page).unwrap();
-        assert!(replay.browser_read(&page, &Method::POST, true, &session).is_err());
+        assert!(replay
+            .browser_read(&page, &Method::POST, true, &session)
+            .is_err());
         let refresh = ReadScope::observe_single_get();
         refresh.browser_query(&page, "q=demo", &session).unwrap();
         assert!(refresh.replay(&page).is_none());
@@ -50,18 +56,28 @@ mod tests {
         let page = Url::parse("https://demo.example.org/item").unwrap();
         let other = Url::parse("https://other.example.org/item").unwrap();
         let observed = ReadScope::observe();
-        observed.browser_read(&page, &Method::GET, false, &session).unwrap();
+        observed
+            .browser_read(&page, &Method::GET, false, &session)
+            .unwrap();
         let replay = observed.replay(&page).unwrap();
         assert!(replay.is_replay());
-        replay.browser_read(&page, &Method::HEAD, false, &session).unwrap();
-        assert!(replay.browser_read(&other, &Method::GET, false, &session).is_err());
+        replay
+            .browser_read(&page, &Method::HEAD, false, &session)
+            .unwrap();
+        assert!(replay
+            .browser_read(&other, &Method::GET, false, &session)
+            .is_err());
 
         let observed = ReadScope::observe();
-        observed.browser_read(&page, &Method::POST, true, &session).unwrap();
+        observed
+            .browser_read(&page, &Method::POST, true, &session)
+            .unwrap();
         assert!(observed.replay(&page).is_none());
 
         let observed = ReadScope::observe();
-        observed.browser_read(&page, &Method::GET, false, &session).unwrap();
+        observed
+            .browser_read(&page, &Method::GET, false, &session)
+            .unwrap();
         session.clear().unwrap();
         assert!(observed.replay(&page).is_none());
     }
@@ -72,9 +88,17 @@ mod tests {
         let sessions = test_sessions(root.path());
         let mut headers = http::HeaderMap::new();
         headers.insert("x-demo", http::HeaderValue::from_static("sample"));
-        headers.insert(http::header::USER_AGENT, http::HeaderValue::from_static("demo-agent"));
-        let session = sessions.partition("demo", Purpose::Source).unwrap().with_request_headers(headers);
-        let window = session.site_window(vec!["example.org".into()], true).unwrap();
+        headers.insert(
+            http::header::USER_AGENT,
+            http::HeaderValue::from_static("demo-agent"),
+        );
+        let session = sessions
+            .partition("demo", Purpose::Source)
+            .unwrap()
+            .with_request_headers(headers);
+        let window = session
+            .site_window(vec!["example.org".into()], true)
+            .unwrap();
         let exported = window.request_headers().unwrap();
         assert_eq!(exported.get("x-demo").map(String::as_str), Some("sample"));
         assert!(!exported.contains_key("user-agent"));
@@ -91,15 +115,28 @@ mod tests {
         let url = Url::parse("https://example.com/demo").unwrap();
         let domains = vec!["example.com".to_owned()];
         let scope = ReadScope::observe();
-        scope.browser_read(&url, &Method::GET, false, &session).unwrap();
+        scope
+            .browser_read(&url, &Method::GET, false, &session)
+            .unwrap();
         let replay = scope.replay(&url).unwrap();
         let window = session.site_window(domains.clone(), true).unwrap();
-        window.finish_verification(&url, &["demo=sample; Path=/; Secure".to_owned()], "Demo-UA").unwrap();
-        assert_eq!(session.cookies(&url, &domains).unwrap().get("demo").map(String::as_str), Some("sample"));
+        window
+            .finish_verification(&url, &["demo=sample; Path=/; Secure".to_owned()], "Demo-UA")
+            .unwrap();
+        assert_eq!(
+            session
+                .cookies(&url, &domains)
+                .unwrap()
+                .get("demo")
+                .map(String::as_str),
+            Some("sample")
+        );
         assert_eq!(session.verified_agent(&url).unwrap().unwrap(), "Demo-UA");
         assert!(!other.cookies(&url, &domains).unwrap().contains_key("demo"));
         assert!(other.verified_agent(&url).unwrap().is_none());
-        replay.browser_read(&url, &Method::GET, false, &session).unwrap();
+        replay
+            .browser_read(&url, &Method::GET, false, &session)
+            .unwrap();
         session.clear().unwrap();
         assert!(!replay.active());
     }
@@ -110,6 +147,7 @@ pub struct ReadScope {
     observed: Mutex<Observed>,
     required: Option<(Url, CancellationToken)>,
     single_get: bool,
+    home_feed: bool,
     // Only an explicitly read-only query may be resumed. Never retain its raw body.
     query: Mutex<Option<[u8; 32]>>,
     expected_query: Option<[u8; 32]>,
@@ -121,6 +159,7 @@ impl ReadScope {
             observed: Mutex::new(Observed::Empty),
             required: None,
             single_get: false,
+            home_feed: false,
             query: Mutex::new(None),
             expected_query: None,
         }
@@ -128,7 +167,17 @@ impl ReadScope {
 
     /// 自动刷新播放地址只允许重新读取首次调用中唯一一次 GET 的原地址。
     pub fn observe_single_get() -> Self {
-        Self { single_get: true, ..Self::observe() }
+        Self {
+            single_get: true,
+            ..Self::observe()
+        }
+    }
+
+    pub fn observe_home_feed() -> Self {
+        Self {
+            home_feed: true,
+            ..Self::observe()
+        }
     }
 
     pub fn is_single_get(&self) -> bool {
@@ -136,19 +185,39 @@ impl ReadScope {
     }
 
     pub fn replay(&self, page: &Url) -> Option<Self> {
+        self.continuation(Some(page))
+    }
+
+    /// 首页瞬时失败后的下一次读取。沿用原分区、同源和只读查询约束，
+    /// 不允许把一次人工确认再次转换成自动重放。
+    pub fn feed_retry(&self) -> Option<Self> {
+        self.continuation(None)
+    }
+
+    // Only a feed can retry automatically. A subsequent manual confirmation
+    // always ends the retry chain, even if its own read fails.
+    fn continuation(&self, confirmation: Option<&Url>) -> Option<Self> {
+        if !self.home_feed && (confirmation.is_none() || self.is_replay()) {
+            return None;
+        }
+        if !self.active() {
+            return None;
+        }
         let state = self.observed.lock().ok()?;
         let Observed::One(url, generation) = &*state else {
             return None;
         };
-        if url.origin() != page.origin() || generation.is_cancelled() || self.is_replay() {
+        if generation.is_cancelled()
+            || confirmation.is_some_and(|page| page.origin() != url.origin())
+        {
             return None;
         }
         Some(Self {
-            observed: Mutex::new(Observed::Empty),
-            required: Some((if self.single_get { url } else { page }.clone(), generation.clone())),
+            required: Some((url.clone(), generation.clone())),
+            home_feed: confirmation.is_none(),
             single_get: self.single_get,
-            query: Mutex::new(None),
             expected_query: *self.query.lock().ok()?,
+            ..Self::observe()
         })
     }
 
@@ -167,19 +236,39 @@ impl ReadScope {
         self.required.is_some()
     }
 
-    pub fn browser_read(&self, url: &Url, method: &Method, has_body: bool, session: &crate::Session) -> Result<(), Error> {
+    pub fn browser_read(
+        &self,
+        url: &Url,
+        method: &Method,
+        has_body: bool,
+        session: &crate::Session,
+    ) -> Result<(), Error> {
         let request = Request {
-            url: url.clone(), method: method.clone(), body: has_body.then(|| Vec::new().into()),
-            headers: Default::default(), connect_address: None, follow_redirects: true,
+            url: url.clone(),
+            method: method.clone(),
+            body: has_body.then(|| Vec::new().into()),
+            headers: Default::default(),
+            connect_address: None,
+            follow_redirects: true,
         };
         self.hop(&request, &session.token()?)
     }
 
-    pub fn browser_query(&self, url: &Url, body: &str, session: &crate::Session) -> Result<(), Error> {
+    pub fn browser_query(
+        &self,
+        url: &Url,
+        body: &str,
+        session: &crate::Session,
+    ) -> Result<(), Error> {
         self.record_query(url, body.as_bytes(), &session.token()?)
     }
 
-    pub(crate) fn record_query(&self, url: &Url, body: &[u8], epoch: &CancellationToken) -> Result<(), Error> {
+    pub(crate) fn record_query(
+        &self,
+        url: &Url,
+        body: &[u8],
+        epoch: &CancellationToken,
+    ) -> Result<(), Error> {
         use sha2::{Digest, Sha256};
         if self.single_get || body.len() > 2_097_152 || !public_https(url) {
             return self.side_effect();
@@ -230,22 +319,28 @@ impl ReadScope {
     }
 
     fn record_origin(&self, url: &Url, generation: &CancellationToken) -> Result<(), Error> {
-        if !self.active() || generation.is_cancelled() { return Err(Error::Cancelled); }
-        if self
-            .required
-            .as_ref()
-            .is_some_and(|(expected, _)| {
-                if self.single_get { expected != url } else { expected.origin() != url.origin() }
-            })
-        {
+        if !self.active() || generation.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        if self.required.as_ref().is_some_and(|(expected, _)| {
+            if self.single_get {
+                expected != url
+            } else {
+                expected.origin() != url.origin()
+            }
+        }) {
             return self.side_effect();
         }
         let mut state = self.observed.lock().map_err(|_| Error::Blocked)?;
         match &*state {
             Observed::Empty => *state = Observed::One(url.clone(), generation.clone()),
-            Observed::One(previous, token) if self.single_get || previous.origin() != url.origin() || token.is_cancelled() => {
+            Observed::One(previous, token)
+                if self.single_get || previous.origin() != url.origin() || token.is_cancelled() =>
+            {
                 *state = Observed::Ineligible;
-                if self.is_replay() { return Err(Error::Blocked); }
+                if self.is_replay() {
+                    return Err(Error::Blocked);
+                }
             }
             _ => {}
         }

@@ -21,7 +21,9 @@ pub struct DecodedBackup(Value);
 impl DecodedBackup {
     /// 在取得恢复锁之前完成身份认证，错误密码不会触碰书库或会话。
     pub fn open(path: &Path, password: Option<&str>, cancelled: impl Fn() -> bool) -> Result<Self> {
-        if cancelled() { return Err(Error::Cancelled); }
+        if cancelled() {
+            return Err(Error::Cancelled);
+        }
         let stream = super::envelope::open(path, password, &cancelled)?;
         Self::read(stream, cancelled)
     }
@@ -45,7 +47,10 @@ impl DecodedBackup {
         // Older Windows v1 archives labelled locally imported scripts as URL
         // sources with an empty address. Preserve their settings and ordering
         // without advertising an install/update URL to any consumer.
-        if let Some(rows) = data.pointer_mut("/sources/sources").and_then(Value::as_array_mut) {
+        if let Some(rows) = data
+            .pointer_mut("/sources/sources")
+            .and_then(Value::as_array_mut)
+        {
             for row in rows.iter_mut().filter_map(Value::as_object_mut) {
                 if row.get("origin").and_then(Value::as_str) == Some("url")
                     && row.get("url").and_then(Value::as_str) == Some("")
@@ -268,8 +273,10 @@ impl Import {
             if let Some(v) = opts.get(key) {
                 let mut local = object(state.remove("settings"))?;
                 // 老版本的普通备份可能混有请求头，不能凭它覆盖本机的敏感设置。
-                local.extend(sources::scoped_options(v.as_object().ok_or(Error::Invalid)?.clone(),
-                    private.contains_key(key) || jars.contains_key(key)));
+                local.extend(sources::scoped_options(
+                    v.as_object().ok_or(Error::Invalid)?.clone(),
+                    private.contains_key(key) || jars.contains_key(key),
+                ));
                 state.insert("settings".into(), local.into());
             }
             if let Some(v) = private.get(key) {
@@ -287,7 +294,8 @@ impl Import {
                     let before = sources::cookies_on_disk(root, key)?;
                     if !before.is_empty() || !after.is_empty() {
                         let allowed = domains(key, record["sha256"].as_str().unwrap_or(""))?;
-                        let after = cookies::restore_scope(after, &allowed).map_err(|_| Error::Invalid)?;
+                        let after =
+                            cookies::restore_scope(after, &allowed).map_err(|_| Error::Invalid)?;
                         self.cookies.insert(
                             key.clone(),
                             Partition {

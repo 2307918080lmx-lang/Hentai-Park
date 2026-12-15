@@ -119,7 +119,12 @@ impl SourceCatalog {
             warm: warm::WarmPool::default(),
         }
     }
-    fn inspect_script_cached(&self, key: &str, script: &str, call: Invocation) -> Result<(Value, String), Error> {
+    fn inspect_script_cached(
+        &self,
+        key: &str,
+        script: &str,
+        call: Invocation,
+    ) -> Result<(Value, String), Error> {
         let trimmed = script.trim_start_matches('\u{feff}');
         let digest = format!("{:x}", Sha256::digest(trimmed.as_bytes()));
         let cache_key = (key.to_owned(), digest.clone());
@@ -168,7 +173,11 @@ impl SourceCatalog {
     }
     pub fn management_manifest(&self, key: &str, call: Invocation) -> Result<Value, Error> {
         let _gate = self.lock(false, &call)?;
-        let entry = self.registered()?.into_iter().find(|s| s.key == key).ok_or(Error::Config)?;
+        let entry = self
+            .registered()?
+            .into_iter()
+            .find(|s| s.key == key)
+            .ok_or(Error::Config)?;
         let script = read_script(&self.root, key, &entry.sha256)?;
         let mut manifest = self.inspect_script_cached(key, &script, call)?.0;
         if let Some(category) = entry.category_override {
@@ -176,11 +185,19 @@ impl SourceCatalog {
         }
         Ok(manifest)
     }
-    pub fn library_source_kinds(&self, keys: &[String], call: Invocation) -> Result<HashMap<String, String>, Error> {
+    pub fn library_source_kinds(
+        &self,
+        keys: &[String],
+        call: Invocation,
+    ) -> Result<HashMap<String, String>, Error> {
         let _gate = self.lock(false, &call)?;
         let wanted: std::collections::HashSet<_> = keys.iter().collect();
         let mut kinds = HashMap::new();
-        for entry in self.registered()?.into_iter().filter(|entry| wanted.contains(&entry.key)) {
+        for entry in self
+            .registered()?
+            .into_iter()
+            .filter(|entry| wanted.contains(&entry.key))
+        {
             let script = read_script(&self.root, &entry.key, &entry.sha256)?;
             let (manifest, _) = self.inspect_script_cached(&entry.key, &script, call.clone())?;
             if let Some(kind) = manifest["type"].as_str() {
@@ -189,15 +206,27 @@ impl SourceCatalog {
         }
         Ok(kinds)
     }
-    pub fn manifest(&self,key:&str,call:Invocation)->Result<Value,Error>{
-        let _gate=self.lock(false,&call)?;
-        let source=self.installed()?.into_iter().find(|s|s.key==key).ok_or(Error::Config)?;
+    pub fn manifest(&self, key: &str, call: Invocation) -> Result<Value, Error> {
+        let _gate = self.lock(false, &call)?;
+        let source = self
+            .installed()?
+            .into_iter()
+            .find(|s| s.key == key)
+            .ok_or(Error::Config)?;
         let script = read_script(&self.root, key, &source.sha256)?;
         Ok(self.inspect_script_cached(key, &script, call)?.0)
     }
-    pub fn manifest_with_digest(&self, key: &str, call: Invocation) -> Result<(Value, String), Error> {
+    pub fn manifest_with_digest(
+        &self,
+        key: &str,
+        call: Invocation,
+    ) -> Result<(Value, String), Error> {
         let _gate = self.lock(false, &call)?;
-        let entry = self.installed()?.into_iter().find(|r| r.key == key).ok_or(Error::Config)?;
+        let entry = self
+            .installed()?
+            .into_iter()
+            .find(|r| r.key == key)
+            .ok_or(Error::Config)?;
         let bytes = read_script(&self.root, key, &entry.sha256)?;
         self.inspect_script_cached(key, &bytes, call)
     }
@@ -220,23 +249,40 @@ impl SourceCatalog {
         call: Invocation,
         expected_digest: Option<&str>,
     ) -> Result<(Value, Value), Error> {
-        let (manifest, response, _) = self.invoke_identified(key, method, args, call, expected_digest)?;
+        let (manifest, response, _) =
+            self.invoke_identified(key, method, args, call, expected_digest)?;
         Ok((manifest, response))
     }
 
     pub fn invoke_identified(
-        &self, key: &str, method: &str, args: &[Value], call: Invocation, expected_digest: Option<&str>,
+        &self,
+        key: &str,
+        method: &str,
+        args: &[Value],
+        call: Invocation,
+        expected_digest: Option<&str>,
     ) -> Result<(Value, Value, String), Error> {
         self.run_method(key, method, args, call, expected_digest, None)
     }
 
-    pub fn set_managed_account(&self, key: &str, enabled: bool, call: Invocation) -> Result<Value, Error> {
-        let (_, result, _) = self.run_method(key, "account.enableManaged", &[], call, None, Some(enabled))?;
+    pub fn set_managed_account(
+        &self,
+        key: &str,
+        enabled: bool,
+        call: Invocation,
+    ) -> Result<Value, Error> {
+        let (_, result, _) =
+            self.run_method(key, "account.enableManaged", &[], call, None, Some(enabled))?;
         Ok(result)
     }
 
     fn run_method(
-        &self, key: &str, method: &str, args: &[Value], call: Invocation, expected_digest: Option<&str>,
+        &self,
+        key: &str,
+        method: &str,
+        args: &[Value],
+        call: Invocation,
+        expected_digest: Option<&str>,
         managed: Option<bool>,
     ) -> Result<(Value, Value, String), Error> {
         call.check()?;
@@ -293,7 +339,11 @@ impl SourceCatalog {
             state.set_option("managedAccount", enabled.into(), &call)?;
             self.warm.invalidate(key);
             if !enabled {
-                return Ok((manifest, serde_json::json!({"ok":true,"value":null}), digest));
+                return Ok((
+                    manifest,
+                    serde_json::json!({"ok":true,"value":null}),
+                    digest,
+                ));
             }
         }
         let domains = park_storage::cookies::declared_domains(&manifest);
@@ -391,7 +441,12 @@ mod tests {
         let call = || Invocation::new(Duration::from_secs(10));
 
         let (_, r1) = catalog
-            .invoke("warmtest", "feed", &[serde_json::json!("f"), serde_json::json!({})], call())
+            .invoke(
+                "warmtest",
+                "feed",
+                &[serde_json::json!("f"), serde_json::json!({})],
+                call(),
+            )
             .unwrap();
         assert_eq!(r1["ok"], true, "feed1 failed: {r1}");
 
@@ -407,7 +462,12 @@ mod tests {
         assert_eq!(r2["value"]["items"][0]["id"], "kept:a");
 
         catalog
-            .source_options("warmtest", Some(("mode", Value::String("b".into()))), false, call())
+            .source_options(
+                "warmtest",
+                Some(("mode", Value::String("b".into()))),
+                false,
+                call(),
+            )
             .unwrap();
         let (_, r3) = catalog
             .invoke(
@@ -421,7 +481,12 @@ mod tests {
         assert_eq!(r3["error"]["code"], "CONFIG");
 
         let (_, r4) = catalog
-            .invoke("warmtest", "feed", &[serde_json::json!("f"), serde_json::json!({})], call())
+            .invoke(
+                "warmtest",
+                "feed",
+                &[serde_json::json!("f"), serde_json::json!({})],
+                call(),
+            )
             .unwrap();
         assert_eq!(r4["ok"], true);
         let (_, r5) = catalog

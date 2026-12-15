@@ -1,7 +1,7 @@
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::Value;
-pub mod updates;
 pub mod migration;
+pub mod updates;
 
 fn comparison_title(title: &str) -> String {
     use regex::Regex;
@@ -13,21 +13,36 @@ fn comparison_title(title: &str) -> String {
     let mut plain = title.to_owned();
     for _ in 0..4 {
         let replaced = BRACKETS.replace_all(&plain, " ");
-        if matches!(replaced, std::borrow::Cow::Borrowed(_)) { break; }
+        if matches!(replaced, std::borrow::Cow::Borrowed(_)) {
+            break;
+        }
         plain = replaced.into_owned();
     }
-    let text = if plain.trim().is_empty() { title } else { &plain };
+    let text = if plain.trim().is_empty() {
+        title
+    } else {
+        &plain
+    };
     let lower = text.to_lowercase();
     let key = SEPARATORS.replace_all(&lower, "");
-    if key.is_empty() { title.trim().to_lowercase() } else { key.into_owned() }
+    if key.is_empty() {
+        title.trim().to_lowercase()
+    } else {
+        key.into_owned()
+    }
 }
 
-pub fn similar_favorite(db: &Connection, source: &str, id: &str, title: &str)
-    -> rusqlite::Result<Option<(String, String, String)>>
-{
+pub fn similar_favorite(
+    db: &Connection,
+    source: &str,
+    id: &str,
+    title: &str,
+) -> rusqlite::Result<Option<(String, String, String)>> {
     let key = comparison_title(title);
-    let mut query = db.prepare("SELECT source,id,title FROM works WHERE favorite=1 AND (source<>?1 OR id<>?2)
-        ORDER BY favorited_at DESC,source,id")?;
+    let mut query = db.prepare(
+        "SELECT source,id,title FROM works WHERE favorite=1 AND (source<>?1 OR id<>?2)
+        ORDER BY favorited_at DESC,source,id",
+    )?;
     let mut rows = query.query(params![source, id])?;
     while let Some(row) = rows.next()? {
         let candidate: String = row.get(2)?;
@@ -79,27 +94,55 @@ pub fn save_classified_summary(
     Ok(current)
 }
 
-pub fn replace_categories(tx: &Transaction<'_>, source: &str, id: &str, categories: &[i64]) -> rusqlite::Result<()> {
-    tx.execute("DELETE FROM work_categories WHERE source=? AND work_id=?", params![source,id])?;
+pub fn replace_categories(
+    tx: &Transaction<'_>,
+    source: &str,
+    id: &str,
+    categories: &[i64],
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM work_categories WHERE source=? AND work_id=?",
+        params![source, id],
+    )?;
     for category in categories {
-        if tx.execute("INSERT INTO work_categories(source,work_id,category_id)
-            SELECT ?,?,id FROM categories WHERE id=?", params![source,id,category])? != 1 {
+        if tx.execute(
+            "INSERT INTO work_categories(source,work_id,category_id)
+            SELECT ?,?,id FROM categories WHERE id=?",
+            params![source, id, category],
+        )? != 1
+        {
             return Err(rusqlite::Error::QueryReturnedNoRows);
         }
     }
     Ok(())
 }
 
-pub fn set_existing_favorite(db: &Connection, source: &str, id: &str, enabled: bool, now: i64) -> rusqlite::Result<()> {
-    let changed = db.execute("UPDATE works SET favorite=?,favorited_at=? WHERE source=? AND id=? AND favorite!=?",
-        params![enabled, enabled.then_some(now), source, id, enabled])?;
+pub fn set_existing_favorite(
+    db: &Connection,
+    source: &str,
+    id: &str,
+    enabled: bool,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let changed = db.execute(
+        "UPDATE works SET favorite=?,favorited_at=? WHERE source=? AND id=? AND favorite!=?",
+        params![enabled, enabled.then_some(now), source, id, enabled],
+    )?;
     if changed == 0 {
-        db.query_row("SELECT 1 FROM works WHERE source=? AND id=? AND favorite=?", params![source,id,enabled], |_| Ok(()))?;
+        db.query_row(
+            "SELECT 1 FROM works WHERE source=? AND id=? AND favorite=?",
+            params![source, id, enabled],
+            |_| Ok(()),
+        )?;
     }
     Ok(())
 }
 
-pub fn upsert_summary<'a>(tx:&Transaction<'_>,source:&str,detail:&'a Value) -> rusqlite::Result<&'a str> {
+pub fn upsert_summary<'a>(
+    tx: &Transaction<'_>,
+    source: &str,
+    detail: &'a Value,
+) -> rusqlite::Result<&'a str> {
     let id = detail["id"]
         .as_str()
         .filter(|v| !v.is_empty())
@@ -144,9 +187,19 @@ pub fn upsert_summary<'a>(tx:&Transaction<'_>,source:&str,detail:&'a Value) -> r
             item[key] = value.clone();
         }
     }
-    if detail["mediaKind"] == "voice" && detail["chaptersComplete"] == false && detail["chapters"].is_array() {
-        for key in ["chapters","chaptersComplete","voiceTrackKinds","voiceSubtitles"] {
-            if let Some(value)=detail.get(key){item[key]=value.clone()}
+    if detail["mediaKind"] == "voice"
+        && detail["chaptersComplete"] == false
+        && detail["chapters"].is_array()
+    {
+        for key in [
+            "chapters",
+            "chaptersComplete",
+            "voiceTrackKinds",
+            "voiceSubtitles",
+        ] {
+            if let Some(value) = detail.get(key) {
+                item[key] = value.clone()
+            }
         }
     }
     item["source"] = source.into();

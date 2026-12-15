@@ -217,9 +217,13 @@ async fn serve(State(s): State<Arc<HlsRoute>>, request: Request) -> Response<Bod
             axum::body::Bytes::from(data),
         )
     };
-    resource_response(&request,content_type,bytes)
+    resource_response(&request, content_type, bytes)
 }
-pub(super) fn resource_response(request:&Request, content_type:&str, bytes:axum::body::Bytes)->Response<Body>{
+pub(super) fn resource_response(
+    request: &Request,
+    content_type: &str,
+    bytes: axum::body::Bytes,
+) -> Response<Body> {
     let len = bytes.len() as u64;
     let mut response = Response::builder()
         .header(header::CONTENT_TYPE, content_type)

@@ -396,7 +396,9 @@ impl ChapterJob<'_> {
         };
         if kind == "image" {
             let name = format!("{stem}.img");
-            let remote = self.service.remote_images(self.source, self.store, manifest)?;
+            let remote = self
+                .service
+                .remote_images(self.source, self.store, manifest)?;
             let defaults = manifest["imageHeaders"].clone();
             let host = Url::parse(field(&asset, "url")?)
                 .map_err(|_| SourceFailure::Unsupported)?
@@ -509,7 +511,7 @@ impl ChapterJob<'_> {
                 "subscription.mediaChunk",
                 &[resource.clone(), json!(offset)],
             )?;
-            let bytes = super::super::album::media_chunk(&chunk, size-offset)?;
+            let bytes = super::super::album::media_chunk(&chunk, size - offset)?;
             self.write(|dir| {
                 let mut file = io(fs::OpenOptions::new()
                     .create(true)

@@ -91,9 +91,10 @@ pub(crate) fn load(root: &Path) -> Result<CookieStore, Error> {
     }
     let journal = root.join(JOURNAL);
     if regular(&journal, false)? {
-        let saved: Files =
-            serde_json::from_slice(&park_storage::privacy::read(&journal).map_err(|_| Error::Storage)?)
-                .map_err(|_| Error::Storage)?;
+        let saved: Files = serde_json::from_slice(
+            &park_storage::privacy::read(&journal).map_err(|_| Error::Storage)?,
+        )
+        .map_err(|_| Error::Storage)?;
         apply(root, &saved)?;
     }
     let files = read(&root.join("ie0_ps1"))?;

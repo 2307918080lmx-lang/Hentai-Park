@@ -24,7 +24,13 @@ impl ActiveDownloads {
         for entry in fs::read_dir(dir).map_err(|_| Error::Unavailable)? {
             let entry = entry.map_err(|_| Error::Unavailable)?;
             let name = entry.file_name();
-            let Some((owner, _)) = name.to_str().and_then(|s| s.strip_prefix("active-")).and_then(|s| s.rsplit_once('-')) else { continue };
+            let Some((owner, _)) = name
+                .to_str()
+                .and_then(|s| s.strip_prefix("active-"))
+                .and_then(|s| s.rsplit_once('-'))
+            else {
+                continue;
+            };
             if !entry.file_type().map_err(|_| Error::Unavailable)?.is_file() {
                 return Err(Error::Invalid);
             }
@@ -185,8 +191,10 @@ pub fn with_chapter<T>(
 ) -> Result<T> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let plan = plan(&tx, source, work)?;
-    if plan.directory != expected || selection.is_some_and(|s| *s != plan.selection)
-        || !plan.chapters.iter().any(|(id, _)| id == chapter) {
+    if plan.directory != expected
+        || selection.is_some_and(|s| *s != plan.selection)
+        || !plan.chapters.iter().any(|(id, _)| id == chapter)
+    {
         return Err(Error::Unavailable);
     }
     let dir = if plan.media == "video" {
@@ -228,7 +236,12 @@ pub fn change_status(db: &mut Connection, source: &str, work: &str, resume: bool
     Ok(tx.commit()?)
 }
 
-fn write_queue_status(tx: &rusqlite::Transaction<'_>, uid: &str, t: &mut Value, resume: bool) -> Result<()> {
+fn write_queue_status(
+    tx: &rusqlite::Transaction<'_>,
+    uid: &str,
+    t: &mut Value,
+    resume: bool,
+) -> Result<()> {
     t["status"] = Value::from(if resume { 0 } else { 2 });
     t["error"] = Value::Null;
     tx.execute(
@@ -239,7 +252,11 @@ fn write_queue_status(tx: &rusqlite::Transaction<'_>, uid: &str, t: &mut Value, 
 }
 
 /// 在同一事务中重新核实每项状态，陈旧窗口不能重新启动已完成的下载。
-pub fn change_queue_batch(db: &mut Connection, targets: &[(String, String)], resume: bool) -> Result<Vec<(String, String)>> {
+pub fn change_queue_batch(
+    db: &mut Connection,
+    targets: &[(String, String)],
+    resume: bool,
+) -> Result<Vec<(String, String)>> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut changed = Vec::new();
     for (source, work) in targets {
@@ -262,7 +279,12 @@ pub fn change_queue_batch(db: &mut Connection, targets: &[(String, String)], res
     tx.commit()?;
     Ok(changed)
 }
-pub fn record_failure(db: &mut Connection, source: &str, work: &str, selection: Option<&Value>) -> Result<bool> {
+pub fn record_failure(
+    db: &mut Connection,
+    source: &str,
+    work: &str,
+    selection: Option<&Value>,
+) -> Result<bool> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let uid = format!("{source}:{work}");
     let (_, mut t) = task(&tx, &uid, source, work)?;
@@ -291,7 +313,8 @@ pub fn finish_chapter(
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let uid = format!("{source}:{work}");
     let (_, mut t) = task(&tx, &uid, source, work)?;
-    if !queued(&t) || selection.is_some_and(|choice| t["videoSelection"] != *choice)
+    if !queued(&t)
+        || selection.is_some_and(|choice| t["videoSelection"] != *choice)
         || !t["chapters"]
             .as_array()
             .is_some_and(|cs| cs.iter().any(|c| c["id"] == chapter))

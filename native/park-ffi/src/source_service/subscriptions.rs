@@ -53,7 +53,12 @@ fn account_identity(v: &Value) -> Value {
     }
 }
 impl SourceService {
-    pub(super) fn context_hash(&self, store: &ProgressStore, key: &str, manifest: &Value) -> Result<String> {
+    pub(super) fn context_hash(
+        &self,
+        store: &ProgressStore,
+        key: &str,
+        manifest: &Value,
+    ) -> Result<String> {
         let state = park_runtime::SourceState::open(&store.root, key)?;
         let data = state.snapshot();
         let account = data["data"].as_object().map(|obj| {
@@ -120,38 +125,50 @@ impl SourceService {
         let hash = self
             .context_hash(store, &t.source, &manifest)
             .map_err(|_| "CONFIG")?;
-        scan_subscription(store, t, lease, hours, &hash, |cursor| {
-            let args = [
-                json!({"dimension":t.dimension,"target":t.target}),
-                json!({"cursor":cursor}),
-            ];
-            let (_, response) = self
-                .catalog
-                .invoke(&t.source, "updateSubscriptions.check", &args, budget()?)
-                .map_err(|e| match e {
-                    park_runtime::Error::Cancelled => "CANCELLED",
-                    _ => "NETWORK",
-                })?;
-            Ok(response)
-        }, || {
-            let manifest = self
-                .catalog
-                .manifest(&t.source, budget()?)
-                .map_err(|_| "CANCELLED")?;
-            if self
-                .context_hash(store, &t.source, &manifest)
-                .map_err(|_| "CONFIG")?
-                != hash
-            {
-                return Err("CANCELLED");
-            }
-            budget()?;
-            Ok(())
-        })
+        scan_subscription(
+            store,
+            t,
+            lease,
+            hours,
+            &hash,
+            |cursor| {
+                let args = [
+                    json!({"dimension":t.dimension,"target":t.target}),
+                    json!({"cursor":cursor}),
+                ];
+                let (_, response) = self
+                    .catalog
+                    .invoke(&t.source, "updateSubscriptions.check", &args, budget()?)
+                    .map_err(|e| match e {
+                        park_runtime::Error::Cancelled => "CANCELLED",
+                        _ => "NETWORK",
+                    })?;
+                Ok(response)
+            },
+            || {
+                let manifest = self
+                    .catalog
+                    .manifest(&t.source, budget()?)
+                    .map_err(|_| "CANCELLED")?;
+                if self
+                    .context_hash(store, &t.source, &manifest)
+                    .map_err(|_| "CONFIG")?
+                    != hash
+                {
+                    return Err("CANCELLED");
+                }
+                budget()?;
+                Ok(())
+            },
+        )
     }
 }
 fn scan_subscription(
-    store: &ProgressStore, t: &sub::Target, lease: &str, hours: i64, hash: &str,
+    store: &ProgressStore,
+    t: &sub::Target,
+    lease: &str,
+    hours: i64,
+    hash: &str,
     fetch: impl Fn(Option<&str>) -> std::result::Result<Value, &'static str>,
     verify_context: impl Fn() -> std::result::Result<(), &'static str>,
 ) -> std::result::Result<bool, &'static str> {
@@ -228,7 +245,11 @@ fn scan_subscription(
 }
 #[uniffi::export]
 impl SourceService {
-    pub fn subscription_sites(&self, locale: String, request: Arc<Request>) -> Result<Vec<SubscriptionSite>> {
+    pub fn subscription_sites(
+        &self,
+        locale: String,
+        request: Arc<Request>,
+    ) -> Result<Vec<SubscriptionSite>> {
         let mut sites = Vec::new();
         for site in self.catalog.installed()? {
             let manifest = match self.catalog.manifest(&site.key, plugins::budget(&request)) {
@@ -236,20 +257,28 @@ impl SourceService {
                 Err(park_runtime::Error::Cancelled) => return Err(SourceFailure::Cancelled),
                 Err(_) => continue,
             };
-            if manifest["capabilities"]["subscriptionUpdates"] != true { continue; }
-            let Some(rows) = manifest["updateSubscriptions"]["dimensions"].as_array() else { continue };
+            if manifest["capabilities"]["subscriptionUpdates"] != true {
+                continue;
+            }
+            let Some(rows) = manifest["updateSubscriptions"]["dimensions"].as_array() else {
+                continue;
+            };
             let copy = park_domain::LocalizedCopy::new(&locale, manifest["i18n"].clone());
-            let dimensions: Vec<_> = rows.iter().filter_map(|row| {
-                let key = row["key"].as_str()?;
-                Some(SubscriptionDimension {
-                    key: key.to_owned(),
-                    label: copy.text(row["label"].as_str().unwrap_or(key), &Default::default()),
+            let dimensions: Vec<_> = rows
+                .iter()
+                .filter_map(|row| {
+                    let key = row["key"].as_str()?;
+                    Some(SubscriptionDimension {
+                        key: key.to_owned(),
+                        label: copy.text(row["label"].as_str().unwrap_or(key), &Default::default()),
+                    })
                 })
-            }).collect();
+                .collect();
             if !dimensions.is_empty() {
                 sites.push(SubscriptionSite {
                     name: manifest["name"].as_str().unwrap_or(&site.key).to_owned(),
-                    key: site.key, dimensions,
+                    key: site.key,
+                    dimensions,
                 });
             }
         }
@@ -257,21 +286,36 @@ impl SourceService {
     }
 
     pub fn save_subscription(
-        &self, store: Arc<ProgressStore>, original: Option<String>, source: String,
-        dimension: String, input: String, label: String, request: Arc<Request>,
+        &self,
+        store: Arc<ProgressStore>,
+        original: Option<String>,
+        source: String,
+        dimension: String,
+        input: String,
+        label: String,
+        request: Arc<Request>,
     ) -> Result<bool> {
         let input = input.trim();
         let label = label.trim();
-        if input.is_empty() || input.encode_utf16().count() > 2048 || label.encode_utf16().count() > 512 {
+        if input.is_empty()
+            || input.encode_utf16().count() > 2048
+            || label.encode_utf16().count() > 512
+        {
             return Err(SourceFailure::Configuration);
         }
         let old: Option<String> = {
             let mut db = store.lock().map_err(storage)?;
             sub::migrate(&mut db, &store.root).map_err(storage)?;
-            original.as_ref().map(|id| db.query_row(
+            original
+                .as_ref()
+                .map(|id| {
+                    db.query_row(
                 "SELECT target FROM subscriptions WHERE identity=? AND source=? AND dimension=?",
                 rusqlite::params![id, source, dimension], |row| row.get(0),
-            )).transpose().map_err(storage)?
+            )
+                })
+                .transpose()
+                .map_err(storage)?
         };
         let (target, default_label) = if old.as_deref() == Some(input) {
             (input.to_owned(), input.to_owned())
@@ -282,27 +326,60 @@ impl SourceService {
                 return Err(SourceFailure::Unsupported);
             }
             if dimension == "filter" && input.starts_with('{') {
-                let tag: serde_json::Value = serde_json::from_str(input).map_err(|_| SourceFailure::Configuration)?;
-                let keyword = tag["keyword"].as_str().ok_or(SourceFailure::Configuration)?;
-                if !tag["filters"].is_object() { return Err(SourceFailure::Configuration); }
+                let tag: serde_json::Value =
+                    serde_json::from_str(input).map_err(|_| SourceFailure::Configuration)?;
+                let keyword = tag["keyword"]
+                    .as_str()
+                    .ok_or(SourceFailure::Configuration)?;
+                if !tag["filters"].is_object() {
+                    return Err(SourceFailure::Configuration);
+                }
                 (input.to_owned(), keyword.to_owned())
             } else {
-                if !manifest["updateSubscriptions"]["dimensions"].as_array()
-                    .is_some_and(|rows| rows.iter().any(|row| row["key"] == dimension)) {
+                if !manifest["updateSubscriptions"]["dimensions"]
+                    .as_array()
+                    .is_some_and(|rows| rows.iter().any(|row| row["key"] == dimension))
+                {
                     return Err(SourceFailure::Unsupported);
                 }
-                let (_, result) = self.catalog.invoke(&source, "updateSubscriptions.normalize",
-                    &[json!(dimension), json!(input)], budget)?;
+                let (_, result) = self.catalog.invoke(
+                    &source,
+                    "updateSubscriptions.normalize",
+                    &[json!(dimension), json!(input)],
+                    budget,
+                )?;
                 let data = downloads::checked(result)?;
-                let target = data["id"].as_str().map(str::trim).filter(|v| !v.is_empty())
+                let target = data["id"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
                     .ok_or(SourceFailure::Configuration)?;
-                (target.to_owned(), data["label"].as_str().filter(|v| !v.is_empty()).unwrap_or(target).to_owned())
+                (
+                    target.to_owned(),
+                    data["label"]
+                        .as_str()
+                        .filter(|v| !v.is_empty())
+                        .unwrap_or(target)
+                        .to_owned(),
+                )
             }
         };
         let mut db = store.lock().map_err(storage)?;
         request.check().map_err(|_| SourceFailure::Cancelled)?;
-        sub::save_target(&mut db, original.as_deref(), &source, &dimension, &target,
-            if label.is_empty() { &default_label } else { label }, now_ms()?).map_err(storage)
+        sub::save_target(
+            &mut db,
+            original.as_deref(),
+            &source,
+            &dimension,
+            &target,
+            if label.is_empty() {
+                &default_label
+            } else {
+                label
+            },
+            now_ms()?,
+        )
+        .map_err(storage)
     }
 
     pub fn check_subscriptions(
@@ -393,55 +470,135 @@ pub trait SubscriptionReader: Send + Sync {
 
 #[uniffi::export]
 impl ProgressStore {
-    pub fn save_host_subscription(&self, source: String, dimension: String, target: String,
-                                  label: String) -> Result<String> {
+    pub fn save_host_subscription(
+        &self,
+        source: String,
+        dimension: String,
+        target: String,
+        label: String,
+    ) -> Result<String> {
         let mut db = self.lock().map_err(storage)?;
         sub::migrate(&mut db, &self.root).map_err(storage)?;
-        sub::save_target(&mut db, None, &source, &dimension, &target, &label, now_ms()?).map_err(storage)?;
-        db.query_row("SELECT identity FROM subscriptions WHERE source=? AND dimension=? AND target=?",
-                     rusqlite::params![source,dimension,target], |row| row.get(0)).map_err(storage)
+        sub::save_target(
+            &mut db,
+            None,
+            &source,
+            &dimension,
+            &target,
+            &label,
+            now_ms()?,
+        )
+        .map_err(storage)?;
+        db.query_row(
+            "SELECT identity FROM subscriptions WHERE source=? AND dimension=? AND target=?",
+            rusqlite::params![source, dimension, target],
+            |row| row.get(0),
+        )
+        .map_err(storage)
     }
 
     pub fn edit_host_subscription(
-        &self, original: String, source: String, dimension: String, target: String, label: String,
+        &self,
+        original: String,
+        source: String,
+        dimension: String,
+        target: String,
+        label: String,
     ) -> Result<bool> {
         let mut db = self.lock().map_err(storage)?;
         sub::migrate(&mut db, &self.root).map_err(storage)?;
-        sub::save_target(&mut db, Some(&original), &source, &dimension, &target, &label, now_ms()?)
-            .map_err(storage)
+        sub::save_target(
+            &mut db,
+            Some(&original),
+            &source,
+            &dimension,
+            &target,
+            &label,
+            now_ms()?,
+        )
+        .map_err(storage)
     }
 
-    pub fn check_host_subscription(&self, id: String, hours: i64, force: bool,
-                                   reader: Box<dyn SubscriptionReader>, request: Arc<Request>) -> Result<bool> {
-        if !(0..=24).contains(&hours) { return Err(SourceFailure::Configuration); }
-        if hours == 0 && !force { return Ok(true); }
+    pub fn check_host_subscription(
+        &self,
+        id: String,
+        hours: i64,
+        force: bool,
+        reader: Box<dyn SubscriptionReader>,
+        request: Arc<Request>,
+    ) -> Result<bool> {
+        if !(0..=24).contains(&hours) {
+            return Err(SourceFailure::Configuration);
+        }
+        if hours == 0 && !force {
+            return Ok(true);
+        }
         let (target, lease) = {
             let db = self.lock().map_err(storage)?;
-            let Some(lease) = sub::acquire(&db, &id, now_ms()?, force).map_err(storage)? else { return Ok(true) };
-            let target = db.query_row("SELECT source,dimension,target FROM subscriptions WHERE identity=?",
-                [&id], |row| Ok(sub::Target { id:id.clone(), source:row.get(0)?, dimension:row.get(1)?, target:row.get(2)? })).map_err(storage)?;
+            let Some(lease) = sub::acquire(&db, &id, now_ms()?, force).map_err(storage)? else {
+                return Ok(true);
+            };
+            let target = db
+                .query_row(
+                    "SELECT source,dimension,target FROM subscriptions WHERE identity=?",
+                    [&id],
+                    |row| {
+                        Ok(sub::Target {
+                            id: id.clone(),
+                            source: row.get(0)?,
+                            dimension: row.get(1)?,
+                            target: row.get(2)?,
+                        })
+                    },
+                )
+                .map_err(storage)?;
             (target, lease)
         };
         let hash = reader.context();
         let current = || {
-            if request.cancelled.is_cancelled() { return Err("CANCELLED"); }
-            if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) { return Err("CONFIG"); }
-            if reader.context() != hash { return Err("CANCELLED"); }
+            if request.cancelled.is_cancelled() {
+                return Err("CANCELLED");
+            }
+            if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("CONFIG");
+            }
+            if reader.context() != hash {
+                return Err("CANCELLED");
+            }
             Ok(())
         };
-        let result = current().and_then(|()| scan_subscription(self, &target, &lease,
-            if hours == 0 { 6 } else { hours }, &hash, |cursor| {
-                current()?;
-                let raw = reader.page(target.dimension.clone(), target.target.clone(), cursor.map(String::from));
-                if raw.len() > 8 * 1024 * 1024 { return Err("PARSE"); }
-                serde_json::from_str(&raw).map_err(|_| "PARSE")
-            }, current));
+        let result = current().and_then(|()| {
+            scan_subscription(
+                self,
+                &target,
+                &lease,
+                if hours == 0 { 6 } else { hours },
+                &hash,
+                |cursor| {
+                    current()?;
+                    let raw = reader.page(
+                        target.dimension.clone(),
+                        target.target.clone(),
+                        cursor.map(String::from),
+                    );
+                    if raw.len() > 8 * 1024 * 1024 {
+                        return Err("PARSE");
+                    }
+                    serde_json::from_str(&raw).map_err(|_| "PARSE")
+                },
+                current,
+            )
+        });
         match result {
             Ok(committed) => Ok(committed),
             Err(code) => {
                 let db = self.lock().map_err(storage)?;
                 sub::fail(&db, &id, &lease, now_ms()?, code).map_err(storage)?;
-                if code == "CANCELLED" { Err(SourceFailure::Cancelled) } else { Ok(false) }
+                if code == "CANCELLED" {
+                    Err(SourceFailure::Cancelled)
+                } else {
+                    Ok(false)
+                }
             }
         }
     }
@@ -455,22 +612,40 @@ impl ProgressStore {
     pub fn due_host_subscriptions(&self) -> Result<String> {
         let mut db = self.lock().map_err(storage)?;
         sub::migrate(&mut db, &self.root).map_err(storage)?;
-        let mut q = db.prepare("SELECT s.identity,s.source FROM subscriptions s
+        let mut q = db
+            .prepare(
+                "SELECT s.identity,s.source FROM subscriptions s
             JOIN subscription_checks c USING(identity)
             WHERE s.enabled=1 AND c.next_due<=?1 AND c.lease_until<=?1
-            ORDER BY s.source,s.created_at,s.identity").map_err(storage)?;
-        let targets = q.query_map([now_ms()?], |r| Ok(json!({
-            "id":r.get::<_,String>(0)?, "source":r.get::<_,String>(1)?
-        }))).map_err(storage)?.collect::<rusqlite::Result<Vec<_>>>().map_err(storage)?;
+            ORDER BY s.source,s.created_at,s.identity",
+            )
+            .map_err(storage)?;
+        let targets = q
+            .query_map([now_ms()?], |r| {
+                Ok(json!({
+                    "id":r.get::<_,String>(0)?, "source":r.get::<_,String>(1)?
+                }))
+            })
+            .map_err(storage)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(storage)?;
         Ok(json!(targets).to_string())
     }
-    pub fn set_subscription_option(&self, id: String, check: Option<bool>, notify: Option<bool>) -> Result<()> {
+    pub fn set_subscription_option(
+        &self,
+        id: String,
+        check: Option<bool>,
+        notify: Option<bool>,
+    ) -> Result<()> {
         let mut db = self.lock().map_err(storage)?;
         sub::set_target_option(&mut db, &id, check, notify).map_err(storage)
     }
 
     pub fn remove_subscription(&self, id: String) -> Result<()> {
-        self.lock().map_err(storage)?.execute("DELETE FROM subscriptions WHERE identity=?", [id]).map_err(storage)?;
+        self.lock()
+            .map_err(storage)?
+            .execute("DELETE FROM subscriptions WHERE identity=?", [id])
+            .map_err(storage)?;
         Ok(())
     }
 
@@ -484,7 +659,12 @@ impl ProgressStore {
             .map_err(storage)?;
         Ok(())
     }
-    pub fn subscription_event_page(&self, after_time: Option<i64>, after_key: String, limit: u32) -> Result<String> {
+    pub fn subscription_event_page(
+        &self,
+        after_time: Option<i64>,
+        after_key: String,
+        limit: u32,
+    ) -> Result<String> {
         let mut db = self.lock().map_err(storage)?;
         sub::migrate(&mut db, &self.root).map_err(storage)?;
         let events = sub::event_page(&db, after_time, &after_key, limit).map_err(storage)?;
@@ -509,18 +689,21 @@ impl ProgressStore {
     }
 
     pub fn read_all_subscription_events(&self) -> Result<()> {
-        self.lock().map_err(storage)?.execute(
-            "UPDATE subscription_events SET unread=0 WHERE unread=1", []
-        ).map_err(storage)?;
+        self.lock()
+            .map_err(storage)?
+            .execute("UPDATE subscription_events SET unread=0 WHERE unread=1", [])
+            .map_err(storage)?;
         Ok(())
     }
 
     pub fn remove_subscription_events(&self, key: Option<String>) -> Result<()> {
         let db = self.lock().map_err(storage)?;
         if let Some(key) = key {
-            db.execute("DELETE FROM subscription_events WHERE event_key=?", [key]).map_err(storage)?;
+            db.execute("DELETE FROM subscription_events WHERE event_key=?", [key])
+                .map_err(storage)?;
         } else {
-            db.execute("DELETE FROM subscription_events", []).map_err(storage)?;
+            db.execute("DELETE FROM subscription_events", [])
+                .map_err(storage)?;
         }
         Ok(())
     }

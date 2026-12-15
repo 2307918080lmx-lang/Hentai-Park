@@ -237,9 +237,9 @@ pub fn apply(
         }
         let path = asset_path(root, name)?;
         let old = match fs::symlink_metadata(&path) {
-            Ok(m) if m.is_file() => {
-                Some(BASE64_STANDARD.encode(crate::privacy::read(&path).map_err(|_| Error::IoFailure)?))
-            }
+            Ok(m) if m.is_file() => Some(
+                BASE64_STANDARD.encode(crate::privacy::read(&path).map_err(|_| Error::IoFailure)?),
+            ),
             Ok(_) => return Err(Error::InvalidJournal),
             Err(e) if e.kind() == ErrorKind::NotFound => None,
             Err(_) => return Err(Error::IoFailure),

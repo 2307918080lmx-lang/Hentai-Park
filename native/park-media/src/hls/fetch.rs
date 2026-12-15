@@ -55,12 +55,15 @@ impl HlsClient {
         {
             return Err(Error::Unavailable);
         }
-        static NEXT_BROWSER_SESSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        static NEXT_BROWSER_SESSION: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1);
         Ok(Self {
             transport,
             browser,
             source,
-            browser_session: NEXT_BROWSER_SESSION.fetch_add(1, Ordering::Relaxed).to_string(),
+            browser_session: NEXT_BROWSER_SESSION
+                .fetch_add(1, Ordering::Relaxed)
+                .to_string(),
             read_id: AtomicUsize::new(1),
             missing_first_playlist: AtomicBool::new(false),
             access_failure: Mutex::default(),
@@ -81,7 +84,12 @@ impl HlsClient {
                 }))
     }
     pub fn check_stream(&self) -> Result<()> {
-        match self.access_failure.lock().map_err(|_| Error::Unavailable)?.1 {
+        match self
+            .access_failure
+            .lock()
+            .map_err(|_| Error::Unavailable)?
+            .1
+        {
             Some(error) => Err(error),
             None => Ok(()),
         }
@@ -118,12 +126,23 @@ impl HlsClient {
                     let req_headers: Vec<(String, String)> = headers
                         .iter()
                         .filter_map(|(k, v)| {
-                            v.to_str().ok().map(|val| (k.as_str().to_owned(), val.to_owned()))
+                            v.to_str()
+                                .ok()
+                                .map(|val| (k.as_str().to_owned(), val.to_owned()))
                         })
                         .collect();
                     let cancel = token.clone();
                     let join = tokio::task::spawn_blocking(move || {
-                        browser.fetch_session(&source, &browser_session, &origin, &domains, &req_url, &req_headers, limit, &cancel)
+                        browser.fetch_session(
+                            &source,
+                            &browser_session,
+                            &origin,
+                            &domains,
+                            &req_url,
+                            &req_headers,
+                            limit,
+                            &cancel,
+                        )
                     });
                     let fetched = tokio::select! {
                         biased;
@@ -165,7 +184,10 @@ impl HlsClient {
                         self.grant.session_scope,
                     )
                     .await?;
-                if id == 1 && response.status == http::StatusCode::NOT_FOUND && url == &self.grant.url {
+                if id == 1
+                    && response.status == http::StatusCode::NOT_FOUND
+                    && url == &self.grant.url
+                {
                     self.missing_first_playlist.store(true, Ordering::Relaxed);
                 }
                 if response.status == http::StatusCode::FORBIDDEN {
@@ -195,7 +217,9 @@ impl HlsClient {
             .map_err(|error| match error {
                 park_net::Error::Cancelled => Error::Cancelled,
                 park_net::Error::FirewallBlocked => Error::FirewallBlocked,
-                park_net::Error::Blocked if forbidden.load(Ordering::Relaxed) => Error::AccessDenied,
+                park_net::Error::Blocked if forbidden.load(Ordering::Relaxed) => {
+                    Error::AccessDenied
+                }
                 park_net::Error::ConfirmationRequired => Error::ConfirmationRequired,
                 park_net::Error::Limit => Error::Limit,
                 _ => Error::Unavailable,
@@ -205,7 +229,11 @@ impl HlsClient {
             let mut latest = self.access_failure.lock().map_err(|_| Error::Unavailable)?;
             if id > latest.0 {
                 let access = match result {
-                    Err(error @ (Error::FirewallBlocked | Error::ConfirmationRequired | Error::AccessDenied)) => Some(error),
+                    Err(
+                        error @ (Error::FirewallBlocked
+                        | Error::ConfirmationRequired
+                        | Error::AccessDenied),
+                    ) => Some(error),
                     _ => None,
                 };
                 *latest = (id, access);
@@ -246,8 +274,11 @@ impl HlsClient {
     }
 
     pub fn accepts_refresh(&self, replacement: &VideoSource) -> bool {
-        replacement.hls && replacement.browser_origin.is_none() && replacement.prepared.is_none()
-            && replacement.url[..url::Position::AfterQuery] != self.grant.url[..url::Position::AfterQuery]
+        replacement.hls
+            && replacement.browser_origin.is_none()
+            && replacement.prepared.is_none()
+            && replacement.url[..url::Position::AfterQuery]
+                != self.grant.url[..url::Position::AfterQuery]
     }
 
     pub async fn variants(
@@ -434,16 +465,44 @@ mod browser_session_tests {
     #[derive(Default)]
     struct Browser(Mutex<Vec<(String, String)>>, std::sync::atomic::AtomicUsize);
     impl BrowserFetcher for Browser {
-        fn fetch(&self, _: &str, _: &Url, _: &[String], url: &Url, _: &[(String, String)], _: usize,
-            _: &CancellationToken) -> std::result::Result<BrowserResponse, park_net::Error> {
+        fn fetch(
+            &self,
+            _: &str,
+            _: &Url,
+            _: &[String],
+            url: &Url,
+            _: &[(String, String)],
+            _: usize,
+            _: &CancellationToken,
+        ) -> std::result::Result<BrowserResponse, park_net::Error> {
             match self.1.fetch_add(1, Ordering::SeqCst) {
-                0 => Ok(BrowserResponse { status: 503, url: url.clone(), body: vec![] }),
-                1 => Ok(BrowserResponse { status: 200, url: url.clone(), body: b"demo".to_vec() }),
+                0 => Ok(BrowserResponse {
+                    status: 503,
+                    url: url.clone(),
+                    body: vec![],
+                }),
+                1 => Ok(BrowserResponse {
+                    status: 200,
+                    url: url.clone(),
+                    body: b"demo".to_vec(),
+                }),
                 2 => Err(park_net::Error::ConfirmationRequired),
-                4 => Ok(BrowserResponse { status: 200, url: url.clone(), body: b"demo".to_vec() }),
+                4 => Ok(BrowserResponse {
+                    status: 200,
+                    url: url.clone(),
+                    body: b"demo".to_vec(),
+                }),
                 5 => Err(park_net::Error::Blocked),
-                6 => Ok(BrowserResponse { status: 403, url: url.clone(), body: vec![] }),
-                7 => Ok(BrowserResponse { status: 200, url: url.clone(), body: b"demo".to_vec() }),
+                6 => Ok(BrowserResponse {
+                    status: 403,
+                    url: url.clone(),
+                    body: vec![],
+                }),
+                7 => Ok(BrowserResponse {
+                    status: 200,
+                    url: url.clone(),
+                    body: b"demo".to_vec(),
+                }),
                 _ => Err(park_net::Error::FirewallBlocked),
             }
         }
@@ -463,10 +522,27 @@ mod browser_session_tests {
             &json!({"domains":["example.com"],"media":{"mode":"browser","scope":"session","origin":"https://example.com"}}),
             &json!({"url":"https://media.example.com/demo.m3u8","format":"hls"}),
         ).unwrap();
-        let first = HlsClient::new_with_browser(transport.clone(), session.clone(), grant.clone(), "demo".into(), Some(browser.clone())).unwrap();
-        let second = HlsClient::new_with_browser(transport, session, grant, "demo".into(), Some(browser.clone())).unwrap();
+        let first = HlsClient::new_with_browser(
+            transport.clone(),
+            session.clone(),
+            grant.clone(),
+            "demo".into(),
+            Some(browser.clone()),
+        )
+        .unwrap();
+        let second = HlsClient::new_with_browser(
+            transport,
+            session,
+            grant,
+            "demo".into(),
+            Some(browser.clone()),
+        )
+        .unwrap();
         assert_ne!(first.browser_session, second.browser_session);
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
         let url = Url::parse("https://media.example.com/demo.m3u8").unwrap();
         let token = CancellationToken::new();
         let read = || runtime.block_on(first.bytes(&url, 1024, &token));

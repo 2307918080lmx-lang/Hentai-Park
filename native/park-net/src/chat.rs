@@ -207,7 +207,14 @@ impl Chat {
                 let mut https = url.clone();
                 https.set_scheme("https").map_err(|_| Error::Blocked)?;
                 let cookie = session.header(&https, &epoch)?;
-                let (socket, _) = connect(&https, None, net.proxy.as_ref(), http1_tls_config(&net.tls), AddressPolicy::AllPublic).await?;
+                let (socket, _) = connect(
+                    &https,
+                    None,
+                    net.proxy.as_ref(),
+                    http1_tls_config(&net.tls),
+                    AddressPolicy::AllPublic,
+                )
+                .await?;
                 let mut req = url
                     .as_str()
                     .into_client_request()

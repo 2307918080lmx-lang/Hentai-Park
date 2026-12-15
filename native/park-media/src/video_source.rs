@@ -215,7 +215,11 @@ impl VideoSource {
         // 下载身份保留插件声明的格式，传输使用推断后的规范格式。
         let selection_format = value["format"].as_str().unwrap_or_default().to_owned();
         let format = if selection_format.is_empty() {
-            if hls { "hls".into() } else { "mp4".into() }
+            if hls {
+                "hls".into()
+            } else {
+                "mp4".into()
+            }
         } else {
             selection_format.to_ascii_lowercase()
         };
@@ -262,7 +266,10 @@ mod tests {
         .expect("browser HLS should parse");
         assert!(parsed.hls);
         assert!(parsed.session_scope);
-        assert_eq!(parsed.browser_origin.as_ref().map(Url::as_str), Some("https://missav.ai/"));
+        assert_eq!(
+            parsed.browser_origin.as_ref().map(Url::as_str),
+            Some("https://missav.ai/")
+        );
         assert_eq!(parsed.origin_domains, vec!["missav.ai".to_owned()]);
 
         let mp4 = VideoSource::from_plugin(
@@ -294,7 +301,10 @@ mod tests {
         )
         .expect("native HLS should parse");
         assert_eq!(
-            defaulted.headers.get(http::header::REFERER).and_then(|v| v.to_str().ok()),
+            defaulted
+                .headers
+                .get(http::header::REFERER)
+                .and_then(|v| v.to_str().ok()),
             Some("https://missav.ai/")
         );
 
@@ -308,7 +318,10 @@ mod tests {
         )
         .expect("explicit referer should parse");
         assert_eq!(
-            explicit.headers.get(http::header::REFERER).and_then(|v| v.to_str().ok()),
+            explicit
+                .headers
+                .get(http::header::REFERER)
+                .and_then(|v| v.to_str().ok()),
             Some("https://missav.ai/cn/demo-001")
         );
     }

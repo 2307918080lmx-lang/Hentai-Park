@@ -17,7 +17,9 @@ fn charx_card(input: impl Read + Seek) -> Result<Vec<u8>> {
         return Err(SourceFailure::Limit);
     }
     let mut card = Vec::new();
-    entry.take(LIMIT as u64 + 1).read_to_end(&mut card)
+    entry
+        .take(LIMIT as u64 + 1)
+        .read_to_end(&mut card)
         .map_err(|_| SourceFailure::Unsupported)?;
     if card.len() > LIMIT {
         return Err(SourceFailure::Limit);
@@ -34,9 +36,13 @@ mod charx_tests {
     #[test]
     fn reads_only_the_root_card() {
         let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        archive.start_file("assets/card.json", SimpleFileOptions::default()).unwrap();
+        archive
+            .start_file("assets/card.json", SimpleFileOptions::default())
+            .unwrap();
         archive.write_all(b"unrelated").unwrap();
-        archive.start_file("card.json", SimpleFileOptions::default()).unwrap();
+        archive
+            .start_file("card.json", SimpleFileOptions::default())
+            .unwrap();
         let card = br#"{"data":{"name":"Demo"}}"#;
         archive.write_all(card).unwrap();
         let bytes = archive.finish().unwrap().into_inner();
@@ -75,32 +81,102 @@ impl TavernOriginal {
 }
 
 impl SourceTavernResource {
-    fn editor_seed(&self)->park_storage::tavern::Asset {
-        park_storage::tavern::Asset {kind:self.kind.clone(),format:self.format.clone(),card:self.card.to_string(),bytes:self.original.clone()}
+    fn editor_seed(&self) -> park_storage::tavern::Asset {
+        park_storage::tavern::Asset {
+            kind: self.kind.clone(),
+            format: self.format.clone(),
+            card: self.card.to_string(),
+            bytes: self.original.clone(),
+        }
     }
 }
 
 #[uniffi::export]
 impl SourceTavernResource {
-    pub fn editor(&self,store:Arc<ProgressStore>,private:bool)->std::result::Result<crate::TavernEditor,StorageError> {
-        let db=store.lock()?;
-        let r=park_storage::tavern::editor_from(&db,Some(&self.uid),&self.kind,private,Some(self.editor_seed()))?;
-        Ok(crate::TavernEditor{key:r.key,portrait:r.portrait,content:r.content,recovered:r.recovered})
+    pub fn editor(
+        &self,
+        store: Arc<ProgressStore>,
+        private: bool,
+    ) -> std::result::Result<crate::TavernEditor, StorageError> {
+        let db = store.lock()?;
+        let r = park_storage::tavern::editor_from(
+            &db,
+            Some(&self.uid),
+            &self.kind,
+            private,
+            Some(self.editor_seed()),
+        )?;
+        Ok(crate::TavernEditor {
+            key: r.key,
+            portrait: r.portrait,
+            content: r.content,
+            recovered: r.recovered,
+        })
     }
-    pub fn draft_portrait(&self,store:Arc<ProgressStore>,key:String,content:String,previous:Option<String>,previous_image:Option<String>,bytes:Vec<u8>)->std::result::Result<(),StorageError>{
-        let mut db=store.lock()?;
-        Ok(park_storage::tavern::write_portrait_from(&mut db,Some(&self.uid),&key,&content,previous.as_deref(),previous_image.as_deref(),&bytes,Some(self.editor_seed()))?)
+    pub fn draft_portrait(
+        &self,
+        store: Arc<ProgressStore>,
+        key: String,
+        content: String,
+        previous: Option<String>,
+        previous_image: Option<String>,
+        bytes: Vec<u8>,
+    ) -> std::result::Result<(), StorageError> {
+        let mut db = store.lock()?;
+        Ok(park_storage::tavern::write_portrait_from(
+            &mut db,
+            Some(&self.uid),
+            &key,
+            &content,
+            previous.as_deref(),
+            previous_image.as_deref(),
+            &bytes,
+            Some(self.editor_seed()),
+        )?)
     }
-    pub fn save_edit(&self,store:Arc<ProgressStore>,key:String,content:String,private:bool,copy:bool,portrait:Option<Vec<u8>>)->std::result::Result<String,StorageError> {
+    pub fn save_edit(
+        &self,
+        store: Arc<ProgressStore>,
+        key: String,
+        content: String,
+        private: bool,
+        copy: bool,
+        portrait: Option<Vec<u8>>,
+    ) -> std::result::Result<String, StorageError> {
         use park_storage::tavern as cards;
-        let mut db=store.lock()?;
-        let tx=db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let now=crate::tavern::now()?;
-        let exists=cards::saved_resource(&tx,&self.uid)?.is_some();
-        cards::save_source_resource(&tx,&self.item,&self.kind,&self.format,&self.card,&self.original,now)?;
-        let write=if let Some(ref data)=portrait {cards::CardWrite::PrivatePortrait{image:data,copy}} else if copy {cards::CardWrite::Copy} else {cards::CardWrite::Update};
-        let id=cards::save_card_in_transaction(&tx,Some(&self.uid),&self.kind,&key,&content,private,now,write)?;
-        if copy && !exists { tx.execute("DELETE FROM tavern_resources WHERE uid=?",[&self.uid])?; }
+        let mut db = store.lock()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let now = crate::tavern::now()?;
+        let exists = cards::saved_resource(&tx, &self.uid)?.is_some();
+        cards::save_source_resource(
+            &tx,
+            &self.item,
+            &self.kind,
+            &self.format,
+            &self.card,
+            &self.original,
+            now,
+        )?;
+        let write = if let Some(ref data) = portrait {
+            cards::CardWrite::PrivatePortrait { image: data, copy }
+        } else if copy {
+            cards::CardWrite::Copy
+        } else {
+            cards::CardWrite::Update
+        };
+        let id = cards::save_card_in_transaction(
+            &tx,
+            Some(&self.uid),
+            &self.kind,
+            &key,
+            &content,
+            private,
+            now,
+            write,
+        )?;
+        if copy && !exists {
+            tx.execute("DELETE FROM tavern_resources WHERE uid=?", [&self.uid])?;
+        }
         tx.commit()?;
         Ok(id)
     }
@@ -132,28 +208,57 @@ impl SourceTavernResource {
             crate::tavern::now()?,
         )?)
     }
-    pub fn import_related_book(&self, store: Arc<ProgressStore>, fallback_title: String) -> std::result::Result<String, StorageError> {
+    pub fn import_related_book(
+        &self,
+        store: Arc<ProgressStore>,
+        fallback_title: String,
+    ) -> std::result::Result<String, StorageError> {
         let invalid = || StorageError::InvalidTavernResource;
-        if self.kind != "character" { return Err(invalid()); }
-        let fields = self.card.get("data").filter(|v| v.is_object()).unwrap_or(&self.card);
-        let book = fields.get("character_book").filter(|v| v.is_object()).ok_or_else(invalid)?;
+        if self.kind != "character" {
+            return Err(invalid());
+        }
+        let fields = self
+            .card
+            .get("data")
+            .filter(|v| v.is_object())
+            .unwrap_or(&self.card);
+        let book = fields
+            .get("character_book")
+            .filter(|v| v.is_object())
+            .ok_or_else(invalid)?;
         let has_entries = match &book["entries"] {
             Value::Array(entries) => entries.iter().any(Value::is_object),
             Value::Object(entries) => entries.values().any(Value::is_object),
             _ => false,
         };
-        if !has_entries { return Err(invalid()); }
+        if !has_entries {
+            return Err(invalid());
+        }
         let source = self.item["source"].as_str().ok_or_else(invalid)?;
         let work = self.item["id"].as_str().ok_or_else(invalid)?;
-        let title = book["name"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&fallback_title);
+        let title = book["name"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&fallback_title);
         let item = serde_json::json!({"id":format!("related-{source}-{work}-lorebook"),"source":"tavern-local",
             "title":title,"mediaKind":"tavern","tavernKind":"lorebook"});
         let bytes = serde_json::to_vec(book).map_err(|_| invalid())?;
         let mut db = store.lock()?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let now = crate::tavern::now()?;
-        park_storage::tavern::save_source_resource(&tx, &self.item, &self.kind, &self.format, &self.card, &self.original, now)?;
-        let uid = park_storage::tavern::save_source_resource(&tx, &item, "lorebook", "json", book, &bytes, now)?;
+        park_storage::tavern::save_source_resource(
+            &tx,
+            &self.item,
+            &self.kind,
+            &self.format,
+            &self.card,
+            &self.original,
+            now,
+        )?;
+        let uid = park_storage::tavern::save_source_resource(
+            &tx, &item, "lorebook", "json", book, &bytes, now,
+        )?;
         tx.commit()?;
         Ok(uid)
     }
@@ -288,24 +393,34 @@ impl SourceService {
                 follow_redirects: true,
             };
             let failure = |e| match e {
-                    park_net::Error::Cancelled => SourceFailure::Cancelled,
-                    park_net::Error::Limit => SourceFailure::Limit,
-                    park_net::Error::Timeout => SourceFailure::Timeout,
-                    park_net::Error::FirewallBlocked => SourceFailure::FirewallBlocked,
-                    park_net::Error::ConfirmationRequired => SourceFailure::ConfirmationRequired,
-                    park_net::Error::Dns => SourceFailure::Dns,
-                    park_net::Error::Connection => SourceFailure::Connection,
-                    park_net::Error::Storage => SourceFailure::Storage,
-                    _ => SourceFailure::Unavailable,
-                };
+                park_net::Error::Cancelled => SourceFailure::Cancelled,
+                park_net::Error::Limit => SourceFailure::Limit,
+                park_net::Error::Timeout => SourceFailure::Timeout,
+                park_net::Error::FirewallBlocked => SourceFailure::FirewallBlocked,
+                park_net::Error::ConfirmationRequired => SourceFailure::ConfirmationRequired,
+                park_net::Error::Dns => SourceFailure::Dns,
+                park_net::Error::Connection => SourceFailure::Connection,
+                park_net::Error::Storage => SourceFailure::Storage,
+                _ => SourceFailure::Unavailable,
+            };
             if format == "charx" {
                 // Large binary attachments remain on disk. Only card.json is inflated.
                 std::fs::create_dir_all(&self.routes.cache).map_err(|_| SourceFailure::Storage)?;
-                let mut file = tempfile::tempfile_in(&self.routes.cache).map_err(|_| SourceFailure::Storage)?;
+                let mut file = tempfile::tempfile_in(&self.routes.cache)
+                    .map_err(|_| SourceFailure::Storage)?;
                 self.routes.runtime.block_on(async {
-                    let mut response = self.routes.transport.open(
-                        &session, &domains, req, Duration::from_secs(180), &request.cancelled,
-                    ).await.map_err(failure)?;
+                    let mut response = self
+                        .routes
+                        .transport
+                        .open(
+                            &session,
+                            &domains,
+                            req,
+                            Duration::from_secs(180),
+                            &request.cancelled,
+                        )
+                        .await
+                        .map_err(failure)?;
                     if !response.status.is_success() {
                         return Err(SourceFailure::Unavailable);
                     }
@@ -318,7 +433,8 @@ impl SourceService {
                         }
                         file.write_all(&chunk).map_err(|_| SourceFailure::Storage)?;
                         size += chunk.len();
-                        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                        let remaining =
+                            deadline.saturating_duration_since(std::time::Instant::now());
                         if remaining.is_zero() {
                             return Err(SourceFailure::Timeout);
                         }
@@ -329,9 +445,18 @@ impl SourceService {
                 file.rewind().map_err(|_| SourceFailure::Storage)?;
                 charx_card(file)?
             } else {
-                let reply = self.routes.runtime.block_on(self.routes.transport.execute(
-                    &session, &domains, req, LIMIT, Duration::from_secs(30), &request.cancelled,
-                )).map_err(failure)?;
+                let reply = self
+                    .routes
+                    .runtime
+                    .block_on(self.routes.transport.execute(
+                        &session,
+                        &domains,
+                        req,
+                        LIMIT,
+                        Duration::from_secs(30),
+                        &request.cancelled,
+                    ))
+                    .map_err(failure)?;
                 if !reply.status.is_success() {
                     return Err(SourceFailure::Unavailable);
                 }

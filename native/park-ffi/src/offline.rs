@@ -271,11 +271,15 @@ impl ProgressStore {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    pub fn remove_history_positions(&self, entries: Vec<HistoryPosition>) -> Result<(), StorageError> {
+    pub fn remove_history_positions(
+        &self,
+        entries: Vec<HistoryPosition>,
+    ) -> Result<(), StorageError> {
         let mut db = self.lock()?;
         let tx = db.transaction()?;
         {
-            let mut remove = tx.prepare("DELETE FROM history WHERE source=? AND work_id=? AND time=?")?;
+            let mut remove =
+                tx.prepare("DELETE FROM history WHERE source=? AND work_id=? AND time=?")?;
             for item in entries {
                 remove.execute(params![item.source, item.work, item.time_ms])?;
             }
@@ -284,29 +288,72 @@ impl ProgressStore {
         Ok(())
     }
 
-    pub fn detail_resume(&self, source: String, work: String) -> Result<Option<DetailResume>, StorageError> {
+    pub fn detail_resume(
+        &self,
+        source: String,
+        work: String,
+    ) -> Result<Option<DetailResume>, StorageError> {
         Ok(self.lock()?.query_row("SELECT chapter_id,chapter_title,page,page_count,position FROM history WHERE source=? AND work_id=?",
             params![source, work], |r| Ok(DetailResume {chapter_id:r.get(0)?, chapter_title:r.get(1)?,
                 page:r.get::<_,Option<i64>>(2)?.unwrap_or(0), page_count:r.get::<_,Option<i64>>(3)?.unwrap_or(0), position:r.get(4)?})).optional()?)
     }
 
-    pub fn last_read_chapter(&self, source: String, work: String) -> Result<Option<String>, StorageError> {
-        Ok(self.lock()?.query_row("SELECT chapter_id FROM history WHERE source=? AND work_id=?",
-            params![source, work],|row|row.get::<_,Option<String>>(0)).optional()?.flatten())
+    pub fn last_read_chapter(
+        &self,
+        source: String,
+        work: String,
+    ) -> Result<Option<String>, StorageError> {
+        Ok(self
+            .lock()?
+            .query_row(
+                "SELECT chapter_id FROM history WHERE source=? AND work_id=?",
+                params![source, work],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten())
     }
-    pub fn stored_work(&self, source: String, work: String) -> Result<Option<String>, StorageError> {
-        Ok(self.lock()?.query_row("SELECT json FROM works WHERE source=? AND id=?",params![source,work],|r|r.get(0)).optional()?)
+    pub fn stored_work(
+        &self,
+        source: String,
+        work: String,
+    ) -> Result<Option<String>, StorageError> {
+        Ok(self
+            .lock()?
+            .query_row(
+                "SELECT json FROM works WHERE source=? AND id=?",
+                params![source, work],
+                |r| r.get(0),
+            )
+            .optional()?)
     }
-    pub fn set_stored_favorite(&self, source: String, work: String, enabled: bool) -> Result<(), StorageError> {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-            .map_err(|_| StorageError::IoFailure)?.as_millis().try_into().map_err(|_| StorageError::IoFailure)?;
+    pub fn set_stored_favorite(
+        &self,
+        source: String,
+        work: String,
+        enabled: bool,
+    ) -> Result<(), StorageError> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| StorageError::IoFailure)?
+            .as_millis()
+            .try_into()
+            .map_err(|_| StorageError::IoFailure)?;
         let mut db = self.lock()?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         park_storage::library::set_existing_favorite(&tx, &source, &work, enabled, now)?;
         Ok(tx.commit()?)
     }
     pub fn is_favorite(&self, source: String, work: String) -> Result<bool, StorageError> {
-        Ok(self.lock()?.query_row("SELECT favorite FROM works WHERE source=? AND id=?",params![source,work],|r|r.get(0)).optional()?.unwrap_or(false))
+        Ok(self
+            .lock()?
+            .query_row(
+                "SELECT favorite FROM works WHERE source=? AND id=?",
+                params![source, work],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(false))
     }
 
     pub fn change_favorite_with_undo(
@@ -321,20 +368,29 @@ impl ProgressStore {
         }
         let item: serde_json::Value =
             serde_json::from_str(&summary).map_err(|_| StorageError::InvalidProgress)?;
-        let work = item["id"].as_str().filter(|id| !id.is_empty()).ok_or(StorageError::InvalidProgress)?;
+        let work = item["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or(StorageError::InvalidProgress)?;
         let mut db = self.lock()?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let (was_favorite, previous_time): (bool, Option<i64>) = tx.query_row(
-            "SELECT favorite,favorited_at FROM works WHERE source=? AND id=?",
-            params![source, work], |row| Ok((row.get(0)?, row.get(1)?)),
-        ).optional()?.unwrap_or_default();
+        let (was_favorite, previous_time): (bool, Option<i64>) = tx
+            .query_row(
+                "SELECT favorite,favorited_at FROM works WHERE source=? AND id=?",
+                params![source, work],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .unwrap_or_default();
         let previous_categories = category_ids(&tx, &source, work)?;
         let mut time = previous_time;
         if was_favorite != favorite {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_err(|_| StorageError::IoFailure)?
-                .as_millis().try_into().map_err(|_| StorageError::IoFailure)?;
+                .as_millis()
+                .try_into()
+                .map_err(|_| StorageError::IoFailure)?;
             park_storage::library::upsert_summary(&tx, &source, &item)?;
             park_storage::library::set_existing_favorite(&tx, &source, work, favorite, now)?;
             time = favorite.then_some(now);
@@ -345,8 +401,14 @@ impl ProgressStore {
         let categories = category_ids(&tx, &source, work)?;
         tx.commit()?;
         Ok(FavoriteUndo {
-            source, work: work.to_owned(), was_favorite, previous_time, previous_categories,
-            favorite, time, categories,
+            source,
+            work: work.to_owned(),
+            was_favorite,
+            previous_time,
+            previous_categories,
+            favorite,
+            time,
+            categories,
         })
     }
 
@@ -364,14 +426,24 @@ impl ProgressStore {
         if tx.execute(
             "UPDATE works SET favorite=?,favorited_at=?
              WHERE source=? AND id=? AND favorite=? AND favorited_at IS ?",
-            params![change.was_favorite, change.previous_time, change.source, change.work,
-                    change.favorite, change.time],
-        )? != 1 {
+            params![
+                change.was_favorite,
+                change.previous_time,
+                change.source,
+                change.work,
+                change.favorite,
+                change.time
+            ],
+        )? != 1
+        {
             return Ok(false);
         }
         if change.previous_categories != change.categories {
             match park_storage::library::replace_categories(
-                &tx, &change.source, &change.work, &change.previous_categories,
+                &tx,
+                &change.source,
+                &change.work,
+                &change.previous_categories,
             ) {
                 Ok(()) => {}
                 Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(false),
@@ -382,12 +454,28 @@ impl ProgressStore {
         Ok(true)
     }
 
-    pub fn save_work_summary(&self, source: String, summary: String, favorite: Option<bool>) -> Result<bool, StorageError> {
-        if summary.len() > 1024*1024 { return Err(StorageError::InvalidProgress); }
-        let summary=serde_json::from_str(&summary).map_err(|_|StorageError::InvalidProgress)?;
-        let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_|StorageError::IoFailure)?.as_millis();
-        let mut db=self.lock()?;
-        Ok(park_storage::library::save_summary(&mut db,&source,&summary,favorite,now.try_into().map_err(|_|StorageError::IoFailure)?)?)
+    pub fn save_work_summary(
+        &self,
+        source: String,
+        summary: String,
+        favorite: Option<bool>,
+    ) -> Result<bool, StorageError> {
+        if summary.len() > 1024 * 1024 {
+            return Err(StorageError::InvalidProgress);
+        }
+        let summary = serde_json::from_str(&summary).map_err(|_| StorageError::InvalidProgress)?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| StorageError::IoFailure)?
+            .as_millis();
+        let mut db = self.lock()?;
+        Ok(park_storage::library::save_summary(
+            &mut db,
+            &source,
+            &summary,
+            favorite,
+            now.try_into().map_err(|_| StorageError::IoFailure)?,
+        )?)
     }
     pub fn library_works(&self) -> Result<Vec<LibraryWork>, StorageError> {
         let mut db = self.lock()?;
@@ -432,9 +520,18 @@ impl ProgressStore {
                     }
                     pending_deletion = d.deleting_chapters;
                     download_status = Some(if matches!(d.status, 0 | 1) {
-                        if active.is_none() { active = Some(park_storage::downloads::ActiveDownloads::read(&self.root)?); }
-                        i32::from(active.as_ref().is_some_and(|owners| owners.contains(&source, &work_id)))
-                    } else { d.status });
+                        if active.is_none() {
+                            active =
+                                Some(park_storage::downloads::ActiveDownloads::read(&self.root)?);
+                        }
+                        i32::from(
+                            active
+                                .as_ref()
+                                .is_some_and(|owners| owners.contains(&source, &work_id)),
+                        )
+                    } else {
+                        d.status
+                    });
                     (d.media, true, chapters)
                 } else {
                     invalid_download = true;
@@ -491,37 +588,68 @@ impl ProgressStore {
                 chapters,
                 category_names,
                 content_domain: row.get(10)?,
-                item_kind: row.get::<_, Option<String>>(11)?.filter(|kind| matches!(kind.as_str(),
-                    "comic" | "video" | "voice" | "novel" | "tavern" | "game" | "article" | "mixed" | "unknown")),
+                item_kind: row.get::<_, Option<String>>(11)?.filter(|kind| {
+                    matches!(
+                        kind.as_str(),
+                        "comic"
+                            | "video"
+                            | "voice"
+                            | "novel"
+                            | "tavern"
+                            | "game"
+                            | "article"
+                            | "mixed"
+                            | "unknown"
+                    )
+                }),
             });
         }
         Ok(works)
     }
 
-    pub fn favorite_updates(&self,category:Option<i64>) -> Result<String,StorageError> {
-        let db=self.lock()?;
-        Ok(park_storage::library::updates::view(&db,category)?.to_string())
+    pub fn favorite_updates(&self, category: Option<i64>) -> Result<String, StorageError> {
+        let db = self.lock()?;
+        Ok(park_storage::library::updates::view(&db, category)?.to_string())
     }
 
-    pub fn enqueue_favorite_updates(&self, entries: Vec<ChapterKey>, source_kinds: std::collections::HashMap<String,String>,
-                                    directory: String) -> Result<(),StorageError> {
+    pub fn enqueue_favorite_updates(
+        &self,
+        entries: Vec<ChapterKey>,
+        source_kinds: std::collections::HashMap<String, String>,
+        directory: String,
+    ) -> Result<(), StorageError> {
         use std::collections::BTreeMap;
-        let mut groups = BTreeMap::<(String,String),Vec<String>>::new();
+        let mut groups = BTreeMap::<(String, String), Vec<String>>::new();
         for key in entries {
-            groups.entry((key.source,key.work_id)).or_default().push(key.chapter_id);
+            groups
+                .entry((key.source, key.work_id))
+                .or_default()
+                .push(key.chapter_id);
         }
         let now = crate::tavern::now()?;
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        for ((source,work), chapters) in groups {
-            let raw: String = tx.query_row("SELECT json FROM works WHERE source=? AND id=? AND favorite=1",
-                params![source,work], |row|row.get(0)).optional()?.ok_or(StorageError::InvalidDownload)?;
-            let item: serde_json::Value = serde_json::from_str(&raw).map_err(|_|StorageError::InvalidDownload)?;
-            if item["id"].as_str()!=Some(work.as_str()) || item["source"].as_str().is_some_and(|value| value!=source) {
+        for ((source, work), chapters) in groups {
+            let raw: String = tx
+                .query_row(
+                    "SELECT json FROM works WHERE source=? AND id=? AND favorite=1",
+                    params![source, work],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or(StorageError::InvalidDownload)?;
+            let item: serde_json::Value =
+                serde_json::from_str(&raw).map_err(|_| StorageError::InvalidDownload)?;
+            if item["id"].as_str() != Some(work.as_str())
+                || item["source"].as_str().is_some_and(|value| value != source)
+            {
                 return Err(StorageError::InvalidDownload);
             }
-            let media = item["mediaKind"].as_str().filter(|v| !v.is_empty())
-                .or_else(||source_kinds.get(&source).map(String::as_str)).ok_or(StorageError::InvalidDownload)?;
+            let media = item["mediaKind"]
+                .as_str()
+                .filter(|v| !v.is_empty())
+                .or_else(|| source_kinds.get(&source).map(String::as_str))
+                .ok_or(StorageError::InvalidDownload)?;
             let mut selected = Vec::with_capacity(chapters.len());
             for chapter in chapters {
                 let title: String = tx.query_row("SELECT c.title FROM chapters c JOIN works w ON w.id=c.work_id AND w.source=c.source
@@ -529,50 +657,93 @@ impl ProgressStore {
                     params![source,work,chapter], |row|row.get(0)).optional()?.ok_or(StorageError::InvalidDownload)?;
                 selected.push(serde_json::json!({"id":chapter,"title":title}));
             }
-            park_storage::downloads::enqueue_chapters(&tx,&source,&item,&selected,Path::new(&directory),media,None,now)?;
+            park_storage::downloads::enqueue_chapters(
+                &tx,
+                &source,
+                &item,
+                &selected,
+                Path::new(&directory),
+                media,
+                None,
+                now,
+            )?;
         }
         tx.commit()?;
         Ok(())
     }
 
-    pub fn download_chapters(&self, source: String, work: String) -> Result<Vec<OfflineChapter>, StorageError> {
+    pub fn download_chapters(
+        &self,
+        source: String,
+        work: String,
+    ) -> Result<Vec<OfflineChapter>, StorageError> {
         Ok(self.download_row_info(source, work)?.chapters)
     }
 
-    pub fn download_row_info(&self, source: String, work: String) -> Result<DownloadRowInfo, StorageError> {
-        let raw: String = self.lock()?.query_row(
-            "SELECT json FROM download_tasks WHERE source=? AND uid=?",
-            params![source, format!("{source}:{work}")], |row| row.get(0),
-        ).optional()?.ok_or(StorageError::UnavailableDownload)?;
-        let task = Download::from_record(&raw, &source, &work).ok_or(StorageError::InvalidDownload)?;
-        let record: serde_json::Value = serde_json::from_str(&raw).map_err(|_| StorageError::InvalidDownload)?;
+    pub fn download_row_info(
+        &self,
+        source: String,
+        work: String,
+    ) -> Result<DownloadRowInfo, StorageError> {
+        let raw: String = self
+            .lock()?
+            .query_row(
+                "SELECT json FROM download_tasks WHERE source=? AND uid=?",
+                params![source, format!("{source}:{work}")],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(StorageError::UnavailableDownload)?;
+        let task =
+            Download::from_record(&raw, &source, &work).ok_or(StorageError::InvalidDownload)?;
+        let record: serde_json::Value =
+            serde_json::from_str(&raw).map_err(|_| StorageError::InvalidDownload)?;
         let status = if matches!(task.status, 0 | 1) {
-            i32::from(park_storage::downloads::ActiveDownloads::read(&self.root)?.contains(&source, &work))
+            i32::from(
+                park_storage::downloads::ActiveDownloads::read(&self.root)?
+                    .contains(&source, &work),
+            )
         } else {
             task.status
         };
         Ok(DownloadRowInfo {
-            status, chapters: task.chapters, completed: task.completed,
-            done: record["done"].as_u64().unwrap_or(0), total: record["total"].as_u64().unwrap_or(0),
-            bytes: record["bytes"].as_u64().unwrap_or(0), error: record["error"].as_str().map(str::to_owned),
-            video_quality: record["videoQuality"].as_u64().and_then(|q| u32::try_from(q).ok()),
+            status,
+            chapters: task.chapters,
+            completed: task.completed,
+            done: record["done"].as_u64().unwrap_or(0),
+            total: record["total"].as_u64().unwrap_or(0),
+            bytes: record["bytes"].as_u64().unwrap_or(0),
+            error: record["error"].as_str().map(str::to_owned),
+            video_quality: record["videoQuality"]
+                .as_u64()
+                .and_then(|q| u32::try_from(q).ok()),
         })
     }
 
-    pub fn remove_invalid_download(&self, source: String, work: String) -> Result<(), StorageError> {
+    pub fn remove_invalid_download(
+        &self,
+        source: String,
+        work: String,
+    ) -> Result<(), StorageError> {
         let uid = format!("{source}:{work}");
         let mut db = self.lock()?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let raw: Option<String> = tx.query_row(
-            "SELECT json FROM download_tasks WHERE source=? AND uid=?",
-            params![source, uid], |row| row.get(0),
-        ).optional()?;
+        let raw: Option<String> = tx
+            .query_row(
+                "SELECT json FROM download_tasks WHERE source=? AND uid=?",
+                params![source, uid],
+                |row| row.get(0),
+            )
+            .optional()?;
         if let Some(raw) = raw {
             // 用户确认期间记录可能已恢复。此操作永远不访问下载目录。
             if Download::from_record(&raw, &source, &work).is_some() {
                 return Err(StorageError::InvalidDownload);
             }
-            tx.execute("DELETE FROM download_tasks WHERE source=? AND uid=?", params![source, uid])?;
+            tx.execute(
+                "DELETE FROM download_tasks WHERE source=? AND uid=?",
+                params![source, uid],
+            )?;
         }
         tx.commit()?;
         Ok(())
@@ -590,25 +761,59 @@ impl ProgressStore {
         )?)
     }
 
-    pub fn change_download_queue(&self, targets: Vec<DownloadTarget>, resume: bool) -> Result<Vec<DownloadTarget>, StorageError> {
-        let keys = targets.into_iter().map(|t| (t.source, t.work)).collect::<Vec<_>>();
-        let changed = park_storage::downloads::change_queue_batch(&mut *self.lock()?, &keys, resume)?;
-        Ok(changed.into_iter().map(|(source, work)| DownloadTarget { source, work }).collect())
+    pub fn change_download_queue(
+        &self,
+        targets: Vec<DownloadTarget>,
+        resume: bool,
+    ) -> Result<Vec<DownloadTarget>, StorageError> {
+        let keys = targets
+            .into_iter()
+            .map(|t| (t.source, t.work))
+            .collect::<Vec<_>>();
+        let changed =
+            park_storage::downloads::change_queue_batch(&mut *self.lock()?, &keys, resume)?;
+        Ok(changed
+            .into_iter()
+            .map(|(source, work)| DownloadTarget { source, work })
+            .collect())
     }
 
-    pub fn detail_download_task(&self, source: String, work: String) -> Result<Option<DetailDownloadTask>, StorageError> {
-        let row: Option<(String, i64)> = self.lock()?.query_row(
-            "SELECT json,created_at FROM download_tasks WHERE source=? AND uid=?",
-            params![source,format!("{source}:{work}")], |r| Ok((r.get(0)?,r.get(1)?)),
-        ).optional()?;
-        row.map(|(raw,created_at)| {
-            let task = Download::from_record(&raw,&source,&work).ok_or(StorageError::InvalidDownload)?;
-            Ok(DetailDownloadTask {created_at, completed:task.status == 3})
-        }).transpose()
+    pub fn detail_download_task(
+        &self,
+        source: String,
+        work: String,
+    ) -> Result<Option<DetailDownloadTask>, StorageError> {
+        let row: Option<(String, i64)> = self
+            .lock()?
+            .query_row(
+                "SELECT json,created_at FROM download_tasks WHERE source=? AND uid=?",
+                params![source, format!("{source}:{work}")],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        row.map(|(raw, created_at)| {
+            let task =
+                Download::from_record(&raw, &source, &work).ok_or(StorageError::InvalidDownload)?;
+            Ok(DetailDownloadTask {
+                created_at,
+                completed: task.status == 3,
+            })
+        })
+        .transpose()
     }
 
-    pub fn delete_confirmed_download(&self, source: String, work: String, created_at: i64) -> Result<bool, StorageError> {
-        Ok(park_storage::downloads::delete_confirmed(&mut *self.lock()?, &source, &work, created_at)?)
+    pub fn delete_confirmed_download(
+        &self,
+        source: String,
+        work: String,
+        created_at: i64,
+    ) -> Result<bool, StorageError> {
+        Ok(park_storage::downloads::delete_confirmed(
+            &mut *self.lock()?,
+            &source,
+            &work,
+            created_at,
+        )?)
     }
 
     pub fn delete_download(
@@ -671,13 +876,15 @@ impl ProgressStore {
         if manifest.pages.is_empty() || manifest.pages.len() > i32::MAX as usize {
             return Err(StorageError::InvalidDownload);
         }
-        Ok(std::sync::Arc::new(ChapterImages(ChapterData::Files(OfflineImages {
-            source: key.source,
-            dir,
-            pages: manifest.pages,
-            pool: self.images.clone(),
-            cache: PathBuf::from(cache_directory),
-        }))))
+        Ok(std::sync::Arc::new(ChapterImages(ChapterData::Files(
+            OfflineImages {
+                source: key.source,
+                dir,
+                pages: manifest.pages,
+                pool: self.images.clone(),
+                cache: PathBuf::from(cache_directory),
+            },
+        ))))
     }
 }
 
@@ -687,7 +894,10 @@ impl ProgressStore {
     }
 
     fn owned_download_directory(
-        &self, key: &ChapterKey, media: &str, incomplete_comic: bool,
+        &self,
+        key: &ChapterKey,
+        media: &str,
+        incomplete_comic: bool,
     ) -> Result<PathBuf, StorageError> {
         let mut db = self.lock()?;
         let tx = db.transaction()?;
@@ -706,8 +916,9 @@ impl ProgressStore {
             || download.item.id != key.work_id
             || !download.chapters.iter().any(|c| c.id == key.chapter_id)
             || if incomplete_comic && media == "comic" {
-                download.deleting_chapters.as_ref().is_some_and(|chapters|
-                    chapters.is_empty() || chapters.contains(&key.chapter_id))
+                download.deleting_chapters.as_ref().is_some_and(|chapters| {
+                    chapters.is_empty() || chapters.contains(&key.chapter_id)
+                })
             } else {
                 !download.available(&key.chapter_id)
             }
@@ -734,7 +945,10 @@ impl ProgressStore {
     }
 
     pub(crate) fn comic_directory(&self, key: &ChapterKey) -> Result<PathBuf, StorageError> {
-        Self::owned_chapter_directory(self.owned_download_directory(key, "comic", true)?, &key.chapter_id)
+        Self::owned_chapter_directory(
+            self.owned_download_directory(key, "comic", true)?,
+            &key.chapter_id,
+        )
     }
 
     fn owned_chapter_directory(root: PathBuf, chapter: &str) -> Result<PathBuf, StorageError> {
@@ -774,8 +988,10 @@ pub struct PageImage {
 impl PageImage {
     pub fn invalidate(&self) {
         self.pool.invalidate(&self.key, &self.asset);
-        if let Some(entry)=&self.disk {
-            if let Ok(digest)=park_media::image_disk::checksum(self.asset.file.path()){entry.remove_if(&digest)}
+        if let Some(entry) = &self.disk {
+            if let Ok(digest) = park_media::image_disk::checksum(self.asset.file.path()) {
+                entry.remove_if(&digest)
+            }
         }
     }
     pub fn path(&self) -> Result<String, StorageError> {
@@ -791,12 +1007,20 @@ impl PageImage {
 impl ChapterImages {
     pub fn aspects(&self) -> Vec<f64> {
         let ratio = |size: (Option<f64>, Option<f64>)| match size {
-                (Some(w), Some(h)) if w > 0.0 && h > 0.0 && (w / h).is_finite() => w / h,
-                _ => 0.0,
+            (Some(w), Some(h)) if w > 0.0 && h > 0.0 && (w / h).is_finite() => w / h,
+            _ => 0.0,
         };
         match &self.0 {
-            ChapterData::Files(files) | ChapterData::Partial(files, _) => files.pages.iter().map(|p| ratio((p.width,p.height))).collect(),
-            ChapterData::Source(chapter) => chapter.pages.iter().map(|p| ratio((p["width"].as_f64(),p["height"].as_f64()))).collect(),
+            ChapterData::Files(files) | ChapterData::Partial(files, _) => files
+                .pages
+                .iter()
+                .map(|p| ratio((p.width, p.height)))
+                .collect(),
+            ChapterData::Source(chapter) => chapter
+                .pages
+                .iter()
+                .map(|p| ratio((p["width"].as_f64(), p["height"].as_f64())))
+                .collect(),
         }
     }
     pub fn count(&self) -> i32 {
@@ -813,14 +1037,19 @@ impl ChapterImages {
         request: std::sync::Arc<crate::Request>,
     ) -> Result<std::sync::Arc<PageImage>, StorageError> {
         request.check()?;
-        let index = usize::try_from(index).map_err(|_|StorageError::InvalidDownload)?;
-        let priority = if preload {park_media::Priority::Preload} else {park_media::Priority::Visible};
+        let index = usize::try_from(index).map_err(|_| StorageError::InvalidDownload)?;
+        let priority = if preload {
+            park_media::Priority::Preload
+        } else {
+            park_media::Priority::Visible
+        };
         match &self.0 {
-            ChapterData::Files(files) => files.image(index,crop,priority,request),
+            ChapterData::Files(files) => files.image(index, crop, priority, request),
             ChapterData::Partial(files, remote) => {
                 match (files.image(index, crop, priority, request.clone()), remote) {
-                    (Err(_), Some(remote)) if !request.cancelled.is_cancelled() =>
-                        remote_image(remote, index, crop, priority, &request),
+                    (Err(_), Some(remote)) if !request.cancelled.is_cancelled() => {
+                        remote_image(remote, index, crop, priority, &request)
+                    }
                     (result, _) => result,
                 }
             }
@@ -830,39 +1059,77 @@ impl ChapterImages {
 }
 
 fn remote_image(
-    chapter: &crate::source_service::RemoteChapter, index: usize, crop: bool,
-    priority: park_media::Priority, request: &crate::Request,
+    chapter: &crate::source_service::RemoteChapter,
+    index: usize,
+    crop: bool,
+    priority: park_media::Priority,
+    request: &crate::Request,
 ) -> Result<std::sync::Arc<PageImage>, StorageError> {
-    let page = chapter.pages.get(index).ok_or(StorageError::InvalidDownload)?;
+    let page = chapter
+        .pages
+        .get(index)
+        .ok_or(StorageError::InvalidDownload)?;
     let ticket = chapter.ticket(index, strips(page.get("transform"))?, crop, priority);
     Ok(std::sync::Arc::new(PageImage {
-        asset: ticket.wait(|| request.cancelled.is_cancelled())?, disk: None,
-        pool: chapter.pool.clone(), key: ticket.key().clone(),
+        asset: ticket.wait(|| request.cancelled.is_cancelled())?,
+        disk: None,
+        pool: chapter.pool.clone(),
+        key: ticket.key().clone(),
     }))
 }
 
 impl ChapterImages {
     pub(crate) fn partial(
-        store: &ProgressStore, source: String, dir: PathBuf, cache: PathBuf,
-        pages: &[serde_json::Value], files: Vec<String>,
+        store: &ProgressStore,
+        source: String,
+        dir: PathBuf,
+        cache: PathBuf,
+        pages: &[serde_json::Value],
+        files: Vec<String>,
         remote: Option<crate::source_service::RemoteChapter>,
     ) -> Self {
-        let pages = pages.iter().zip(files).map(|(page, file)| Page {
-            file, transform: page.get("transform").cloned(),
-            width: page["width"].as_f64(), height: page["height"].as_f64(),
-        }).collect();
-        Self(ChapterData::Partial(OfflineImages { source, dir, pages, pool: store.images.clone(), cache }, remote))
+        let pages = pages
+            .iter()
+            .zip(files)
+            .map(|(page, file)| Page {
+                file,
+                transform: page.get("transform").cloned(),
+                width: page["width"].as_f64(),
+                height: page["height"].as_f64(),
+            })
+            .collect();
+        Self(ChapterData::Partial(
+            OfflineImages {
+                source,
+                dir,
+                pages,
+                pool: store.images.clone(),
+                cache,
+            },
+            remote,
+        ))
     }
 
-
-    pub(crate) fn remote(chapter: crate::source_service::RemoteChapter) -> Self {Self(ChapterData::Source(chapter))}
+    pub(crate) fn remote(chapter: crate::source_service::RemoteChapter) -> Self {
+        Self(ChapterData::Source(chapter))
+    }
 }
-fn strips(transform: Option<&serde_json::Value>) -> Result<u32,StorageError> {
-    transform.filter(|v| v["type"] == "unscramble-strips").and_then(|v|v["segments"].as_u64())
-        .unwrap_or(0).try_into().map_err(|_|StorageError::InvalidDownload)
+fn strips(transform: Option<&serde_json::Value>) -> Result<u32, StorageError> {
+    transform
+        .filter(|v| v["type"] == "unscramble-strips")
+        .and_then(|v| v["segments"].as_u64())
+        .unwrap_or(0)
+        .try_into()
+        .map_err(|_| StorageError::InvalidDownload)
 }
 impl OfflineImages {
-    fn image(&self,index:usize,crop:bool,priority:park_media::Priority,request:std::sync::Arc<crate::Request>) -> Result<std::sync::Arc<PageImage>, StorageError> {
+    fn image(
+        &self,
+        index: usize,
+        crop: bool,
+        priority: park_media::Priority,
+        request: std::sync::Arc<crate::Request>,
+    ) -> Result<std::sync::Arc<PageImage>, StorageError> {
         let page = self.pages.get(index).ok_or(StorageError::InvalidDownload)?;
         let path = asset(&self.dir, &page.file)?;
         let meta = path

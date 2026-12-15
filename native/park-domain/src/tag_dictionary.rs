@@ -84,8 +84,12 @@ impl TagDictionary {
         let mut unscoped = None;
         for tag in &self.entries {
             if tag.name == name {
-                if tag.scope == namespace { return Some(&tag.translation); }
-                if tag.scope.is_empty() { unscoped = Some(tag.translation.as_str()); }
+                if tag.scope == namespace {
+                    return Some(&tag.translation);
+                }
+                if tag.scope.is_empty() {
+                    unscoped = Some(tag.translation.as_str());
+                }
             }
         }
         unscoped

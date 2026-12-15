@@ -15,7 +15,9 @@ fn new_id() -> Result<String> {
 }
 fn lore_roll(failed: &mut bool) -> f64 {
     let mut bytes = [0; 4];
-    if getrandom::getrandom(&mut bytes).is_err() { *failed = true; }
+    if getrandom::getrandom(&mut bytes).is_err() {
+        *failed = true;
+    }
     u32::from_le_bytes(bytes) as f64 / (u32::MAX as f64 + 1.0)
 }
 
@@ -23,7 +25,9 @@ fn lore_roll(failed: &mut bool) -> f64 {
 pub fn preview_tavern_book(content: String, sample: String) -> Result<String> {
     let mut failed = false;
     let result = chat::preview_book(&parse(&content)?, &sample, || lore_roll(&mut failed));
-    if failed { return Err(StorageError::IoFailure); }
+    if failed {
+        return Err(StorageError::IoFailure);
+    }
     Ok(result.to_string())
 }
 
@@ -155,16 +159,22 @@ impl TavernChat {
                 "lorebook",
             )?;
         }
-        if op["action"]=="books" {
-            if next["books"]!=op["expected"] { return Err(StorageError::Conflict); }
-            let ids=op["uids"].as_array().ok_or(StorageError::InvalidTavernResource)?;
-            let mut seen=std::collections::HashSet::new();
-            for raw in ids {
-                let id=raw.as_str().ok_or(StorageError::InvalidTavernResource)?;
-                if !seen.insert(id) { return Err(StorageError::InvalidTavernResource); }
-                store::resource(&db,id,"lorebook")?;
+        if op["action"] == "books" {
+            if next["books"] != op["expected"] {
+                return Err(StorageError::Conflict);
             }
-            next["books"]=op["uids"].clone();
+            let ids = op["uids"]
+                .as_array()
+                .ok_or(StorageError::InvalidTavernResource)?;
+            let mut seen = std::collections::HashSet::new();
+            for raw in ids {
+                let id = raw.as_str().ok_or(StorageError::InvalidTavernResource)?;
+                if !seen.insert(id) {
+                    return Err(StorageError::InvalidTavernResource);
+                }
+                store::resource(&db, id, "lorebook")?;
+            }
+            next["books"] = op["uids"].clone();
         } else {
             chat::apply(&mut next, &op).map_err(|_| StorageError::InvalidTavernResource)?;
         }

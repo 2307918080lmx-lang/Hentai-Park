@@ -159,7 +159,10 @@ fn snapshot(root: &Path, installed: &Object, credentials: bool) -> Result<Value>
             }
             records.push(super::sources::portable_metadata(meta));
         }
-        settings.insert(k.clone(), super::sources::scoped_options(opts, credentials).into());
+        settings.insert(
+            k.clone(),
+            super::sources::scoped_options(opts, credentials).into(),
+        );
         if credentials {
             private.insert(k.clone(), object(state.get("store").cloned())?.into());
             let rows = if let Some(pending) = state.get("restoreCookies") {
@@ -181,10 +184,21 @@ fn snapshot(root: &Path, installed: &Object, credentials: bool) -> Result<Value>
     Ok(out)
 }
 pub fn automatic_desktop_if_due(
-    db: &Connection, root: &Path, dir: &Path, timestamp: &str, installed: &Object,
+    db: &Connection,
+    root: &Path,
+    dir: &Path,
+    timestamp: &str,
+    installed: &Object,
     cancelled: impl Fn() -> bool,
 ) -> Result<Option<String>> {
-    archive::automatic_with_snapshot(db, root, dir, timestamp, || snapshot(root, installed, false).map(Some), cancelled)
+    archive::automatic_with_snapshot(
+        db,
+        root,
+        dir,
+        timestamp,
+        || snapshot(root, installed, false).map(Some),
+        cancelled,
+    )
 }
 
 pub fn save_desktop(
@@ -209,20 +223,22 @@ pub fn save_desktop(
     archive::persist(
         dir,
         timestamp,
-        |file| super::envelope::write(file, scope, password, |out| {
-            encode::write_sections(
-                db,
-                root,
-                out,
-                scope,
-                library,
-                settings,
-                sources,
-                archive::now_ms()? as u128,
-                &cancelled,
-                Some(&snapshot),
-            )
-        }),
+        |file| {
+            super::envelope::write(file, scope, password, |out| {
+                encode::write_sections(
+                    db,
+                    root,
+                    out,
+                    scope,
+                    library,
+                    settings,
+                    sources,
+                    archive::now_ms()? as u128,
+                    &cancelled,
+                    Some(&snapshot),
+                )
+            })
+        },
         &cancelled,
     )
 }
@@ -290,7 +306,10 @@ pub(super) fn plan_desktop(root: &Path, mut doc: Value, installed: &Object) -> R
             let mut state = object(read_json(&path)?)?;
             if let Some(v) = opts.get(k) {
                 let mut current = object(state.remove("settings"))?;
-                current.extend(super::sources::scoped_options(object(Some(v.clone()))?, data.contains_key(k) || jars.contains_key(k)));
+                current.extend(super::sources::scoped_options(
+                    object(Some(v.clone()))?,
+                    data.contains_key(k) || jars.contains_key(k),
+                ));
                 state.insert("settings".into(), current.into());
             }
             if let Some(v) = data.get(k) {
@@ -309,7 +328,8 @@ pub(super) fn plan_desktop(root: &Path, mut doc: Value, installed: &Object) -> R
                 let files = cookie_files(jar)?;
                 if let Some(domains) = installed.get(k) {
                     let allowed: Vec<String> = serde_json::from_value(domains["domains"].clone())?;
-                    let scoped = cookies::restore_scope(files, &allowed).map_err(|_| Error::Invalid)?;
+                    let scoped =
+                        cookies::restore_scope(files, &allowed).map_err(|_| Error::Invalid)?;
                     let win = desktop_cookies(&scoped)?;
                     plan.files.insert(format!("cookies/{k}.json"), win);
                     state.remove("restoreCookies");

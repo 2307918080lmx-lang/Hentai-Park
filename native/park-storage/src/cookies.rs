@@ -128,6 +128,10 @@ fn parse_paths(
         return Err(InvalidJar);
     }
     for (path, cookies) in paths {
+        // cookie_jar 4.0.9 将根目录中未指定 Path 的主机 Cookie 存在空键下。
+        // 只在读取时还原默认路径，保留原文件和显式路径校验。
+        let legacy_root = !shared && path.is_empty();
+        let path = if legacy_root { "/".to_owned() } else { path };
         if !path.starts_with('/') || path.contains([';', '\r', '\n']) {
             return Err(InvalidJar);
         }
@@ -139,6 +143,7 @@ fn parse_paths(
             }
             let mut cookie = Cookie::parse(header.to_owned()).map_err(|_| InvalidJar)?;
             if cookie.name() != name
+                || (legacy_root && cookie.path().is_some())
                 || cookie.path().is_some_and(|p| p != path)
                 || (snapshot && cookie.path().is_none() && path != "/")
                 || cookie.domain() != shared.then_some(host)

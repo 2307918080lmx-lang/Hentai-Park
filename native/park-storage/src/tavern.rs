@@ -63,7 +63,9 @@ pub fn pin_resource(db: &Connection, uid: &str, pinned: bool) -> Result<()> {
         "UPDATE tavern_resources SET item_json=json_set(item_json,'$.tavernPinned',?1) WHERE uid=?2",
         params![i64::from(pinned), uid],
     )?;
-    if changed == 0 { return Err(Error::Missing); }
+    if changed == 0 {
+        return Err(Error::Missing);
+    }
     Ok(())
 }
 
@@ -73,9 +75,12 @@ pub fn delete_resource(db: &mut Connection, uid: &str) -> Result<()> {
         "SELECT EXISTS(SELECT 1 FROM tavern_sessions
          WHERE resource_uid=?1 OR json_extract(data_json,'$.speaker')=?1
             OR EXISTS (SELECT 1 FROM json_each(data_json,'$.books') WHERE value=?1))",
-        [uid], |row| row.get(0),
+        [uid],
+        |row| row.get(0),
     )?;
-    if used { return Err(Error::Conflict); }
+    if used {
+        return Err(Error::Conflict);
+    }
     tx.execute("DELETE FROM tavern_resources WHERE uid=?", [uid])?;
     tx.commit()?;
     Ok(())
@@ -153,7 +158,12 @@ pub fn resource_sessions(db: &Connection, uid: &str) -> Result<Vec<Entry>> {
 pub fn import_card(db: &mut Connection, bytes: &[u8], now: i64) -> Result<String> {
     import_card_kind(db, bytes, now, None)
 }
-pub fn import_card_kind(db: &mut Connection, bytes: &[u8], now: i64, expected: Option<&str>) -> Result<String> {
+pub fn import_card_kind(
+    db: &mut Connection,
+    bytes: &[u8],
+    now: i64,
+    expected: Option<&str>,
+) -> Result<String> {
     let format = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         "png"
     } else {
@@ -212,15 +222,25 @@ fn blank(kind: &str) -> Result<Value> {
     }
 }
 pub fn editor(db: &Connection, uid: Option<&str>, kind: &str, private: bool) -> Result<Editor> {
-    editor_from(db,uid,kind,private,None)
+    editor_from(db, uid, kind, private, None)
 }
-pub fn editor_from(db: &Connection, uid: Option<&str>, kind: &str, private: bool, seed:Option<Asset>) -> Result<Editor> {
+pub fn editor_from(
+    db: &Connection,
+    uid: Option<&str>,
+    kind: &str,
+    private: bool,
+    seed: Option<Asset>,
+) -> Result<Editor> {
     let (key, base, saved_portrait) = if let Some(uid) = uid {
-        let saved = saved_resource(db,uid)?.or(seed).ok_or(Error::Missing)?;
+        let saved = saved_resource(db, uid)?.or(seed).ok_or(Error::Missing)?;
         if saved.kind != kind {
             return Err(Error::Invalid);
         }
-        (saved.key(uid)?, saved.card, (saved.format == "png").then_some(saved.bytes))
+        (
+            saved.key(uid)?,
+            saved.card,
+            (saved.format == "png").then_some(saved.bytes),
+        )
     } else {
         (format!("new:{kind}"), blank(kind)?.to_string(), None)
     };
@@ -268,35 +288,60 @@ pub fn write_draft(
     Ok(())
 }
 
-pub fn write_portrait(db: &mut Connection, uid: Option<&str>, key: &str, content: &str,
-                      previous: Option<&str>, previous_image: Option<&str>, bytes: &[u8]) -> Result<()> {
-    write_portrait_from(db,uid,key,content,previous,previous_image,bytes,None)
+pub fn write_portrait(
+    db: &mut Connection,
+    uid: Option<&str>,
+    key: &str,
+    content: &str,
+    previous: Option<&str>,
+    previous_image: Option<&str>,
+    bytes: &[u8],
+) -> Result<()> {
+    write_portrait_from(db, uid, key, content, previous, previous_image, bytes, None)
 }
-pub fn write_portrait_from(db: &mut Connection, uid:Option<&str>,key:&str,content:&str,previous:Option<&str>,
-                           previous_image:Option<&str>,bytes:&[u8],seed:Option<Asset>) -> Result<()> {
+pub fn write_portrait_from(
+    db: &mut Connection,
+    uid: Option<&str>,
+    key: &str,
+    content: &str,
+    previous: Option<&str>,
+    previous_image: Option<&str>,
+    bytes: &[u8],
+    seed: Option<Asset>,
+) -> Result<()> {
     park_domain::tavern::validate_portrait(bytes).map_err(|_| Error::Invalid)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let current = editor_from(&tx, uid, "character", false, seed)?;
-    let digest = current.portrait.as_ref().map(|data| format!("{:x}", Sha256::digest(data)));
+    let digest = current
+        .portrait
+        .as_ref()
+        .map(|data| format!("{:x}", Sha256::digest(data)));
     if key != current.key || digest.as_deref() != previous_image {
         return Err(Error::Conflict);
     }
     write_draft(&tx, key, content, previous)?;
-    tx.execute("UPDATE tavern_drafts SET portrait=? WHERE id=?", params![bytes, key])?;
+    tx.execute(
+        "UPDATE tavern_drafts SET portrait=? WHERE id=?",
+        params![bytes, key],
+    )?;
     tx.commit()?;
     Ok(())
 }
 
 pub fn discard_draft(db: &Connection, key: &str, expected: &str) -> Result<()> {
-    if db.execute("DELETE FROM tavern_drafts WHERE id=? AND content=?", params![key,expected])? != 1 {
+    if db.execute(
+        "DELETE FROM tavern_drafts WHERE id=? AND content=?",
+        params![key, expected],
+    )? != 1
+    {
         return Err(Error::Conflict);
     }
     Ok(())
 }
 
-pub fn text_revisions(db: &Connection, uid: &str) -> Result<Vec<(i64,String)>> {
+pub fn text_revisions(db: &Connection, uid: &str) -> Result<Vec<(i64, String)>> {
     let mut stmt = db.prepare("SELECT saved_at,content FROM tavern_edits WHERE uid=? ORDER BY saved_at DESC,rowid DESC LIMIT 8")?;
-    let rows = stmt.query_map([uid], |r| Ok((r.get(0)?,r.get(1)?)))?;
+    let rows = stmt.query_map([uid], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
@@ -309,7 +354,7 @@ pub fn save_card(
     private: bool,
     now: i64,
 ) -> Result<String> {
-    save_card_as(db,uid,kind,key,content,private,now,CardWrite::Update)
+    save_card_as(db, uid, kind, key, content, private, now, CardWrite::Update)
 }
 
 pub enum CardWrite<'a> {
@@ -330,17 +375,32 @@ pub fn save_card_as(
     write: CardWrite<'_>,
 ) -> Result<String> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let id=save_card_in_transaction(&tx,uid,kind,key,content,private,now,write)?;
+    let id = save_card_in_transaction(&tx, uid, kind, key, content, private, now, write)?;
     tx.commit()?;
     Ok(id)
 }
 
-pub fn save_card_in_transaction(tx:&rusqlite::Transaction<'_>, uid:Option<&str>, kind:&str, key:&str,
-                                content:&str,private:bool,now:i64,write:CardWrite<'_>) -> Result<String> {
+pub fn save_card_in_transaction(
+    tx: &rusqlite::Transaction<'_>,
+    uid: Option<&str>,
+    kind: &str,
+    key: &str,
+    content: &str,
+    private: bool,
+    now: i64,
+    write: CardWrite<'_>,
+) -> Result<String> {
     let mut raw: Value = serde_json::from_str(content).map_err(|_| Error::Invalid)?;
     if kind == "character" {
-        let fields = if raw.get("data").is_some_and(Value::is_object) { &mut raw["data"] } else { &mut raw };
-        if let Some(greetings) = fields.get_mut("alternate_greetings").and_then(Value::as_array_mut) {
+        let fields = if raw.get("data").is_some_and(Value::is_object) {
+            &mut raw["data"]
+        } else {
+            &mut raw
+        };
+        if let Some(greetings) = fields
+            .get_mut("alternate_greetings")
+            .and_then(Value::as_array_mut)
+        {
             greetings.retain(|v| !v.as_str().is_some_and(|text| text.trim().is_empty()));
         }
     }
@@ -363,30 +423,42 @@ pub fn save_card_in_transaction(tx:&rusqlite::Transaction<'_>, uid:Option<&str>,
         .optional()?
     };
     if let Some((original, _)) = &draft {
-        let expected = match write { CardWrite::Restore { previous } => previous, _ => content };
+        let expected = match write {
+            CardWrite::Restore { previous } => previous,
+            _ => content,
+        };
         if original != expected {
             return Err(Error::Conflict);
         }
     }
     let private_image = match write {
         CardWrite::PrivatePortrait { image, .. } => {
-            if !private || kind != "character" { return Err(Error::Invalid); }
+            if !private || kind != "character" {
+                return Err(Error::Invalid);
+            }
             park_domain::tavern::validate_portrait(image).map_err(|_| Error::Invalid)?;
             Some(image)
         }
         _ => None,
     };
-    let image = private_image.or_else(|| draft.as_ref().and_then(|(_, p)| p.as_deref())).or_else(|| {
-        saved
-            .as_ref()
-            .filter(|a| a.format == "png")
-            .map(|a| a.bytes.as_slice())
-    });
+    let image = private_image
+        .or_else(|| draft.as_ref().and_then(|(_, p)| p.as_deref()))
+        .or_else(|| {
+            saved
+                .as_ref()
+                .filter(|a| a.format == "png")
+                .map(|a| a.bytes.as_slice())
+        });
     let bytes = encode_resource(kind, image, &raw).map_err(|_| Error::Invalid)?;
     let format = if image.is_some() { "png" } else { "json" };
     let fields = raw.get("data").filter(|v| v.is_object()).unwrap_or(&raw);
     let title = fields["name"].as_str().unwrap_or("").trim();
-    let id = match uid.filter(|_| !matches!(write, CardWrite::Copy | CardWrite::PrivatePortrait { copy: true, .. })) {
+    let id = match uid.filter(|_| {
+        !matches!(
+            write,
+            CardWrite::Copy | CardWrite::PrivatePortrait { copy: true, .. }
+        )
+    }) {
         Some(id) => {
             tx.execute("UPDATE tavern_resources SET item_json=CASE WHEN ?1='' THEN item_json ELSE json_set(item_json,'$.title',?1) END,
                 card_json=?2,original=?3,saved_at=?4,format=?5 WHERE uid=?6",params![title,raw.to_string(),bytes,now,format,id])?;
@@ -397,15 +469,23 @@ pub fn save_card_in_transaction(tx:&rusqlite::Transaction<'_>, uid:Option<&str>,
             let new_uid = format!("tavern-local:{id}");
             let mut item = match uid {
                 Some(source_uid) => {
-                    let raw:String = tx.query_row("SELECT item_json FROM tavern_resources WHERE uid=?", [source_uid], |r| r.get(0))?;
+                    let raw: String = tx.query_row(
+                        "SELECT item_json FROM tavern_resources WHERE uid=?",
+                        [source_uid],
+                        |r| r.get(0),
+                    )?;
                     serde_json::from_str::<Value>(&raw).map_err(|_| Error::Invalid)?
                 }
                 None => json!({"mediaKind":"tavern","tavernKind":kind}),
             };
-            if !item.is_object() { return Err(Error::Invalid); }
+            if !item.is_object() {
+                return Err(Error::Invalid);
+            }
             item["source"] = "tavern-local".into();
             item["id"] = id.into();
-            if !title.is_empty() || item.get("title").is_none() { item["title"] = title.into(); }
+            if !title.is_empty() || item.get("title").is_none() {
+                item["title"] = title.into();
+            }
             tx.execute(
                 "INSERT INTO tavern_resources VALUES(?,?,?,?,?,?,?)",
                 params![
@@ -432,24 +512,59 @@ pub fn export_session(db: &Connection, session: &Value) -> Result<Vec<u8>> {
     let primary = session["resourceUid"].as_str().ok_or(Error::Invalid)?;
     let mut resources = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for uid in std::iter::once(primary).chain(session["books"].as_array().into_iter().flatten().filter_map(Value::as_str)) {
-        if !seen.insert(uid) { continue; }
-        let saved = db.query_row("SELECT item_json,kind,format,original FROM tavern_resources WHERE uid=?",
-            [uid], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,Vec<u8>>(3)?))).optional()?;
-        let (item,kind,format,original) = match saved {
-            Some((raw,kind,format,bytes)) => (serde_json::from_str(&raw).map_err(|_| Error::Invalid)?,kind,format,bytes),
+    for uid in std::iter::once(primary).chain(
+        session["books"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str),
+    ) {
+        if !seen.insert(uid) {
+            continue;
+        }
+        let saved = db
+            .query_row(
+                "SELECT item_json,kind,format,original FROM tavern_resources WHERE uid=?",
+                [uid],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Vec<u8>>(3)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let (item, kind, format, original) = match saved {
+            Some((raw, kind, format, bytes)) => (
+                serde_json::from_str(&raw).map_err(|_| Error::Invalid)?,
+                kind,
+                format,
+                bytes,
+            ),
             None if uid == primary => {
-                let (source,id) = uid.split_once(':').filter(|(s,i)| !s.is_empty() && !i.is_empty()).ok_or(Error::Invalid)?;
+                let (source, id) = uid
+                    .split_once(':')
+                    .filter(|(s, i)| !s.is_empty() && !i.is_empty())
+                    .ok_or(Error::Invalid)?;
                 let card = &session["card"];
-                if !card.is_object() { return Err(Error::Invalid); }
-                (json!({"source":source,"id":id,"title":session["title"],"mediaKind":"tavern","tavernKind":"character"}),
-                 "character".to_owned(),"json".to_owned(),serde_json::to_vec(card).map_err(|_| Error::Invalid)?)
+                if !card.is_object() {
+                    return Err(Error::Invalid);
+                }
+                (
+                    json!({"source":source,"id":id,"title":session["title"],"mediaKind":"tavern","tavernKind":"character"}),
+                    "character".to_owned(),
+                    "json".to_owned(),
+                    serde_json::to_vec(card).map_err(|_| Error::Invalid)?,
+                )
             }
             None => return Err(Error::Missing),
         };
         resources.push(json!({"item":item,"kind":kind,"format":format,"original":STANDARD.encode(original),"savedAt":session["updatedAt"]}));
     }
-    serde_json::to_vec(&json!({"resources":resources,"sessions":[session]})).map_err(|_| Error::Invalid)
+    serde_json::to_vec(&json!({"resources":resources,"sessions":[session]}))
+        .map_err(|_| Error::Invalid)
 }
 
 pub fn session(db: &Connection, id: &str) -> Result<String> {

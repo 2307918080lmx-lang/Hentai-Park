@@ -12,8 +12,14 @@ pub struct LiveRecording {
     work: String,
     used: AtomicBool,
 }
-pub(super) fn allocate(store: &ProgressStore, source: &str, work: &str, title: &str,
-    default_directory: &str, request: &Request) -> Result<storage::Recording> {
+pub(super) fn allocate(
+    store: &ProgressStore,
+    source: &str,
+    work: &str,
+    title: &str,
+    default_directory: &str,
+    request: &Request,
+) -> Result<storage::Recording> {
     let cfg = library_updates::settings(store)?;
     let dir = cfg["downloadDirectory"]
         .as_str()
@@ -104,9 +110,16 @@ impl LiveRecording {
                     .sessions
                     .partition(&self.source, Purpose::Media)
                     .map_err(|_| SourceFailure::Storage)?;
-                let client =
-                    HlsClient::new_with_browser(service.routes.transport.clone(), session, line.clone(), self.source.clone(), service.routes.browser.clone())?;
-                if client.audio_url().is_some(){return Err(SourceFailure::Unsupported)}
+                let client = HlsClient::new_with_browser(
+                    service.routes.transport.clone(),
+                    session,
+                    line.clone(),
+                    self.source.clone(),
+                    service.routes.browser.clone(),
+                )?;
+                if client.audio_url().is_some() {
+                    return Err(SourceFailure::Unsupported);
+                }
                 service.routes.runtime.block_on(capture.follow(
                     &client,
                     &self.recording.directory,
@@ -148,8 +161,8 @@ impl LiveRecording {
 }
 #[uniffi::export]
 impl ProgressStore {
-    pub fn delete_recording(&self,id:String)->Result<()>{
-        storage::delete(&self.root,&id).map_err(|_|SourceFailure::Storage)
+    pub fn delete_recording(&self, id: String) -> Result<()> {
+        storage::delete(&self.root, &id).map_err(|_| SourceFailure::Storage)
     }
     pub fn live_recordings(&self) -> Result<String> {
         let rows = storage::view(&self.root, |dir, volumes| {

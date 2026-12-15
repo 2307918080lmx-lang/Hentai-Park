@@ -218,7 +218,10 @@ impl PlaybackRoute {
             session_scope: grant.session_scope,
         };
         let mut retries = crate::read_retry::MediaReadRetries::default();
-        let mut first = retries.read(&stop, || source.get(0, 1, &stop)).await.map_err(net_error)?;
+        let mut first = retries
+            .read(&stop, || source.get(0, 1, &stop))
+            .await
+            .map_err(net_error)?;
         let mut sparse = tempfile::tempfile_in(cache).ok().map(|file| Sparse {
             file,
             spans: BTreeMap::new(),

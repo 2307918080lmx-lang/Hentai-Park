@@ -77,7 +77,8 @@ impl Partition {
                         .map_err(|_| StorageError::InvalidJournal)?;
                     current.insert(
                         format!("ie0_ps1/{name}"),
-                        crate::privacy::read_text(&entry.path()).map_err(|_| StorageError::IoFailure)?,
+                        crate::privacy::read_text(&entry.path())
+                            .map_err(|_| StorageError::IoFailure)?,
                     );
                 }
             }

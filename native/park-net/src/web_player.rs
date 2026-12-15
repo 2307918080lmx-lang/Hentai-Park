@@ -25,7 +25,8 @@ fn safe_url(raw: &str) -> Option<Url> {
             !s.is_empty()
                 && !s.starts_with('-')
                 && !s.ends_with('-')
-                && s.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+                && s.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
         }))
     .then_some(uri)
 }

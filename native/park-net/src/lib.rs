@@ -1,5 +1,5 @@
-mod connect;
 pub mod chat;
+mod connect;
 mod jar;
 mod model;
 mod policy;

@@ -35,7 +35,10 @@ fn store_json(root: &Path, name: &str, value: &Value) -> Result<()> {
     Ok(())
 }
 /// 调用方持有恢复独占锁，逐键合并构成同一份配置的所有写入。
-pub fn set_preferences(root: &Path, values: impl IntoIterator<Item = (String, Value)>) -> Result<()> {
+pub fn set_preferences(
+    root: &Path,
+    values: impl IntoIterator<Item = (String, Value)>,
+) -> Result<()> {
     ready(root)?;
     let mut current = object(read_json(&root.join("settings.json"))?)?;
     current.extend(values);
@@ -62,7 +65,10 @@ pub fn search_history(root: &Path, scope: &[String], edit: HistoryEdit<'_>) -> R
     let private = settings.get("incognito").and_then(Value::as_bool) == Some(true);
     // 旧格式和分区历史可能同时存在。拒绝损坏的数据，保留原文件供恢复。
     for key in ["searchHistory", "searchHistories"] {
-        if settings.get(key).is_some_and(|value| !park_domain::settings::valid(key, value)) {
+        if settings
+            .get(key)
+            .is_some_and(|value| !park_domain::settings::valid(key, value))
+        {
             return Err(Error::Invalid);
         }
     }
@@ -79,7 +85,7 @@ pub fn search_history(root: &Path, scope: &[String], edit: HistoryEdit<'_>) -> R
         HistoryEdit::Remember(term) if !private && !term.trim().is_empty() => {
             let term = term.trim();
             entries.retain(|word| word != term);
-            entries.insert(0,term.to_owned());
+            entries.insert(0, term.to_owned());
             entries.truncate(30);
         }
         HistoryEdit::Remember(_) => return Ok(entries),
@@ -87,10 +93,13 @@ pub fn search_history(root: &Path, scope: &[String], edit: HistoryEdit<'_>) -> R
         HistoryEdit::Clear => entries.clear(),
     }
     if entries != original {
-        if entries.is_empty() { buckets.remove(&key); }
-        else { buckets.insert(key,serde_json::to_value(&entries)?); }
-        settings.insert("searchHistories".into(),Value::Object(buckets));
-        store_json(root,"settings.json",&Value::Object(settings))?;
+        if entries.is_empty() {
+            buckets.remove(&key);
+        } else {
+            buckets.insert(key, serde_json::to_value(&entries)?);
+        }
+        settings.insert("searchHistories".into(), Value::Object(buckets));
+        store_json(root, "settings.json", &Value::Object(settings))?;
     }
     Ok(entries)
 }
@@ -100,42 +109,105 @@ pub fn add_blocked_tag(root: &Path, tag: String) -> Result<Vec<String>> {
 }
 
 pub fn remember_game_reply(root: &Path, source: String) -> Result<()> {
-    if source.is_empty() { return Err(Error::Invalid); }
+    if source.is_empty() {
+        return Err(Error::Invalid);
+    }
     set_membership(root, "replyWithoutAsking", source, true)?;
     Ok(())
 }
 
 pub fn ignore_dictionary_reminder(root: &Path, source: String) -> Result<()> {
-    if source.is_empty() { return Err(Error::Invalid); }
+    if source.is_empty() {
+        return Err(Error::Invalid);
+    }
     set_membership(root, "tagDownloadIgnoredSources", source, true)?;
     Ok(())
 }
 
-pub fn set_home_membership(root: &Path, name: &str, entry: String, enabled: bool) -> Result<Vec<String>> {
+pub fn set_home_membership(
+    root: &Path,
+    name: &str,
+    entry: String,
+    enabled: bool,
+) -> Result<Vec<String>> {
     if !matches!(name, "homeHiddenSources" | "homeExpandedDomains") || entry.is_empty() {
         return Err(Error::Invalid);
     }
     set_membership(root, name, entry, enabled)
 }
 
-pub fn block_library_item(root: &Path, source: &str, work: &str, title: &str, author: Option<&str>) -> Result<()> {
-    if source.is_empty() || work.is_empty() { return Err(Error::Invalid); }
+/// Edit one rule under the caller's recovery gate. A stale undo must not overwrite a newer rule.
+pub fn update_work_block(
+    root: &Path,
+    uid: &str,
+    expected: Option<&str>,
+    title: Option<&str>,
+) -> Result<()> {
+    ready(root)?;
+    let mut current = object(read_json(&root.join("settings.json"))?)?;
+    let rules = current
+        .entry("blockedWorks")
+        .or_insert_with(|| serde_json::json!({}));
+    if !park_domain::settings::valid("blockedWorks", rules) {
+        return Err(Error::Invalid);
+    }
+    let entries = rules.as_object_mut().ok_or(Error::Invalid)?;
+    if entries.get(uid).and_then(|v| v.as_str()) != expected {
+        return Err(Error::Invalid);
+    }
+    match title {
+        Some(value) => {
+            entries.insert(uid.to_owned(), value.into());
+        }
+        None => {
+            entries.remove(uid);
+        }
+    }
+    if !park_domain::settings::valid("blockedWorks", rules) {
+        return Err(Error::Invalid);
+    }
+    store_json(root, "settings.json", &current.into())
+}
+
+pub fn block_library_item(
+    root: &Path,
+    source: &str,
+    work: &str,
+    title: &str,
+    author: Option<&str>,
+) -> Result<()> {
+    if source.is_empty() || work.is_empty() {
+        return Err(Error::Invalid);
+    }
     ready(root)?;
     let mut current = object(read_json(&root.join("settings.json"))?)?;
     let uid = format!("{source}:{work}");
-    let field = if author.is_some() { "blockedAuthors" } else { "blockedWorks" };
-    let rules = current.entry(field).or_insert_with(|| serde_json::json!({}));
-    if !park_domain::settings::valid(field, rules) { return Err(Error::Invalid); }
+    let field = if author.is_some() {
+        "blockedAuthors"
+    } else {
+        "blockedWorks"
+    };
+    let rules = current
+        .entry(field)
+        .or_insert_with(|| serde_json::json!({}));
+    if !park_domain::settings::valid(field, rules) {
+        return Err(Error::Invalid);
+    }
     let entries = rules.as_object_mut().ok_or(Error::Invalid)?;
     if let Some(name) = author {
         let name = name.trim();
-        if name.is_empty() { return Err(Error::Invalid); }
-        let rule = entries.entry(format!("{source}:{}", name.to_lowercase()))
+        if name.is_empty() {
+            return Err(Error::Invalid);
+        }
+        let rule = entries
+            .entry(format!("{source}:{}", name.to_lowercase()))
             .or_insert_with(|| serde_json::json!({"name":name,"works":[]}));
         let works = rule["works"].as_array_mut().ok_or(Error::Invalid)?;
-        if !works.iter().any(|value| value.as_str() == Some(&uid)) { works.push(uid.into()); }
+        if !works.iter().any(|value| value.as_str() == Some(&uid)) {
+            works.push(uid.into());
+        }
     } else {
-        entries.insert(uid,title.into());
+        entries.insert(uid, title.into());
     }
     store_json(root, "settings.json", &current.into())
 }
@@ -148,9 +220,15 @@ fn set_membership(root: &Path, name: &str, entry: String, enabled: bool) -> Resu
         Some(value) => serde_json::from_value(value.clone())?,
     };
     if entries.contains(&entry) != enabled {
-        if enabled { entries.push(entry); } else { entries.retain(|value| value != &entry); }
+        if enabled {
+            entries.push(entry);
+        } else {
+            entries.retain(|value| value != &entry);
+        }
         let value = serde_json::to_value(&entries)?;
-        if !park_domain::settings::valid(name, &value) { return Err(Error::Invalid); }
+        if !park_domain::settings::valid(name, &value) {
+            return Err(Error::Invalid);
+        }
         settings.insert(name.into(), value);
         store_json(root, "settings.json", &settings.into())?;
     }
@@ -216,10 +294,24 @@ pub fn save(
     persist(
         dir,
         timestamp,
-        |out| super::envelope::write(out, scope, password, |writer| {
-            if cancelled() { return Err(Error::Cancelled); }
-            encode::write_at(db, root, writer, scope, library, settings, sources, now_ms()? as u128, &cancelled)
-        }),
+        |out| {
+            super::envelope::write(out, scope, password, |writer| {
+                if cancelled() {
+                    return Err(Error::Cancelled);
+                }
+                encode::write_at(
+                    db,
+                    root,
+                    writer,
+                    scope,
+                    library,
+                    settings,
+                    sources,
+                    now_ms()? as u128,
+                    &cancelled,
+                )
+            })
+        },
         &cancelled,
     )
 }
@@ -311,21 +403,23 @@ pub(super) fn automatic_with_snapshot(
         let name = persist(
             dir,
             timestamp,
-            |file| super::envelope::write(file, Scope::Automatic, None, |out| {
-                let desktop_sources = sources()?;
-                encode::write_sections(
-                    db,
-                    root,
-                    out,
-                    Scope::Automatic,
-                    true,
-                    true,
-                    true,
-                    now as u128,
-                    &cancelled,
-                    desktop_sources.as_ref(),
-                )
-            }),
+            |file| {
+                super::envelope::write(file, Scope::Automatic, None, |out| {
+                    let desktop_sources = sources()?;
+                    encode::write_sections(
+                        db,
+                        root,
+                        out,
+                        Scope::Automatic,
+                        true,
+                        true,
+                        true,
+                        now as u128,
+                        &cancelled,
+                        desktop_sources.as_ref(),
+                    )
+                })
+            },
             &cancelled,
         )?;
         (now, dir.join(name))

@@ -64,12 +64,18 @@ async fn authenticate(State(app): State<App>, request: HttpRequest, next: Next) 
     };
     // 提取器默认将 JSON 错值、路径参数原文放进纯文本响应。业务错误已使用固定 JSON 契约。
     if response.status().is_client_error()
-        && response.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok())
+        && response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
             .is_some_and(|v| v.starts_with("text/plain"))
     {
         *response.body_mut() = axum::body::Body::from(r#"{"error":{"code":"BAD_REQUEST"}}"#);
         response.headers_mut().remove(header::CONTENT_LENGTH);
-        response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        response.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
     }
     response
         .headers_mut()

@@ -136,8 +136,12 @@ fn checked_playlist(dir: &Path, name: &str, recording: bool) -> Result<Vec<Strin
             Playlist::Media(list) if list.ended && !list.segments.is_empty() => {
                 let prefix = format!("{current}.part.hls/");
                 // 录制器用固定的 init.mp4 和编号 .m4s；普通下载不接受这类额外文件名。
-                let recorded_fragments = recording && current == name && list.initialization.as_ref()
-                    .is_some_and(|init| init.url.path() == format!("/{prefix}init.mp4"));
+                let recorded_fragments = recording
+                    && current == name
+                    && list
+                        .initialization
+                        .as_ref()
+                        .is_some_and(|init| init.url.path() == format!("/{prefix}init.mp4"));
                 let mut urls = Vec::new();
                 for seg in list.initialization.into_iter().chain(list.segments) {
                     let file = seg
@@ -150,8 +154,10 @@ fn checked_playlist(dir: &Path, name: &str, recording: bool) -> Result<Vec<Strin
                         || file.split_once('.').is_some_and(|(n, ext)| {
                             !n.is_empty()
                                 && n.bytes().all(|c| c.is_ascii_digit())
-                                && (matches!(ext, "ts" | "mp4") || (recorded_fragments
-                                    && seg.kind == hls::Kind::Fragment && ext == "m4s"))
+                                && (matches!(ext, "ts" | "mp4")
+                                    || (recorded_fragments
+                                        && seg.kind == hls::Kind::Fragment
+                                        && ext == "m4s"))
                         });
                     if !valid || seg.encryption.is_some() {
                         return Err(StorageError::InvalidDownload);
@@ -217,7 +223,10 @@ impl ProgressStore {
 
 impl ProgressStore {
     pub(crate) fn checked_bundle_file(
-        &self, key: &ChapterKey, id: &str, media_only: bool,
+        &self,
+        key: &ChapterKey,
+        id: &str,
+        media_only: bool,
     ) -> Result<BundleFile, StorageError> {
         let dir = self.chapter_directory(key, "bundle")?;
         let entry = manifest(&dir)?

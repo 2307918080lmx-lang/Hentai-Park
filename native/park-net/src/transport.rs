@@ -1,7 +1,7 @@
 use crate::{
     connect::{connect, AddressPolicy},
     policy::{authorize, public_address, redirect},
-    Error, Session,
+    Error, Purpose, Session,
 };
 use bytes::Bytes;
 use http::{header, HeaderMap, Method, StatusCode};
@@ -140,16 +140,23 @@ impl ConnectionPool {
         });
     }
 
-    fn checkout(&mut self, key: &PoolKey, epoch: &CancellationToken) -> Option<PooledSender> {
+    fn checkout(
+        &mut self,
+        key: &PoolKey,
+        epoch: &CancellationToken,
+        allow_h2: bool,
+    ) -> Option<PooledSender> {
         self.prune_locked();
-        if let Some(entry) = self.h2.get_mut(key) {
-            if !epoch.is_cancelled() && !entry.sender.is_closed() {
-                entry.last_used = Instant::now();
-                return Some(PooledSender::H2 {
-                    sender: entry.sender.clone(),
-                    task: entry.task.clone(),
-                    reused: true,
-                });
+        if allow_h2 {
+            if let Some(entry) = self.h2.get_mut(key) {
+                if !epoch.is_cancelled() && !entry.sender.is_closed() {
+                    entry.last_used = Instant::now();
+                    return Some(PooledSender::H2 {
+                        sender: entry.sender.clone(),
+                        task: entry.task.clone(),
+                        reused: true,
+                    });
+                }
             }
         }
         if let Some(list) = self.h1.get_mut(key) {
@@ -281,7 +288,9 @@ impl WireResponse {
 
 impl Transport {
     pub fn new(proxy: Option<Url>, roots: RootCertStore) -> Result<Self, Error> {
-        let tls = Self::tls_builder()?.with_root_certificates(roots).with_no_client_auth();
+        let tls = Self::tls_builder()?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
         Self::configured(proxy, tls)
     }
 
@@ -289,16 +298,19 @@ impl Transport {
         #[cfg(any(target_vendor = "apple", target_os = "linux"))]
         if certs.is_empty() {
             use rustls_platform_verifier::BuilderVerifierExt;
-            let tls = Self::tls_builder()?.with_platform_verifier()
-                .map_err(|_| Error::Tls)?.with_no_client_auth();
+            let tls = Self::tls_builder()?
+                .with_platform_verifier()
+                .map_err(|_| Error::Tls)?
+                .with_no_client_auth();
             return Self::configured(proxy, tls);
         }
         Self::new(proxy, Self::system_roots(certs)?)
     }
 
-    fn tls_builder() -> Result<rustls::ConfigBuilder<ClientConfig,rustls::WantsVerifier>, Error> {
+    fn tls_builder() -> Result<rustls::ConfigBuilder<ClientConfig, rustls::WantsVerifier>, Error> {
         ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions().map_err(|_| Error::Tls)
+            .with_safe_default_protocol_versions()
+            .map_err(|_| Error::Tls)
     }
 
     fn configured(proxy: Option<Url>, mut tls: ClientConfig) -> Result<Self, Error> {
@@ -319,6 +331,14 @@ impl Transport {
             tls: Arc::new(tls),
             pool: Arc::new(Mutex::new(ConnectionPool::default())),
         })
+    }
+
+    fn tls_for(&self, purpose: Purpose) -> Arc<ClientConfig> {
+        if purpose == Purpose::Translation {
+            crate::connect::http1_tls_config(&self.tls)
+        } else {
+            self.tls.clone()
+        }
     }
     pub fn public_roots() -> RootCertStore {
         RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned())
@@ -349,31 +369,71 @@ impl Transport {
         } else {
             HostScope::Declared
         };
-        self.buffered(session, domains, request, max_bytes, timeout, cancel, None, scope, false).await
+        self.buffered(
+            session, domains, request, max_bytes, timeout, cancel, None, scope, false,
+        )
+        .await
     }
     pub async fn execute_plugin(
-        &self, session: &Session, domains: &[String], request: Request, max_bytes: usize,
-        timeout: Duration, cancel: &CancellationToken, read: Option<&crate::ReadScope>,
+        &self,
+        session: &Session,
+        domains: &[String],
+        request: Request,
+        max_bytes: usize,
+        timeout: Duration,
+        cancel: &CancellationToken,
+        read: Option<&crate::ReadScope>,
     ) -> Result<Response, Error> {
-        self.execute_plugin_query(session, domains, request, max_bytes, timeout, cancel, read, false).await
+        self.execute_plugin_query(
+            session, domains, request, max_bytes, timeout, cancel, read, false,
+        )
+        .await
     }
     pub async fn execute_plugin_query(
-        &self, session: &Session, domains: &[String], request: Request, max_bytes: usize,
-        timeout: Duration, cancel: &CancellationToken, read: Option<&crate::ReadScope>,
+        &self,
+        session: &Session,
+        domains: &[String],
+        request: Request,
+        max_bytes: usize,
+        timeout: Duration,
+        cancel: &CancellationToken,
+        read: Option<&crate::ReadScope>,
         read_only_text: bool,
     ) -> Result<Response, Error> {
-        if session.purpose() != crate::Purpose::Source { return Err(Error::Blocked); }
-        self.buffered(session, domains, request, max_bytes, timeout, cancel, read, HostScope::PluginHttp, read_only_text).await
+        if session.purpose() != crate::Purpose::Source {
+            return Err(Error::Blocked);
+        }
+        self.buffered(
+            session,
+            domains,
+            request,
+            max_bytes,
+            timeout,
+            cancel,
+            read,
+            HostScope::PluginHttp,
+            read_only_text,
+        )
+        .await
     }
     async fn buffered(
-        &self, session: &Session, domains: &[String], request: Request, max_bytes: usize,
-        timeout: Duration, cancel: &CancellationToken, read: Option<&crate::ReadScope>, scope: HostScope,
+        &self,
+        session: &Session,
+        domains: &[String],
+        request: Request,
+        max_bytes: usize,
+        timeout: Duration,
+        cancel: &CancellationToken,
+        read: Option<&crate::ReadScope>,
+        scope: HostScope,
         read_only_text: bool,
     ) -> Result<Response, Error> {
         let head = request.method == Method::HEAD;
-        let idempotent = (matches!(request.method, Method::GET | Method::HEAD) && request.body.is_none())
+        let idempotent = (matches!(request.method, Method::GET | Method::HEAD)
+            && request.body.is_none())
             || (read_only_text && request.method == Method::POST && request.body.is_some());
-        let resume_query = request.method == Method::POST && read.is_some_and(|scope| scope.is_replay());
+        let resume_query =
+            request.method == Method::POST && read.is_some_and(|scope| scope.is_replay());
         let max_attempts = if idempotent && !resume_query { 3 } else { 1 };
         let overall_deadline = tokio::time::Instant::now() + timeout;
         let mut last_err = Error::Network;
@@ -400,7 +460,15 @@ impl Transport {
             }
             let step = async {
                 let mut response = self
-                    .open_scoped(session, domains, request.clone(), remaining, cancel, scope, read.map(|s| (s, read_only_text)))
+                    .open_scoped(
+                        session,
+                        domains,
+                        request.clone(),
+                        remaining,
+                        cancel,
+                        scope,
+                        read.map(|s| (s, read_only_text)),
+                    )
                     .await?;
                 let mut data = Vec::new();
                 while let Some(chunk) = response.next_chunk().await? {
@@ -430,8 +498,13 @@ impl Transport {
                     if idempotent
                         && attempt + 1 < max_attempts
                         && matches!(resp.status.as_u16(), 408 | 500 | 502 | 503 | 504)
-                        && !resp.headers.get("cf-mitigated").is_some_and(|v| v == "challenge")
-                        && tokio::time::Instant::now() + Duration::from_millis(800 + 150 * (attempt + 1) as u64) < overall_deadline
+                        && !resp
+                            .headers
+                            .get("cf-mitigated")
+                            .is_some_and(|v| v == "challenge")
+                        && tokio::time::Instant::now()
+                            + Duration::from_millis(800 + 150 * (attempt + 1) as u64)
+                            < overall_deadline
                     {
                         last_err = Error::Network;
                         continue;
@@ -457,8 +530,16 @@ impl Transport {
         timeout: Duration,
         cancel: &CancellationToken,
     ) -> Result<WireResponse, Error> {
-        self.open_scoped(session, domains, request, timeout, cancel, HostScope::Declared, None)
-            .await
+        self.open_scoped(
+            session,
+            domains,
+            request,
+            timeout,
+            cancel,
+            HostScope::Declared,
+            None,
+        )
+        .await
     }
     pub async fn open_media(
         &self,
@@ -472,7 +553,11 @@ impl Transport {
         if session.purpose() != crate::Purpose::Media {
             return Err(Error::Blocked);
         }
-        let scope = if session_scope { HostScope::PublicResource } else { HostScope::Declared };
+        let scope = if session_scope {
+            HostScope::PublicResource
+        } else {
+            HostScope::Declared
+        };
         self.open_scoped(session, domains, request, timeout, cancel, scope, None)
             .await
     }
@@ -504,6 +589,8 @@ impl Transport {
         scope: HostScope,
         read: Option<(&crate::ReadScope, bool)>,
     ) -> Result<WireResponse, Error> {
+        let allow_h2 = session.purpose() != Purpose::Translation;
+        let tls = self.tls_for(session.purpose());
         let original = request.url.origin();
         let mut original_chain = true;
         if scope == HostScope::PublicResource
@@ -554,7 +641,11 @@ impl Transport {
         for _ in 0..8 {
             if let Some((scope, read_only)) = read {
                 if read_only && request.method == Method::POST && request.body.is_some() {
-                    scope.record_query(&request.url, request.body.as_deref().unwrap_or_default(), epoch)?;
+                    scope.record_query(
+                        &request.url,
+                        request.body.as_deref().unwrap_or_default(),
+                        epoch,
+                    )?;
                 } else {
                     scope.hop(&request, epoch)?;
                 }
@@ -572,8 +663,11 @@ impl Transport {
             let external_read = scope == HostScope::PluginHttp && !declared;
             if external_read {
                 // 普通插件可读取公开外域资源。站点 Cookie、任意自定义凭据和连接地址不能外借。
-                if !public_https(url) || !matches!(request.method, Method::GET | Method::HEAD)
-                    || request.body.is_some() || (url.origin() == original && request.connect_address.is_some()) {
+                if !public_https(url)
+                    || !matches!(request.method, Method::GET | Method::HEAD)
+                    || request.body.is_some()
+                    || (url.origin() == original && request.connect_address.is_some())
+                {
                     return Err(Error::Blocked);
                 }
                 crate::policy::strip_cross_origin(&mut request.headers);
@@ -596,13 +690,13 @@ impl Transport {
                         }
                     }
                 } else if scope == HostScope::PublicResource
-                    && matches!(session.purpose(), crate::Purpose::ExternalImage | crate::Purpose::Media)
+                    && matches!(
+                        session.purpose(),
+                        crate::Purpose::ExternalImage | crate::Purpose::Media
+                    )
                     && !outbound_headers.contains_key(header::USER_AGENT)
                 {
-                    if let Some(agent) = session
-                        .user_agent
-                        .clone()
-                        .or(session.verified_agent(url)?)
+                    if let Some(agent) = session.user_agent.clone().or(session.verified_agent(url)?)
                     {
                         outbound_headers.insert(header::USER_AGENT, agent);
                     }
@@ -617,7 +711,8 @@ impl Transport {
             if !external_read && !outbound_headers.contains_key(header::COOKIE) {
                 let value = session.header(url, epoch)?;
                 if !value.is_empty() {
-                    outbound_headers.insert(header::COOKIE, value.parse().map_err(|_| Error::Blocked)?);
+                    outbound_headers
+                        .insert(header::COOKIE, value.parse().map_err(|_| Error::Blocked)?);
                 }
             }
             outbound_headers.insert(
@@ -648,9 +743,7 @@ impl Transport {
                 } else {
                     &url[Position::BeforePath..Position::AfterQuery]
                 };
-                let mut builder = http::Request::builder()
-                    .method(&request.method)
-                    .uri(uri);
+                let mut builder = http::Request::builder().method(&request.method).uri(uri);
                 let headers = builder.headers_mut().ok_or(Error::Blocked)?;
                 headers.clone_from(&outbound_headers);
                 if is_h2 {
@@ -678,14 +771,14 @@ impl Transport {
                     .pool
                     .lock()
                     .ok()
-                    .and_then(|mut guard| guard.checkout(&pool_key, epoch));
+                    .and_then(|mut guard| guard.checkout(&pool_key, epoch, allow_h2));
                 let mut outcome = None;
                 for _ in 0..2 {
                     let sender_choice = match pooled.take() {
                         Some(s) => s,
                         None => {
                             let (socket, is_h2) =
-                                connect(url, pinned, self.proxy.as_ref(), self.tls.clone(), addresses)
+                                connect(url, pinned, self.proxy.as_ref(), tls.clone(), addresses)
                                     .await?;
                             if is_h2 {
                                 let (sender, connection) =
@@ -769,13 +862,15 @@ impl Transport {
                                 Ok(resp) => {
                                     let ver = resp.version();
                                     let close = ver == http::Version::HTTP_10
-                                        || resp.headers().get_all(header::CONNECTION).iter().any(|v| {
-                                            v.to_str().ok().is_some_and(|s| {
-                                                s.to_ascii_lowercase()
-                                                    .split(',')
-                                                    .any(|t| t.trim() == "close")
-                                            })
-                                        });
+                                        || resp.headers().get_all(header::CONNECTION).iter().any(
+                                            |v| {
+                                                v.to_str().ok().is_some_and(|s| {
+                                                    s.to_ascii_lowercase()
+                                                        .split(',')
+                                                        .any(|t| t.trim() == "close")
+                                                })
+                                            },
+                                        );
                                     outcome = Some((
                                         resp,
                                         task.clone(),
@@ -799,7 +894,9 @@ impl Transport {
                 outcome.ok_or(Error::Network)?
             };
             let status = response.status();
-            if !external_read { session.accept(url, response.headers(), epoch)?; }
+            if !external_read {
+                session.accept(url, response.headers(), epoch)?;
+            }
             if request.follow_redirects && matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308) {
                 if let Some(location) = response.headers().get(header::LOCATION) {
                     let next = url
@@ -865,17 +962,32 @@ mod tests {
     #[test]
     fn transport_configures_http2_alpn_and_http1_helper_uses_http1() {
         let t = Transport::new(None, Transport::public_roots()).expect("transport");
-        assert_eq!(t.tls.alpn_protocols, vec![b"h2".to_vec(), b"http/1.1".to_vec()]);
+        assert_eq!(
+            t.tls.alpn_protocols,
+            vec![b"h2".to_vec(), b"http/1.1".to_vec()]
+        );
         let h1 = crate::connect::http1_tls_config(&t.tls);
         assert_eq!(h1.alpn_protocols, vec![b"http/1.1".to_vec()]);
+        assert_eq!(
+            t.tls_for(Purpose::Translation).alpn_protocols,
+            vec![b"http/1.1".to_vec()]
+        );
+        assert_eq!(
+            t.tls_for(Purpose::Source).alpn_protocols,
+            vec![b"h2".to_vec(), b"http/1.1".to_vec()]
+        );
     }
 
     #[test]
     fn sessions_isolate_ids_and_track_external_image_user_agent() {
         let dir = tempfile::tempdir().unwrap();
         let sessions = Sessions::new(dir.path());
-        let a = sessions.partition("site_a", Purpose::ExternalImage).unwrap();
-        let b = sessions.partition("site_b", Purpose::ExternalImage).unwrap();
+        let a = sessions
+            .partition("site_a", Purpose::ExternalImage)
+            .unwrap();
+        let b = sessions
+            .partition("site_b", Purpose::ExternalImage)
+            .unwrap();
         assert_ne!(a.id, b.id);
         let custom = a.with_user_agent(http::HeaderValue::from_static("CustomUA/1.0"));
         assert_eq!(custom.user_agent.as_ref().unwrap(), "CustomUA/1.0");
@@ -913,13 +1025,31 @@ mod tests {
                 epoch: epoch1.clone(),
             },
         );
-        assert!(pool.checkout(&key2, &epoch1).is_none());
+        assert!(pool.checkout(&key2, &epoch1, true).is_none());
         let other_runtime = std::thread::spawn(|| {
-            tokio::runtime::Builder::new_current_thread().build().unwrap().handle().id()
-        }).join().unwrap();
-        assert!(pool.checkout(&PoolKey { runtime: other_runtime, ..key1.clone() }, &epoch1).is_none());
-        let checked = pool.checkout(&key1, &epoch1);
-        assert!(matches!(checked, Some(PooledSender::H1 { reused: true, .. })));
+            tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap()
+                .handle()
+                .id()
+        })
+        .join()
+        .unwrap();
+        assert!(pool
+            .checkout(
+                &PoolKey {
+                    runtime: other_runtime,
+                    ..key1.clone()
+                },
+                &epoch1,
+                true,
+            )
+            .is_none());
+        let checked = pool.checkout(&key1, &epoch1, true);
+        assert!(matches!(
+            checked,
+            Some(PooledSender::H1 { reused: true, .. })
+        ));
 
         let (a2, _b2) = tokio::io::duplex(64);
         let (sender2, conn2) = hyper::client::conn::http1::handshake(TokioIo::new(a2))
@@ -938,6 +1068,6 @@ mod tests {
             },
         );
         epoch1.cancel();
-        assert!(pool.checkout(&key1, &epoch1).is_none());
+        assert!(pool.checkout(&key1, &epoch1, true).is_none());
     }
 }

@@ -76,7 +76,8 @@ pub(crate) fn site_headers(settings: &Value) -> Result<HeaderMap, Error> {
 impl From<park_net::Error> for Error {
     fn from(value: park_net::Error) -> Self {
         match value {
-            park_net::Error::Blocked | park_net::Error::FirewallBlocked
+            park_net::Error::Blocked
+            | park_net::Error::FirewallBlocked
             | park_net::Error::ConfirmationRequired => Self::Blocked,
             park_net::Error::Cancelled => Self::Cancelled,
             park_net::Error::Timeout => Self::Timeout,
@@ -122,7 +123,14 @@ impl NativeHost {
         generation: Option<&str>,
     ) -> Result<Self, Error> {
         Self::registered_with_browser(
-            root, owner, domains, chat_domains, sessions, transport, generation, None,
+            root,
+            owner,
+            domains,
+            chat_domains,
+            sessions,
+            transport,
+            generation,
+            None,
         )
     }
     pub(crate) fn registered_with_browser(
@@ -225,25 +233,37 @@ impl NativeHost {
         if matches!(req.method, Method::GET | Method::HEAD) && req.body.is_some() {
             return Err(Error::Config);
         }
-        if req.method == Method::POST && args["readOnly"] == true
+        if req.method == Method::POST
+            && args["readOnly"] == true
             && req.body.as_ref().is_some_and(|body| body.len() > 2_097_152)
         {
             return Err(Error::Config);
         }
         let timeout =
             Duration::from_millis(args["timeout"].as_u64().unwrap_or(30_000)).min(call.remaining());
-        let read_only_text = args["readOnly"] == true && args["body"].is_string()
-            && args["bodyBase64"].is_null();
-        let response = self.io.block_on(self.transport.execute_plugin_query(
-            &self.session,
-            &self.domains,
-            req,
-            16 * 1024 * 1024,
-            timeout,
-            &call.cancelled,
-            call.read_scope.as_deref(),
-            read_only_text,
-        ))?;
+        let read_only_text =
+            args["readOnly"] == true && args["body"].is_string() && args["bodyBase64"].is_null();
+        let response = self
+            .io
+            .block_on(self.transport.execute_plugin_query(
+                &self.session,
+                &self.domains,
+                req,
+                16 * 1024 * 1024,
+                timeout,
+                &call.cancelled,
+                call.read_scope.as_deref(),
+                read_only_text,
+            ))
+            .inspect_err(|error| {
+                // TLS errors become NETWORK at the plugin boundary. Do not allow
+                // a page retry to turn a certificate failure into another request.
+                if matches!(error, park_net::Error::Tls) {
+                    if let Some(scope) = &call.read_scope {
+                        let _ = scope.side_effect();
+                    }
+                }
+            })?;
         let body = if args["responseType"].as_str() == Some("base64") {
             BASE64_STANDARD.encode(response.body)
         } else {
@@ -278,10 +298,10 @@ impl NativeHost {
             return Err(Error::Config);
         }
         let browser = self.browser.as_ref().ok_or(Error::Unsupported)?;
-        let url = Url::parse(args["url"].as_str().ok_or(Error::Config)?)
-            .map_err(|_| Error::Config)?;
-        let origin = Url::parse(args["origin"].as_str().ok_or(Error::Config)?)
-            .map_err(|_| Error::Config)?;
+        let url =
+            Url::parse(args["url"].as_str().ok_or(Error::Config)?).map_err(|_| Error::Config)?;
+        let origin =
+            Url::parse(args["origin"].as_str().ok_or(Error::Config)?).map_err(|_| Error::Config)?;
         if !park_net::public_https(&url)
             || !park_net::public_https(&origin)
             || origin.path() != "/"
@@ -306,9 +326,7 @@ impl NativeHost {
         if args["connectAddress"].is_string()
             || args["bodyBase64"].is_string()
             || (!matches!(method, Method::GET | Method::HEAD)
-                && !(method == Method::POST
-                    && args["readOnly"] == true
-                    && body.is_some()))
+                && !(method == Method::POST && args["readOnly"] == true && body.is_some()))
         {
             return Err(Error::Blocked);
         }
@@ -326,7 +344,10 @@ impl NativeHost {
         if let Some(map) = args["headers"].as_object() {
             for (name, value) in map {
                 let key = name.to_ascii_lowercase();
-                if matches!(key.as_str(), "cookie" | "authorization" | "proxy-authorization") {
+                if matches!(
+                    key.as_str(),
+                    "cookie" | "authorization" | "proxy-authorization"
+                ) {
                     continue;
                 }
                 HeaderName::from_bytes(name.as_bytes()).map_err(|_| Error::Config)?;
@@ -338,16 +359,33 @@ impl NativeHost {
         let configured = site_headers(&self.state.borrow().snapshot()["settings"])?;
         let mut has_site_headers = false;
         for (name, value) in &configured {
-            if name == http::header::USER_AGENT { continue; }
+            if name == http::header::USER_AGENT {
+                continue;
+            }
             let name = name.as_str();
-            if matches!(name, "accept-charset" | "access-control-request-headers" | "access-control-request-method" | "date" | "dnt" | "expect" | "keep-alive" | "origin" | "referer" | "via") {
+            if matches!(
+                name,
+                "accept-charset"
+                    | "access-control-request-headers"
+                    | "access-control-request-method"
+                    | "date"
+                    | "dnt"
+                    | "expect"
+                    | "keep-alive"
+                    | "origin"
+                    | "referer"
+                    | "via"
+            ) {
                 return Err(Error::Config);
             }
-            headers.insert(name.to_owned(), Value::String(value.to_str().map_err(|_| Error::Config)?.to_owned()));
+            headers.insert(
+                name.to_owned(),
+                Value::String(value.to_str().map_err(|_| Error::Config)?.to_owned()),
+            );
             has_site_headers = true;
         }
-        let timeout = Duration::from_millis(args["timeout"].as_u64().unwrap_or(30_000))
-            .min(call.remaining());
+        let timeout =
+            Duration::from_millis(args["timeout"].as_u64().unwrap_or(30_000)).min(call.remaining());
         let cookies: Vec<Value> = self
             .session
             .browser_seed(&self.domains)?
@@ -365,14 +403,19 @@ impl NativeHost {
             "timeoutMs": timeout.as_millis().min(u128::from(u32::MAX)),
             "responseType": args["responseType"],
         });
-        let replay = call.read_scope.as_ref().is_some_and(|scope| scope.is_replay());
+        let replay = call
+            .read_scope
+            .as_ref()
+            .is_some_and(|scope| scope.is_replay());
         if has_site_headers || replay {
             payload["redirect"] = json!("error");
             payload["allowChallenge"] = json!(false);
             payload["allowDocument"] = json!(false);
             payload["allowConfirmation"] = json!(false);
         }
-        if has_site_headers { payload["hasSiteHeaders"] = json!(true); }
+        if has_site_headers {
+            payload["hasSiteHeaders"] = json!(true);
+        }
         if let Some(ua) = self.session.user_agent_string() {
             payload["userAgent"] = Value::String(ua);
         }
@@ -382,8 +425,16 @@ impl NativeHost {
         call.check()?;
         let replayable = (matches!(method, Method::GET | Method::HEAD) && body.is_none())
             || (method == Method::POST && args["readOnly"] == true && body.is_some());
-        let single_refresh = replay && call.read_scope.as_ref().is_some_and(|scope| scope.is_single_get());
-        let max_attempts = if replayable && !single_refresh && !(replay && method == Method::POST) { 3 } else { 1 };
+        let single_refresh = replay
+            && call
+                .read_scope
+                .as_ref()
+                .is_some_and(|scope| scope.is_single_get());
+        let max_attempts = if replayable && !single_refresh && !(replay && method == Method::POST) {
+            3
+        } else {
+            1
+        };
         let mut response = None;
         let mut reset_context = false;
         let mut cleared_stale_cookies = false;
@@ -391,7 +442,9 @@ impl NativeHost {
             call.check()?;
             if attempt > 0 {
                 let delay = Duration::from_millis(500 * attempt);
-                if call.remaining() <= delay { return Err(Error::Timeout); }
+                if call.remaining() <= delay {
+                    return Err(Error::Timeout);
+                }
                 for _ in 0..delay.as_millis() / 50 {
                     std::thread::sleep(Duration::from_millis(50));
                     call.check()?;
@@ -400,35 +453,46 @@ impl NativeHost {
                 payload["timeoutMs"] = json!(timeout.min(call.remaining()).as_millis());
             }
             // Only the first ordinary read may recover once after crossing the app lifecycle.
-            payload["foregroundRecovery"] = json!(attempt == 0 && replayable && !replay && !has_site_headers);
+            payload["foregroundRecovery"] =
+                json!(attempt == 0 && replayable && !replay && !has_site_headers);
             match browser.request(&self.owner, payload.clone(), call) {
-                Ok(value) if attempt + 1 < max_attempts
-                    && value["confirmationRequired"] != true
-                    && value["firewallBlocked"] != true
-                    && value["headers"]["cf-mitigated"] != "challenge"
-                    && value["recoveryAttempted"] != true
-                    && matches!(value["status"].as_u64(), Some(408 | 500 | 502 | 503 | 504)) => {
+                Ok(value)
+                    if attempt + 1 < max_attempts
+                        && value["confirmationRequired"] != true
+                        && value["firewallBlocked"] != true
+                        && value["headers"]["cf-mitigated"] != "challenge"
+                        && value["recoveryAttempted"] != true
+                        && matches!(
+                            value["status"].as_u64(),
+                            Some(408 | 500 | 502 | 503 | 504)
+                        ) =>
+                {
                     reset_context = false;
                 }
                 // 声明了无感确认的站点在携带旧会话 Cookie 遇到非防火墙 403 时，重建干净上下文重试一次，避免失效会话锁死。
-                Ok(value) if attempt + 1 < max_attempts
-                    && !cleared_stale_cookies
-                    && !replay
-                    && !has_site_headers
-                    && method == Method::GET
-                    && body.is_none()
-                    && !cookies.is_empty()
-                    && self.confirmation.is_object()
-                    && value["confirmationRequired"] != true
-                    && value["firewallBlocked"] != true
-                    && value["headers"]["cf-mitigated"] != "challenge"
-                    && value["recoveryAttempted"] != true
-                    && value["status"].as_u64() == Some(403) => {
+                Ok(value)
+                    if attempt + 1 < max_attempts
+                        && !cleared_stale_cookies
+                        && !replay
+                        && !has_site_headers
+                        && method == Method::GET
+                        && body.is_none()
+                        && !cookies.is_empty()
+                        && self.confirmation.is_object()
+                        && value["confirmationRequired"] != true
+                        && value["firewallBlocked"] != true
+                        && value["headers"]["cf-mitigated"] != "challenge"
+                        && value["recoveryAttempted"] != true
+                        && value["status"].as_u64() == Some(403) =>
+                {
                     cleared_stale_cookies = true;
                     reset_context = true;
                     payload["cookies"] = json!([]);
                 }
-                Ok(value) => { response = Some(value); break; }
+                Ok(value) => {
+                    response = Some(value);
+                    break;
+                }
                 Err(Error::Network | Error::Connection) if attempt + 1 < max_attempts => {
                     reset_context = true;
                 }
@@ -448,7 +512,11 @@ impl NativeHost {
         {
             return Err(Error::Blocked);
         }
-        if let Some(scope) = call.read_scope.as_ref().filter(|scope| !scope.is_single_get() || final_url != url) {
+        if let Some(scope) = call
+            .read_scope
+            .as_ref()
+            .filter(|scope| !scope.is_single_get() || final_url != url)
+        {
             if method != Method::POST || final_url != url {
                 scope.browser_read(&final_url, &method, body.is_some(), &self.session)?;
             }
@@ -473,7 +541,9 @@ impl NativeHost {
         if encoded.len() > 22_369_624 {
             return Err(Error::Limit);
         }
-        let bytes = BASE64_STANDARD.decode(encoded).map_err(|_| Error::Network)?;
+        let bytes = BASE64_STANDARD
+            .decode(encoded)
+            .map_err(|_| Error::Network)?;
         if bytes.len() > 16 * 1024 * 1024 {
             return Err(Error::Limit);
         }
@@ -498,9 +568,11 @@ impl NativeHost {
             charset.decode(&bytes).0.into_owned()
         };
         let headers = response["headers"].clone();
-        Ok(json!({"status": status, "url": final_url.as_str(), "body": body, "headers": headers,
+        Ok(
+            json!({"status": status, "url": final_url.as_str(), "body": body, "headers": headers,
             "confirmationRequired": response["confirmationRequired"] == true,
-            "firewallBlocked": status == 403 && response["firewallBlocked"] == true}))
+            "firewallBlocked": status == 403 && response["firewallBlocked"] == true}),
+        )
     }
 }
 
@@ -517,7 +589,9 @@ impl Capabilities for NativeHost {
             return Err(Error::Blocked);
         }
         if operation == "chatRequest" || (operation == "cookies" && args["op"] != "get") {
-            if let Some(scope) = &call.read_scope { scope.side_effect()?; }
+            if let Some(scope) = &call.read_scope {
+                scope.side_effect()?;
+            }
         }
         match operation {
             "request" => self.request(args, call),
@@ -569,24 +643,46 @@ mod browser_tests {
 
     struct Browser(Mutex<Vec<Value>>);
     impl BrowserTransport for Browser {
-        fn request(&self, _source: &str, request: Value, _call: &Invocation) -> Result<Value, Error> {
+        fn request(
+            &self,
+            _source: &str,
+            request: Value,
+            _call: &Invocation,
+        ) -> Result<Value, Error> {
             let mut requests = self.0.lock().unwrap();
             requests.push(request);
-            if requests.len() == 1 { return Err(Error::Network); }
-            Ok(json!({"status":200,"url":"https://example.com/item","headers":{"content-type":"text/html"},"bodyBase64":"T0s="}))
+            if requests.len() == 1 {
+                return Err(Error::Network);
+            }
+            Ok(
+                json!({"status":200,"url":"https://example.com/item","headers":{"content-type":"text/html"},"bodyBase64":"T0s="}),
+            )
         }
     }
 
     #[test]
     fn browser_retries_reads_with_new_context_and_scoped_headers() {
         let root = tempfile::tempdir().unwrap();
-        std::fs::write(root.path().join("source_state_demo.json"),
-            json!({"settings":{"siteRequestHeaders":"{\"x-demo\":\"value\"}"},"data":{}}).to_string()).unwrap();
+        std::fs::write(
+            root.path().join("source_state_demo.json"),
+            json!({"settings":{"siteRequestHeaders":"{\"x-demo\":\"value\"}"},"data":{}})
+                .to_string(),
+        )
+        .unwrap();
         let sessions = Sessions::new(root.path());
         let transport = Arc::new(Transport::new(None, Transport::public_roots()).unwrap());
         let browser = Arc::new(Browser(Mutex::new(Vec::new())));
-        let host = NativeHost::registered_with_browser(root.path(), "demo", vec!["example.com".into()], Value::Null,
-            &sessions, transport, None, Some(browser.clone())).unwrap();
+        let host = NativeHost::registered_with_browser(
+            root.path(),
+            "demo",
+            vec!["example.com".into()],
+            Value::Null,
+            &sessions,
+            transport,
+            None,
+            Some(browser.clone()),
+        )
+        .unwrap();
         let result = host.browser_request(json!({"url":"https://example.com/item","origin":"https://example.com/","method":"GET"}),
             &Invocation::new(Duration::from_secs(5))).unwrap();
         assert_eq!(result["body"], "OK");
@@ -620,21 +716,35 @@ mod browser_tests {
                     "fail" => 500,
                     _ => 503,
                 };
-                Ok(json!({"status": status, "url":input["url"], "bodyBase64":"T0s=",
+                Ok(
+                    json!({"status": status, "url":input["url"], "bodyBase64":"T0s=",
                     "recoveryAttempted":input["body"]=="recovered",
-                    "confirmationRequired":input["body"]=="confirm"}))
+                    "confirmationRequired":input["body"]=="confirm"}),
+                )
             }
         }
         let root = tempfile::tempdir().unwrap();
         let sessions = Sessions::new(root.path());
         let transport = Arc::new(Transport::new(None, Transport::public_roots()).unwrap());
         let browser = Arc::new(Sequence(Mutex::new(Vec::new())));
-        let host = NativeHost::registered_with_browser(root.path(), "demo", vec!["example.com".into()],
-            Value::Null, &sessions, transport, None, Some(browser.clone())).unwrap();
+        let host = NativeHost::registered_with_browser(
+            root.path(),
+            "demo",
+            vec!["example.com".into()],
+            Value::Null,
+            &sessions,
+            transport,
+            None,
+            Some(browser.clone()),
+        )
+        .unwrap();
         let request = |body: &str| {
             browser.0.lock().unwrap().clear();
-            host.browser_request(json!({"url":"https://example.com/item","origin":"https://example.com/",
-                "method":"POST","readOnly":true,"body":body}), &Invocation::new(Duration::from_secs(6)))
+            host.browser_request(
+                json!({"url":"https://example.com/item","origin":"https://example.com/",
+                "method":"POST","readOnly":true,"body":body}),
+                &Invocation::new(Duration::from_secs(6)),
+            )
         };
         assert_eq!(request("recover").unwrap()["status"], 200);
         {
@@ -662,17 +772,34 @@ mod browser_tests {
         let sessions = Sessions::new(root.path());
         let transport = Arc::new(Transport::new(None, Transport::public_roots()).unwrap());
         let browser = Arc::new(Browser(Mutex::new(Vec::new())));
-        let host = NativeHost::registered_with_browser(root.path(), "demo", vec!["example.com".into()], Value::Null,
-            &sessions, transport, None, Some(browser.clone())).unwrap();
+        let host = NativeHost::registered_with_browser(
+            root.path(),
+            "demo",
+            vec!["example.com".into()],
+            Value::Null,
+            &sessions,
+            transport,
+            None,
+            Some(browser.clone()),
+        )
+        .unwrap();
         let page = Url::parse("https://example.com/item").unwrap();
         let session = sessions.partition("demo", Purpose::Source).unwrap();
         let observed = park_net::ReadScope::observe();
-        observed.browser_read(&page, &Method::GET, false, &session).unwrap();
+        observed
+            .browser_read(&page, &Method::GET, false, &session)
+            .unwrap();
         let replay = Arc::new(observed.replay(&page).unwrap());
         let invocation = Invocation::new(Duration::from_secs(5)).with_read_scope(replay);
-        host.browser_request(json!({"url":page.as_str(),"origin":"https://example.com/","method":"GET"}), &invocation).unwrap();
+        host.browser_request(
+            json!({"url":page.as_str(),"origin":"https://example.com/","method":"GET"}),
+            &invocation,
+        )
+        .unwrap();
         let calls = browser.0.lock().unwrap();
-        assert!(calls.iter().all(|call| call["redirect"] == "error" && call["allowDocument"] == false && call["allowChallenge"] == false));
+        assert!(calls.iter().all(|call| call["redirect"] == "error"
+            && call["allowDocument"] == false
+            && call["allowChallenge"] == false));
     }
 
     #[test]
@@ -707,18 +834,41 @@ mod browser_tests {
         // 写入演示 Cookie 前独立初始化测试密钥，避免依赖其他测试的执行顺序。
         park_storage::privacy::install(vec![7; 32]).unwrap();
         let root = tempfile::tempdir().unwrap();
-        std::fs::write(root.path().join("settings.json"), json!({"adultConfirmed": true}).to_string()).unwrap();
+        std::fs::write(
+            root.path().join("settings.json"),
+            json!({"adultConfirmed": true}).to_string(),
+        )
+        .unwrap();
         let sessions = Sessions::new(root.path());
         let session = sessions.partition("demo", Purpose::Source).unwrap();
         let page = Url::parse("https://example.com/").unwrap();
-        session.sync_browser_verification(&page, &["example.com".into()], &["stale=1; Path=/; Secure".into()], "UA").unwrap();
+        session
+            .sync_browser_verification(
+                &page,
+                &["example.com".into()],
+                &["stale=1; Path=/; Secure".into()],
+                "UA",
+            )
+            .unwrap();
         let transport = Arc::new(Transport::new(None, Transport::public_roots()).unwrap());
         let conf = json!({"selector": "#gate", "auto": {"clickSelector": "#yes"}});
 
         // Non-firewall 403 with seeded cookies retries once with resetContext=true and empty cookies
-        let browser = Arc::new(StaleBrowser { firewall: false, calls: Mutex::new(Vec::new()) });
-        let mut host = NativeHost::registered_with_browser(root.path(), "demo", vec!["example.com".into()],
-            Value::Null, &sessions, transport.clone(), None, Some(browser.clone())).unwrap();
+        let browser = Arc::new(StaleBrowser {
+            firewall: false,
+            calls: Mutex::new(Vec::new()),
+        });
+        let mut host = NativeHost::registered_with_browser(
+            root.path(),
+            "demo",
+            vec!["example.com".into()],
+            Value::Null,
+            &sessions,
+            transport.clone(),
+            None,
+            Some(browser.clone()),
+        )
+        .unwrap();
         host.confirmation = conf.clone();
         let res = host.browser_request(json!({"url":"https://example.com/","origin":"https://example.com/","method":"GET"}),
             &Invocation::new(Duration::from_secs(6))).unwrap();
@@ -730,9 +880,21 @@ mod browser_tests {
         assert_eq!(calls[1]["cookies"].as_array().unwrap().len(), 0);
 
         // FirewallBlocked 403 NEVER retries
-        let fw_browser = Arc::new(StaleBrowser { firewall: true, calls: Mutex::new(Vec::new()) });
-        let mut fw_host = NativeHost::registered_with_browser(root.path(), "demo", vec!["example.com".into()],
-            Value::Null, &sessions, transport, None, Some(fw_browser.clone())).unwrap();
+        let fw_browser = Arc::new(StaleBrowser {
+            firewall: true,
+            calls: Mutex::new(Vec::new()),
+        });
+        let mut fw_host = NativeHost::registered_with_browser(
+            root.path(),
+            "demo",
+            vec!["example.com".into()],
+            Value::Null,
+            &sessions,
+            transport,
+            None,
+            Some(fw_browser.clone()),
+        )
+        .unwrap();
         fw_host.confirmation = conf;
         let fw_res = fw_host.browser_request(json!({"url":"https://example.com/","origin":"https://example.com/","method":"GET"}),
             &Invocation::new(Duration::from_secs(6))).unwrap();

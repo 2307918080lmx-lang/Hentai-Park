@@ -1,6 +1,6 @@
-use std::{collections::HashMap, sync::Arc};
 use crate::{ProgressStore, StorageError};
 use park_storage::dictionaries;
+use std::{collections::HashMap, sync::Arc};
 
 impl From<dictionaries::Error> for StorageError {
     fn from(err: dictionaries::Error) -> Self {
@@ -16,14 +16,23 @@ impl ProgressStore {
     pub fn dictionary_inventory(&self) -> Result<String, StorageError> {
         Ok(dictionaries::inventory(&self.root)?.to_string())
     }
-    pub fn installed_dictionary(&self, source: String, locale: String) -> Result<Option<Vec<u8>>, StorageError> {
-        Ok(dictionaries::installed(&self.root,&source,&locale)?)
+    pub fn installed_dictionary(
+        &self,
+        source: String,
+        locale: String,
+    ) -> Result<Option<Vec<u8>>, StorageError> {
+        Ok(dictionaries::installed(&self.root, &source, &locale)?)
     }
-    pub fn install_dictionary(&self, source: String, locale: String, bytes: Vec<u8>) -> Result<(), StorageError> {
-        Ok(dictionaries::install(&self.root,&source,&locale,&bytes)?)
+    pub fn install_dictionary(
+        &self,
+        source: String,
+        locale: String,
+        bytes: Vec<u8>,
+    ) -> Result<(), StorageError> {
+        Ok(dictionaries::install(&self.root, &source, &locale, &bytes)?)
     }
     pub fn remove_dictionary(&self, source: String, locale: String) -> Result<(), StorageError> {
-        Ok(dictionaries::remove(&self.root,&source,&locale)?)
+        Ok(dictionaries::remove(&self.root, &source, &locale)?)
     }
 }
 
@@ -67,9 +76,14 @@ pub struct SearchDictionary(park_domain::TagDictionary);
 #[uniffi::export]
 impl SearchDictionary {
     #[uniffi::constructor]
-    pub fn new(bytes: Vec<u8>, source: String, locale: String) -> Result<Arc<Self>, PreferenceError> {
+    pub fn new(
+        bytes: Vec<u8>,
+        source: String,
+        locale: String,
+    ) -> Result<Arc<Self>, PreferenceError> {
         park_domain::TagDictionary::parse(&bytes, &source, &locale)
-            .map(|dictionary| Arc::new(Self(dictionary))).ok_or(PreferenceError::InvalidPreferences)
+            .map(|dictionary| Arc::new(Self(dictionary)))
+            .ok_or(PreferenceError::InvalidPreferences)
     }
 
     pub fn suggestions(&self, query: String) -> String {
@@ -117,7 +131,14 @@ impl ContentFilter {
     pub fn first_match(&self, title: String, tags: Vec<String>) -> Option<String> {
         self.0.first_match(&title, &tags)
     }
-    pub fn work_match(&self,source:String,id:String,title:String,tags:Vec<String>,authors:Vec<String>)->Option<String>{
-        self.0.work_match(&source,&id,&title,&tags,&authors)
+    pub fn work_match(
+        &self,
+        source: String,
+        id: String,
+        title: String,
+        tags: Vec<String>,
+        authors: Vec<String>,
+    ) -> Option<String> {
+        self.0.work_match(&source, &id, &title, &tags, &authors)
     }
 }

@@ -10,25 +10,60 @@ static CONTRACT: LazyLock<Value> =
 
 pub fn discovery_domains(order: &[String], dimension: &str, media: &str) -> Vec<String> {
     let catalog = &CONTRACT["domains"];
-    let defaults: Vec<&str> = catalog["order"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    let defaults: Vec<&str> = catalog["order"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
     let mut ordered = Vec::new();
-    for id in order.iter().map(String::as_str).filter(|id| defaults.contains(id)) {
-        if ordered.contains(&id) { continue; }
+    for id in order
+        .iter()
+        .map(String::as_str)
+        .filter(|id| defaults.contains(id))
+    {
+        if ordered.contains(&id) {
+            continue;
+        }
         ordered.push(id);
-        if id == "gallery" && !order.iter().any(|d| d == "illustration") { ordered.push("illustration"); }
+        if id == "gallery" && !order.iter().any(|d| d == "illustration") {
+            ordered.push("illustration");
+        }
     }
     for (index, id) in defaults.iter().enumerate() {
-        if ordered.contains(id) { continue; }
-        let previous = defaults[..index].iter().rev().find_map(|p| ordered.iter().position(|d| d == p));
-        ordered.insert(previous.map_or(0, |i| i+1), id);
+        if ordered.contains(id) {
+            continue;
+        }
+        let previous = defaults[..index]
+            .iter()
+            .rev()
+            .find_map(|p| ordered.iter().position(|d| d == p));
+        ordered.insert(previous.map_or(0, |i| i + 1), id);
     }
-    let group = |field: &str, id: &str| catalog[field].as_object().unwrap().iter()
-        .find(|(_,members)| members.as_array().unwrap().iter().any(|v| v.as_str() == Some(id)))
-        .map(|(key,_)| key.as_str());
-    ordered.into_iter().filter(|id| {
-        (!matches!(dimension, "twoD" | "threeD") || group("dimension", id).is_none_or(|v| v == dimension))
-        && (!matches!(media, "image" | "video" | "voice" | "other") || group("media", id).unwrap_or("other") == media)
-    }).map(str::to_owned).collect()
+    let group = |field: &str, id: &str| {
+        catalog[field]
+            .as_object()
+            .unwrap()
+            .iter()
+            .find(|(_, members)| {
+                members
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v.as_str() == Some(id))
+            })
+            .map(|(key, _)| key.as_str())
+    };
+    ordered
+        .into_iter()
+        .filter(|id| {
+            (!matches!(dimension, "twoD" | "threeD")
+                || group("dimension", id).is_none_or(|v| v == dimension))
+                && (!matches!(media, "image" | "video" | "voice" | "other")
+                    || group("media", id).unwrap_or("other") == media)
+        })
+        .map(str::to_owned)
+        .collect()
 }
 fn strings(v: &Value) -> bool {
     v.as_array().is_some_and(|v| v.iter().all(Value::is_string))

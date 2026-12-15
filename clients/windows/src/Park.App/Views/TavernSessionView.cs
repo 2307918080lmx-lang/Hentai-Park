@@ -236,7 +236,7 @@ internal static class TavernSessionView
         var output = new StringBuilder();
         var gate = new object();
         var display = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        var progress = new ContentDialog { XamlRoot = root, Title = L.Tr("正在生成回复…"), Content = new ScrollViewer { Content = display, MaxHeight = 420 }, CloseButtonText = L.Tr("取消生成") };
+        var progress = new ContentDialog { XamlRoot = root, Title = L.Tr("正在生成回复…"), Content = new ScrollViewer { Content = display, MaxHeight = 420 }, CloseButtonText = L.Tr("停止生成") };
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var generation = AppHost.Instance.TavernModels.GenerateAsync(settings.TavernApiBase, settings.TavernModel, key, prompt,
             settings.TavernTemperature, (uint)settings.TavernMaxTokens, delta =>

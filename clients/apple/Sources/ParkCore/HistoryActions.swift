@@ -71,7 +71,8 @@ extension ProgressSession {
                       !address.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || CharacterSet.whitespacesAndNewlines.contains($0) }),
                       let c = URLComponents(string: address), c.scheme?.lowercased() == "https",
                       c.user == nil, c.password == nil, c.host?.isEmpty == false else { continue }
-                let aspect = (row["coverAspect"] as? NSNumber)?.doubleValue.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+                let rawAspect = (row["coverAspect"] as? NSNumber)?.doubleValue
+                let aspect = rawAspect.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
                 result[LibraryWorkID(source: source, work: workId)] = StoredCoverDescriptor(
                     address: address,
                     blurred: row["coverBlurred"] as? Bool == true,

@@ -325,7 +325,7 @@ struct ReaderArtwork: View {
         }
         .padding().disabled(saving).interactiveDismissDisabled(saving)
         #if os(macOS)
-        .frame(minWidth: 360, minHeight: 340)
+        .frame(minWidth: 480, minHeight: 340)
         #endif
     }
 }

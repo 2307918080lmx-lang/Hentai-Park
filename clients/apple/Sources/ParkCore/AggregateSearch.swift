@@ -107,6 +107,7 @@ public struct SiteSearchSection: Identifiable, Sendable {
   public fileprivate(set) var hasNext = true
   public fileprivate(set) var busy = true
   public fileprivate(set) var error: Error?
+  public fileprivate(set) var total: Int?
 }
 
 /// 每次提交的检索词拥有独立的分页状态与请求。离开或提交新词时取消整个检索。
@@ -190,6 +191,7 @@ public actor AggregateSearch {
           let next=try await session.readSitePage(library,site:row.site,keyword:word,page:lane.page+1,cursor:lane.cursor,
                                             referenceDomain:referenceDomains[row.id],revealBlocked:revealBlocked,strictCursor:true)
           if let c=next.cursor,!c.isEmpty,next.hasNext,!lane.cursors.insert(c).inserted {throw SiteReadError.malformed}
+          if words.count == 1 && row.page == 0 && next.total != nil { row.total = next.total }
           lane.page+=1;lane.cursor=next.cursor;lane.more=next.hasNext;nextLanes[word]=lane;pages.append(next.items)
         }catch is CancellationError {throw CancellationError()}catch {failure=error}
       }

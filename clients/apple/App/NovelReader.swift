@@ -650,7 +650,7 @@ private enum NovelNotePanel: String, Identifiable {
       Button(tr("取消")) { showingDirectory = false }.keyboardShortcut(.cancelAction)
     }.padding()
     #if os(macOS)
-      .frame(minWidth: 360, minHeight: 320)
+      .frame(minWidth: 480, minHeight: 320)
     #endif
   }
   @ViewBuilder private var searchSheet: some View {
@@ -669,7 +669,7 @@ private enum NovelNotePanel: String, Identifiable {
         .keyboardShortcut(.cancelAction)
     }.padding()
     #if os(macOS)
-      .frame(minWidth: 360, minHeight: 320)
+      .frame(minWidth: 480, minHeight: 320)
     #endif
   }
   @ViewBuilder private func notesSheet(_ panel:NovelNotePanel) -> some View {

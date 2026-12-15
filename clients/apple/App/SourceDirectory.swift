@@ -780,6 +780,7 @@ enum SourceResultsMerge {
   @State private var input = ""
   @State private var keyword = ""
   @State private var works: [SiteWork] = []
+  @State private var statuses: [String: WorkCardStatus] = [:]
   @State private var replacingResults = false
   @State private var voiceForm = "all"
   @State private var voiceLanguage = "all"
@@ -791,6 +792,8 @@ enum SourceResultsMerge {
   @State private var page = 1
   @State private var cursor: String?
   @State private var next = false
+  @State private var emptyPages = 0
+  @State private var paused = false
   @State private var loading = true
   @State private var catalog: SiteBrowseOptions?
   @State private var chosenFeed: String?
@@ -928,15 +931,28 @@ enum SourceResultsMerge {
               }.pickerStyle(.menu)
             }
             let visible=filterVoice ? works.filter{$0.matchesVoiceFilters(form:voiceForm,language:voiceLanguage)}:works
-            ForEach(visible) { item in
-              let title = RemoteText(original: item.title, dictionary: nil, session: session, library: library, locale: locale, page: translationPage)
-              if (referenceDomain != nil ? site.metadataDetail : site.detail) {
-                Button { selected = item } label: { title }.contextMenu {
-                  if site.category == "shortvideo", site.nativeVideo {
-                    Button(tr("短视频模式")) { shortStart = item.id; showShorts = true }
-                  }
+            if visible.isEmpty {
+              Text(tr("暂无内容")).foregroundStyle(.secondary)
+            } else if referenceDomain != nil || site.browseLayout == "list" || site.mediaType == "novel" || site.mediaType == "article" {
+              ForEach(visible) { item in
+                ParkWorkRow(session: session, library: library, site: site, work: item, locale: locale, tr: tr,
+                  translationPage: translationPage,
+                  status: statuses[item.id],
+                  onOpen: { selected = item },
+                  onBlocked: { works.removeAll { $0.id == item.id } })
+              }
+            } else {
+              let aspect = ParkAspect.batchAspect(for: visible, mediaType: site.mediaType, category: site.category)
+              LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 12)], spacing: 16) {
+                ForEach(visible) { item in
+                  ParkWorkCard(session: session, library: library, site: site, work: item, aspect: aspect,
+                    locale: locale, tr: tr, translationPage: translationPage,
+                    status: statuses[item.id],
+                    onOpen: { selected = item },
+                    onBlocked: { works.removeAll { $0.id == item.id } },
+                    isLive: site.category == "live")
                 }
-              } else { title }
+              }
             }
             if let problem {
               Text(tr(problem))
@@ -947,8 +963,10 @@ enum SourceResultsMerge {
             } else if awaitingSearch {
               Text(tr(site.search == true ? "站点页不自动加载作品，输入关键词后搜索" : "此站点不支持搜索"))
             } else if next {
-              Button(tr("加载更多")) {
+              ParkAutoLoadFooter(hasNext: true, loading: loading, paused: paused, error: nil, totalLoaded: visible.count, tr: tr) {
                 loading = true
+                paused = false
+                emptyPages = 0
                 page += 1
                 attempt += 1
               }
@@ -1028,10 +1046,25 @@ enum SourceResultsMerge {
         try Task.checkCancellation()
         guard self.attempt == attempt, scope == requestedScope else { return }
         let matching = SiteWork.withinDays(result.items, dateRanges[requestedScope])
-        works = SourceResultsMerge.page(works, matching, replace: replacingResults, id: \.id)
+        let before = works.count
+        // Keep the previous successful page visible when a manual refresh returns
+        // an empty page. A later non-empty response replaces it atomically.
+        if !(replacingResults && matching.isEmpty) {
+          works = SourceResultsMerge.page(works, matching, replace: replacingResults, id: \.id)
+        }
+        if works.count == before {
+          emptyPages = replacingResults ? 1 : emptyPages + 1
+        } else {
+          emptyPages = 0
+          paused = false
+        }
+        if !incognito {
+          statuses = (try? await session.workCardStatuses(source: site.key, works: works.map(\.id), includeHistory: true)) ?? [:]
+        }
         replacingResults = false
         cursor = result.cursor
         next = result.hasNext
+        if next && emptyPages >= 4 { paused = true }
         delivered = attempt
       } catch { if !Task.isCancelled && self.attempt == attempt { problem = siteMessage(error) } }
       if !Task.isCancelled && self.attempt == attempt { loading = false }
@@ -1146,6 +1179,8 @@ enum SourceResultsMerge {
     preparingFilters = false
     cursor = nil
     next = false
+    emptyPages = 0
+    paused = false
     page = 1
     loading = true
     attempt += 1

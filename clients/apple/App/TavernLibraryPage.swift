@@ -344,7 +344,7 @@ private struct TavernTarget: Identifiable {
                 Button(tr("返回")) { versions = nil }
             }.padding()
             #if os(macOS)
-            .frame(minWidth: 360, minHeight: 260)
+            .frame(minWidth: 480, minHeight: 260)
             #endif
         }
     }

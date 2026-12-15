@@ -157,7 +157,8 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
             return !name.isEmpty && (host == name || host.hasSuffix("." + name))
           }) else { return #"{"error":"BLOCKED"}"# }
     let start = DispatchTime.now()
-    let deadline = start + 35
+    let hasAutoConfirmation = (input["confirmation"] as? [String: Any])?["auto"] is [String: Any]
+    let deadline = start + (hasAutoConfirmation ? 45 : 35)
     let cancelledResult = #"{"error":"CANCELLED"}"#
     admission.lock()
     let originalEpoch = epoch
@@ -173,7 +174,7 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
           let failure = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
           let code = failure["error"] as? String,
           ["CONNECTION", "NETWORK", "RECEIVE_TIMEOUT"].contains(code) else { return raw }
-    let limit = start + 45
+    let limit = start + (hasAutoConfirmation ? 55 : 45)
     admission.lock()
     let crossedBackground = startedHidden || originalEpoch != epoch
     while background && !interrupted.contains(id) && DispatchTime.now() < limit {
@@ -278,6 +279,7 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
   private var syncSession = false
   private var documentURL: URL?
   private var recovering = false
+  private var challengeRetried = false
   private var submittedGeneration: Int?
   private var submissions = 0
   private var confirmationDeadline = DispatchTime.now()
@@ -320,6 +322,7 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
     ready = false
     reusable = false
     recovering = false
+    challengeRetried = false
     submittedGeneration = nil
     submissions = 0
     documentURL = nil
@@ -417,27 +420,59 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
 
   private func finishRead(_ id: String, _ raw: String) {
     guard var value = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
-          let status = value["status"] as? Int, (200..<300).contains(status),
+          let status = value["status"] as? Int,
           let address = value["url"] as? String, let url = URL(string: address),
           url.scheme == "https", url.user == nil, url.password == nil,
           let host = url.host?.lowercased(), host == origin.host?.lowercased(),
           (url.port ?? 443) == (origin.port ?? 443) else { complete(id, raw); return }
+    if value["_needsChallenge"] as? Bool == true {
+      let embedded = value["_embeddedTurnstile"] as? Bool == true
+      let cap: Double = embedded ? 10 : 22
+      let targetDeadline = min(requestDeadline - 2, .now() + cap)
+      if syncSession, !recovering, !challengeRetried, let job = current,
+         let input = try? JSONSerialization.jsonObject(with: Data(job.payload.utf8)) as? [String: Any],
+         input["method"] as? String == "GET", input["body"] == nil || input["body"] is NSNull,
+         input["allowChallenge"] as? Bool != false, input["redirect"] as? String != "error",
+         let requested = input["url"] as? String, let target = URL(string: requested),
+         target.scheme == "https", target.host?.lowercased() == host, (target.port ?? 443) == 443,
+         target.user == nil, target.password == nil,
+         targetDeadline > .now() + 3 {
+        challengeRetried = true
+        reusable = false
+        ready = false
+        current = nil
+        queue.insert(job, at: 0)
+        documentURL = target
+        documentDeadline = targetDeadline
+        view.load(URLRequest(url: target, timeoutInterval: 15))
+        return
+      }
+      let fallback: [String: Any] = ["status": status, "url": address, "headers": [:],
+                                     "bodyBase64": "", "confirmationRequired": true]
+      let encoded = try? JSONSerialization.data(withJSONObject: fallback)
+      complete(id, encoded.map { String(decoding: $0, as: UTF8.self) } ?? raw)
+      return
+    }
+    guard (200..<300).contains(status) else { complete(id, raw); return }
     if value["confirmationRequired"] as? Bool == true {
       guard !recovering, let job = current,
             let input = try? JSONSerialization.jsonObject(with: Data(job.payload.utf8)) as? [String: Any],
             input["method"] as? String == "GET", input["body"] == nil || input["body"] is NSNull,
             input["allowConfirmation"] as? Bool != false, input["redirect"] as? String != "error",
-            let rule = input["confirmation"] as? [String: Any], rule["auto"] is [String: Any],
+            let rule = input["confirmation"] as? [String: Any], let auto = rule["auto"] as? [String: Any],
             let requested = input["url"] as? String, let target = URL(string: requested),
             target.scheme == "https", target.host?.lowercased() == host, (target.port ?? 443) == 443,
             target.user == nil, target.password == nil else { complete(id, raw); return }
+      let isMultiStage = auto["questionnaire"] is [String: Any]
+      let targetDeadline = min(requestDeadline - 2, .now() + (isMultiStage ? 24 : 18))
+      guard targetDeadline > .now() + 4 else { complete(id, raw); return }
       // Keep the original read queued across the form's navigation. Its single replay
       // uses the original request headers and address, never the form's submission URL.
       recovering = true
       reusable = false
       submittedGeneration = nil
       submissions = 0
-      confirmationDeadline = min(requestDeadline - 1, .now() + 15)
+      confirmationDeadline = targetDeadline
       confirmationFailure = raw
       ready = false
       current = nil
@@ -451,7 +486,7 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
       else { view.load(URLRequest(url: url, timeoutInterval: 15)) }
       return
     }
-    if recovering { value["recoveryAttempted"] = true }
+    if recovering || challengeRetried { value["recoveryAttempted"] = true }
     Task { @MainActor in
       let jar = view.configuration.websiteDataStore.httpCookieStore
       let cookies: [HTTPCookie] = await withCheckedContinuation { done in
@@ -593,7 +628,9 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
       inspectConfirmation(job, stable: nil)
       return
     }
-    documentDeadline = min(requestDeadline - 1, .now() + 25)
+    if !challengeRetried {
+      documentDeadline = min(requestDeadline - 2, .now() + 25)
+    }
     if documentURL != nil, let job = queue.first {
       inspectDocument(job, stable: false)
       return
@@ -602,35 +639,57 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
     inspectMediaDocument(until: documentDeadline)
   }
 
-  private func inspectDocument(_ job: Job, stable: Bool) {
+  private func inspectDocument(_ job: Job, stable: Bool, turnstileSince: DispatchTime? = nil) {
     guard !closed, queue.first?.id == job.id else { return }
     let version = generation
     let script = #"""
       if (document.contentType !== 'text/html') return null;
       if (document.readyState && document.readyState !== 'complete') return 'LOADING';
       const html = document.documentElement?.outerHTML || '';
+      const firewallBlocked = status === 403 && /cf-error-details/i.test(html) &&
+        /you have been blocked|why have i been blocked|error(?:\s+code)?[\s:]*10(?:0[69]|20)\b/i.test(html.replace(/<[^>]+>/g, ' '));
+      if (firewallBlocked) return 'BLOCKED';
+      const title = (document.title || '').trim();
+      const verificationTitle = !(/cf-error-details/i.test(html) &&
+        /you have been blocked|why have i been blocked|error(?:\s+code)?[\s:]*10(?:0[69]|20)\b/i.test(html.replace(/<[^>]+>/g, ' '))) &&
+        (/^(?:Just a moment(?:\.{3}|…)?\s*$|Attention Required!?\s*\|\s*Cloudflare\b)/i.test(title) ||
+         (/cloudflare/i.test(html) && /^(?:请稍候|請稍候|请稍等|請稍等|しばらくお待ちください|잠시만 기다리세요|Un momento|Einen Moment|Один момент|لحظة واحدة)[\s.…!！]*$/i.test(title)));
+      if (/(?:window\.)?_cf_chl_opt\s*=|\bid\s*=\s*["'](?:challenge-form|cf-challenge-running)["']/i.test(html) ||
+          verificationTitle) return 'CONFIRM';
       const {selector, readySelector} = JSON.parse(payload).confirmation || {};
       let confirmationRequired = false;
       let _hiddenGate = false;
       try {
+        const view = document.defaultView;
+        const hiddenEl = el => {
+          if (el.closest('[hidden]') || el.style?.display === 'none') return true;
+          if (view && typeof view.getComputedStyle === 'function') {
+            const style = view.getComputedStyle(el);
+            if (style && (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0)) return true;
+          }
+          if (view && typeof el.getClientRects === 'function') {
+            const rects = el.getClientRects();
+            if (rects && rects.length === 0) return true;
+          }
+          return false;
+        };
+        const hasReady = !!(readySelector && document.querySelector(readySelector));
+        if (!hasReady) {
+          const tsSel = 'iframe[src^="https://challenges.cloudflare.com/"], .cf-turnstile, input[name="cf-turnstile-response"]';
+          const hasTs = /challenges\.cloudflare\.com\/turnstile|\bcf-turnstile\b|name\s*=\s*["']cf-turnstile-response["']/i.test(html) ||
+            !!document.querySelector(tsSel);
+          if (hasTs) {
+            const widgets = [...document.querySelectorAll(tsSel)];
+            const anyVisible = widgets.length === 0 || widgets.some(el => (el.tagName === 'INPUT' && el.type === 'hidden') || !hiddenEl(el));
+            const bodyText = (document.body && (document.body.innerText || document.body.textContent) || '').replace(/\s+/g, ' ').trim();
+            if (anyVisible && bodyText.length < 1500 && document.querySelectorAll('article, video, audio').length === 0 &&
+                document.querySelectorAll('a[href]').length < 25) return 'TURNSTILE';
+          }
+        }
         if (selector && document.querySelector(selector)) {
-          const view = document.defaultView;
-          const hiddenEl = el => {
-            if (el.closest('[hidden]') || el.style.display === 'none') return true;
-            if (view && typeof view.getComputedStyle === 'function') {
-              const style = view.getComputedStyle(el);
-              if (style && (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0)) return true;
-            }
-            if (view && typeof el.getClientRects === 'function') {
-              const rects = el.getClientRects();
-              if (rects && rects.length === 0) return true;
-            }
-            return false;
-          };
-          _hiddenGate = !!(readySelector && document.querySelector(readySelector)) &&
-            [...document.querySelectorAll(selector)].every(hiddenEl);
+          _hiddenGate = hasReady && [...document.querySelectorAll(selector)].every(hiddenEl);
           confirmationRequired = !_hiddenGate;
-        } else if (status >= 200 && status < 300 && readySelector && !document.querySelector(readySelector)) {
+        } else if (status >= 200 && status < 300 && readySelector && !hasReady) {
           return 'LOADING';
         }
       }
@@ -647,6 +706,23 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
                              in: nil, in: .defaultClient) { [weak self] result in
       guard let self, !self.closed, self.generation == version, self.queue.first?.id == job.id else { return }
       if let raw = try? result.get() as? String {
+        if raw == "BLOCKED" {
+          self.rejectDocument(blocked: true, confirmation: false)
+          return
+        }
+        if raw == "CONFIRM" || raw == "TURNSTILE" {
+          let firstSeen = raw == "TURNSTILE" ? (turnstileSince ?? .now()) : turnstileSince
+          let waitLimit = raw == "TURNSTILE" ? min(self.documentDeadline, (firstSeen ?? .now()) + 10) : self.documentDeadline
+          if DispatchTime.now() < waitLimit {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+              guard let self, self.generation == version else { return }
+              self.inspectDocument(job, stable: false, turnstileSince: firstSeen)
+            }
+            return
+          }
+          self.rejectDocument(blocked: false, confirmation: true)
+          return
+        }
         let loading = raw == "LOADING"
         if loading || (!stable && (200..<300).contains(self.status)) {
           guard DispatchTime.now() < self.documentDeadline else {
@@ -655,7 +731,7 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
           }
           DispatchQueue.main.asyncAfter(deadline: .now() + (loading ? 0.25 : 0.5)) { [weak self] in
             guard let self, self.generation == version else { return }
-            self.inspectDocument(job, stable: !loading)
+            self.inspectDocument(job, stable: !loading, turnstileSince: turnstileSince)
           }
           return
         }
@@ -673,11 +749,19 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
     let missingBootstrap = status == 404 && view.url == bootstrapURL
     let inspect = #"""
       const html = document.documentElement?.outerHTML || '';
-      if (status === 403 && /cf-error-details/i.test(html) &&
-          /you have been blocked|why have i been blocked|error(?:\s+code)?[\s:]*10(?:0[69]|20)\b/i.test(html.replace(/<[^>]+>/g, ' '))) return 'blocked';
+      const blocked = /cf-error-details/i.test(html) &&
+        /you have been blocked|why have i been blocked|error(?:\s+code)?[\s:]*10(?:0[69]|20)\b/i.test(html.replace(/<[^>]+>/g, ' '));
+      if (status === 403 && blocked) return 'blocked';
+      const title = (document.title || '').trim();
+      const verifyTitle = !blocked && (/^(?:Just a moment(?:\.{3}|…)?\s*$|Attention Required!?\s*\|\s*Cloudflare\b)/i.test(title) ||
+        (/cloudflare/i.test(html) && /^(?:请稍候|請稍候|请稍等|請稍等|しばらくお待ちください|잠시만 기다리세요|Un momento|Einen Moment|Один момент|لحظة واحدة)[\s.…!！]*$/i.test(title)));
+      const tsSel = 'iframe[src^="https://challenges.cloudflare.com/"], .cf-turnstile, input[name="cf-turnstile-response"]';
+      const bodyText = (document.body && (document.body.innerText || document.body.textContent) || '').replace(/\s+/g, ' ').trim();
+      const turnstile = (/challenges\.cloudflare\.com\/turnstile|\bcf-turnstile\b|name\s*=\s*["']cf-turnstile-response["']/i.test(html) ||
+        !!document.querySelector(tsSel)) && bodyText.length < 1500 &&
+        document.querySelectorAll('article, video, audio').length === 0 && document.querySelectorAll('a[href]').length < 25;
       if (document.querySelector('#challenge-form,#cf-challenge-running') ||
-          /^(?:Just a moment(?:\.{3}|…)?\s*$|Attention Required!?\s*\|\s*Cloudflare\b)/i.test(document.title.trim()) ||
-          /_cf_chl_opt\s*=/i.test(html)) return 'confirm';
+          verifyTitle || /_cf_chl_opt\s*=/i.test(html) || turnstile) return 'confirm';
       return status < 400 && html.length > 0 ? 'ready' : 'error';
       """#
     view.callAsyncJavaScript(inspect, arguments: ["status": missingBootstrap ? 200 : status],
@@ -784,18 +868,54 @@ final class AppleSourceBrowser: SourceBrowser, @unchecked Sendable {
       const contentType = r.headers.get('content-type') || '';
       const html = /^text\/html\b/i.test(contentType);
       const selector = p.confirmation?.selector;
-      let confirmationRequired = false;
-      let _hiddenGate = false;
-      if (html && selector && body.length <= 2097152) {
+      const readySelector = p.confirmation?.readySelector;
+      let text = '';
+      if (html && body.length <= 2097152) {
         const charset = /(?:^|;)\s*charset\s*=\s*["']?([^;"'\s]+)/i.exec(contentType)?.[1];
         let decoder;
         try { decoder = new TextDecoder(charset); }
         catch { decoder = new TextDecoder(); }
-        const text = decoder.decode(Uint8Array.from(body, ch => ch.charCodeAt(0)));
+        text = decoder.decode(Uint8Array.from(body, ch => ch.charCodeAt(0)));
+      }
+      const head = text.slice(0, 65536);
+      const titleMatch = html && /<title[^>]*>([^<]*)<\/title>/i.exec(head)?.[1]?.trim();
+      const verifyTitle = !!(titleMatch && (
+        /^(?:Just a moment(?:\.{3}|…)?\s*$|Attention Required!?\s*\|\s*Cloudflare\b)/i.test(titleMatch) ||
+        (/cloudflare/i.test(head) && /^(?:请稍候|請稍候|请稍等|請稍等|しばらくお待ちください|잠시만 기다리세요|Un momento|Einen Moment|Один момент|لحظة واحدة)[\s.…!！]*$/i.test(titleMatch))));
+      const maybeTurnstile = html && /challenges\.cloudflare\.com\/turnstile|\bcf-turnstile\b|name\s*=\s*["']cf-turnstile-response["']/i.test(head);
+      let doc = null;
+      if (text && (selector || maybeTurnstile)) {
+        doc = new DOMParser().parseFromString(text, 'text/html');
+      }
+      let turnstile = false;
+      if (maybeTurnstile && doc) {
+        let hasReady = false;
+        if (readySelector) { try { hasReady = !!doc.querySelector(readySelector); } catch (_) {} }
+        if (!hasReady) {
+          const tsSel = 'iframe[src^="https://challenges.cloudflare.com/"], .cf-turnstile, input[name="cf-turnstile-response"]';
+          const widgets = [...doc.querySelectorAll(tsSel)];
+          const anyVisible = widgets.length === 0 || widgets.some(el =>
+            (el.tagName === 'INPUT' && el.type === 'hidden') || !(el.closest('[hidden]') || el.style?.display === 'none'));
+          const bodyText = (doc.body && (doc.body.innerText || doc.body.textContent) || '').replace(/\s+/g, ' ').trim();
+          turnstile = anyVisible && bodyText.length < 1500 &&
+            doc.querySelectorAll('article, video, audio').length === 0 && doc.querySelectorAll('a[href]').length < 25;
+        }
+      }
+      const marked = r.headers.get('cf-mitigated') === 'challenge' ||
+        (html && /_cf_chl_opt\s*=|\bid\s*=\s*["'](?:challenge-form|cf-challenge-running)["']/i.test(head)) ||
+        turnstile;
+      if (p.method === 'GET' && p.allowChallenge !== false && marked) {
+        return JSON.stringify({_needsChallenge:true, _embeddedTurnstile:turnstile, status:r.status, url:r.url});
+      }
+      if (verifyTitle || marked) {
+        return JSON.stringify({status:r.status, url:r.url, headers:{}, bodyBase64:'', confirmationRequired:true});
+      }
+      let confirmationRequired = false;
+      let _hiddenGate = false;
+      if (html && selector && doc) {
         try {
-          const doc = new DOMParser().parseFromString(text, 'text/html');
           if (doc.querySelector(selector)) {
-            _hiddenGate = !!(p.confirmation.readySelector && doc.querySelector(p.confirmation.readySelector)) &&
+            _hiddenGate = !!(readySelector && doc.querySelector(readySelector)) &&
               [...doc.querySelectorAll(selector)].every(el => el.closest('[hidden]') || el.style.display === 'none');
             confirmationRequired = !_hiddenGate;
           }

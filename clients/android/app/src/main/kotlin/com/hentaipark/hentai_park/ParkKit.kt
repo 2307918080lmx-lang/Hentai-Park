@@ -6,6 +6,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -43,6 +49,29 @@ internal object ParkGap {
 
 // Keep scrolling content inside the same visible gutter as stationary content.
 internal fun Modifier.pageGutter() = padding(horizontal = ParkGap.page).clipToBounds()
+
+// LazyRow's nested-scroll deltas are already projected onto the X axis.
+// Give the parent list its normal touch slop; require clearer intent only
+// for the horizontal row.
+@Composable
+internal fun ShelfRow(
+    state: LazyListState,
+    modifier: Modifier,
+    horizontalArrangement: Arrangement.Horizontal,
+    verticalAlignment: Alignment.Vertical,
+    content: LazyListScope.() -> Unit,
+) {
+    val platform = LocalViewConfiguration.current
+    val rowConfig = remember(platform) {
+        object : ViewConfiguration by platform {
+            override val touchSlop = platform.touchSlop * 1.6f
+        }
+    }
+    CompositionLocalProvider(LocalViewConfiguration provides rowConfig) {
+        LazyRow(state = state, modifier = modifier, horizontalArrangement = horizontalArrangement,
+            verticalAlignment = verticalAlignment, content = content)
+    }
+}
 
 internal object ParkRadii {
     val tiny = 6.dp

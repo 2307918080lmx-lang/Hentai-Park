@@ -10,9 +10,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.park_ffi.SourceFailure
 
 internal object HomeFeedQueue {
-    // Match the shared browser pool. Acquire before creating a native request and
-    // release before backoff or user interaction, including on cancellation.
-    private val slots = Semaphore(3)
+    // Ordinary feed reads don't all need a browser. Leave one of the six
+    // runtime slots for foreground navigation; the WebView pool keeps its own cap.
+    private val slots = Semaphore(5)
     private val backoffMs = longArrayOf(1_500L, 4_000L)
 
     suspend fun run(canRetry: () -> Boolean, read: suspend () -> Unit) {

@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -207,9 +208,9 @@ private fun ShelfToggle(prefs: ReaderPreferences, id: String, domain: Boolean, s
         if (selected) "收起为仅显示首个站点" else "展开域内全部站点"
     } else if (selected) "隐藏该站点的作品并停止自动加载" else "显示该站点的作品并自动加载"
     val run = {
-        saving = true
+        saving = !domain
         val targetVisible = !selected
-        scope.launch {
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             try {
                 prefs.toggleHomeSection(id, domain)
                 failed = false
@@ -302,14 +303,23 @@ private fun HomeShelf(home: HomeShelves, store: ProgressStore, prefs: ReaderPref
         if (!active) return@LaunchedEffect
         var fills = 0
         var first = -1
+        var refreshRequested = false
         snapshotFlow {
             val layout = position.layoutInfo
             val last = layout.visibleItemsInfo.lastOrNull()
-            val nearEnd = session.needsRefresh || rows.isEmpty() || (last != null && last.index >= rows.lastIndex &&
+            val nearEnd = rows.isEmpty() || (last != null && last.index >= rows.lastIndex &&
                 last.offset + last.size - layout.viewportEndOffset < layout.viewportSize.width / 2)
-            Triple(position.firstVisibleItemIndex,rows.size,nearEnd)
+            // A whole page can be hidden by filters. Count raw progress so the
+            // bounded fill below can still advance to the next visible page.
+            Triple(position.firstVisibleItemIndex, session.items.size, nearEnd)
         }.collect { (index,_,nearEnd) ->
             if (index != first) { first=index; fills=0 }
+            // Refresh a restored snapshot once, independently of tail pagination.
+            if (!refreshRequested && session.needsRefresh && !session.loading) {
+                refreshRequested = true
+                load()
+                return@collect
+            }
             if (nearEnd && fills < 3) { fills++; load() }
         }
     }
@@ -329,7 +339,14 @@ private fun HomeShelf(home: HomeShelves, store: ProgressStore, prefs: ReaderPref
     if (rows.isEmpty()) {
         when {
             session.error != null -> Failure(requireNotNull(session.error), prefs::tr, retry)
-            session.restoring -> WorkShelfSkeleton(site, prefs, reserveOnly = true)
+            session.restoring -> {
+                // Avoid a flash for a fast local hit, not a blank shelf for a slow one.
+                val reveal by produceState(false, session) {
+                    delay(150)
+                    value = true
+                }
+                WorkShelfSkeleton(site, prefs, reserveOnly = !reveal)
+            }
             session.loading || (session.needsRefresh && !session.automaticPaused) -> WorkShelfSkeleton(site, prefs)
             else -> Failure("暂时没有内容", prefs::tr, retry)
         }
@@ -417,7 +434,7 @@ internal fun SiteWorkShelf(
         } else {
             MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Serif)
         }
-        LazyRow(
+        ShelfRow(
             state = position,
             modifier = Modifier.fillMaxWidth().pageGutter(),
             horizontalArrangement = Arrangement.spacedBy(ParkGap.s),

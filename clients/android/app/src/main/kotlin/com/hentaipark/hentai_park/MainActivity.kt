@@ -270,19 +270,16 @@ internal class ReaderPreferences(activity: Activity, internal val store: Progres
     var dataSavingMode by mutableStateOf(data.optString("dataSavingMode", "off"))
         private set
     val dataSaver get() = dataSavingMode != "off"
-    var expandedDomains by mutableStateOf(data.optJSONArray("homeExpandedDomains").strings().toSet())
-        private set
-    var hiddenHomeSources by mutableStateOf(data.optJSONArray("homeHiddenSources").strings().toSet())
-        private set
-    private val homeEdits = kotlinx.coroutines.sync.Mutex()
+    private fun sectionSelection(name: String) =
+        HomeSectionSelection(data.optJSONArray(name).strings().toSet()) { id, enabled ->
+            withContext(Dispatchers.IO) { store.setHomeMembership(name, id, enabled) }
+        }
+    private val expanded = sectionSelection("homeExpandedDomains")
+    private val hidden = sectionSelection("homeHiddenSources")
+    val expandedDomains get() = expanded.selected
+    val hiddenHomeSources get() = hidden.selected
     suspend fun toggleHomeSection(id: String, domain: Boolean) {
-        homeEdits.lock()
-        try {
-            val current = if (domain) expandedDomains else hiddenHomeSources
-            val next = if (id in current) current - id else current + id
-            save(if (domain) "homeExpandedDomains" else "homeHiddenSources", org.json.JSONArray(next.toList()))
-            if (domain) expandedDomains = next else hiddenHomeSources = next
-        } finally { homeEdits.unlock() }
+        (if (domain) expanded else hidden).toggle(id)
     }
     var homeDimension by mutableStateOf(data.optString("homeDimension").takeIf { it in dimensionLabels } ?: "all")
         private set

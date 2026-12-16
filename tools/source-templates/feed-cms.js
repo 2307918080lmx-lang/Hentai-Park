@@ -45,6 +45,12 @@
     try {
       if (!value) return '';
       const url = new URL(String(value || ''), base);
+      if (SITE.archive && url.origin === SITE.home && base !== SITE.home && !url.username && !url.password) {
+        const line = new URL(base);
+        if (line.protocol === 'https:' && !line.port && new RegExp(SITE.hostPattern).test(line.hostname)) {
+          url.hostname = line.hostname;
+        }
+      }
       return Park.url.parse(url.href, base, [url.hostname])?.href || '';
     } catch (_) { return ''; }
   }
@@ -167,7 +173,7 @@
     return {root, blocks, videos};
   }
   Park.register({
-    key: SITE.key, name: SITE.name, version: '0.0.11', minAppVersion: '0.13.6',
+    key: SITE.key, name: SITE.name, version: '0.0.12', minAppVersion: '0.13.6',
     type: 'article', category: 'feed', color: '#488A7B', language: 'zh',
     description: '吃瓜图文，支持分类、标签、搜索与视频',
     i18n: {
@@ -231,7 +237,7 @@
       }
       return this.catalog(request.filter, request.filter === 'tag' ? pageValue(request.values.tagPage) : 1);
     },
-    cards(doc, page) {
+    cards(doc, page, search = false) {
       const items = [], seen = new Set(), base = doc.__feedOrigin;
       if (SITE.archive) {
         for (const card of doc.querySelectorAll('.video-item, a.result-item[href*="/archives/"]')) {
@@ -242,8 +248,9 @@
           seen.add(id);
           items.push({id, title, cover: image(card.querySelector('img'), base), mediaKind: 'article'});
         }
-        if (!items.length && !doc.querySelector('.pagination, .tag-main-list, .video-list')) throw Park.error('PARSE', '加载失败');
-        return {items, page, hasNext: !!doc.querySelector('link[rel="next"], .pagination a.next')};
+        if (!items.length && !doc.querySelector('.pagination, .tag-main-list, .video-list') &&
+            !(search && doc.querySelector('a.category-nav__link, .search-empty, .empty-result'))) throw Park.error('PARSE', '加载失败');
+        return {items, page, hasNext: !!doc.querySelector('link[rel="next"], .pagination a.next, a[rel="next"]')};
       }
       for (const card of doc.querySelectorAll('article .post-card')) {
         const article = card.closest('article');
@@ -304,19 +311,8 @@
       const value = String(keyword || '').trim();
       if (!value || value.length > 200) throw Park.error('CONFIG', '访问受限');
       if (SITE.archive) {
-        const {response: res, origin} = await resolver.request(this, '/index/search_article', {
-          method: 'POST', form: {word: value, page, oauth_type: 'web'}, readOnly: true, allowDomainRetry: true,
-          headers: {'X-Requested-With': 'XMLHttpRequest'},
-        });
-        this.http.ensureOk(res);
-        const body = res.json(), data = body?.data;
-        if (body?.code !== 0 || !Array.isArray(data?.list)) throw Park.error('PARSE', '加载失败');
-        const items = [];
-        for (const row of data.list) {
-          if (!row || Number(row.is_ad) === 1 || !/^[1-9]\d{0,14}$/.test(String(row.id)) || !row.title) continue;
-          items.push({id: String(row.id), title: String(row.title), cover: imageUrl(row.thumb, origin), mediaKind: 'article'});
-        }
-        return {items, page, hasNext: page < Number(data.total_page || 0)};
+        const path = '/search/' + encodeURIComponent(value) + '/' + (page === 1 ? '' : 'page/' + page + '/');
+        return this.cards(await this.document(path), page, true);
       }
       const path = '/search/' + encodeURIComponent(value) + '/' + (page === 1 ? '' : page + '/');
       return this.cards(await this.document(path), page);

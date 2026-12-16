@@ -106,7 +106,7 @@
     {
       "key": "feedheiliao",
       "name": "黑料网",
-      "version": "0.0.11",
+      "version": "0.0.12",
       "type": "article",
       "category": "feed",
       "file": "feedheiliao.js",
@@ -116,7 +116,7 @@
     {
       "key": "feedmrds",
       "name": "每日大赛",
-      "version": "0.0.11",
+      "version": "0.0.12",
       "type": "article",
       "category": "feed",
       "file": "feedmrds.js",
@@ -126,7 +126,7 @@
     {
       "key": "feed51cg",
       "name": "51吃瓜网",
-      "version": "0.0.11",
+      "version": "0.0.12",
       "type": "article",
       "category": "feed",
       "file": "feed51cg.js",

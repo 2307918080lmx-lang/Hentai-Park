@@ -109,5 +109,7 @@
   "年龄确认": "Age confirmation",
   "在支持的系统上，截图和屏幕共享会隐藏此窗口。": "On supported systems, this window is hidden in screenshots and screen shares.",
   "使用 Windows Hello 验证身份后解锁。": "Verify your identity with Windows Hello to unlock the app.",
-  "请至少选择一个分类，或跳过此步。": "Select at least one category or skip this step."
+  "请至少选择一个分类，或跳过此步。": "Select at least one category or skip this step.",
+  "复制图片": "Copy image",
+  "批量复制": "Copy multiple"
 }

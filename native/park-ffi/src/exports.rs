@@ -198,10 +198,24 @@ impl ProgressStore {
             if manifest["completed"] != true {
                 return Err(StorageError::UnavailableDownload);
             }
+            // Windows chapters created before per-page extensions used .img throughout.
+            let extensions = match manifest.get("extensions") {
+                None => None,
+                Some(Value::Array(items)) if items.len() == count as usize => Some(items),
+                _ => return Err(StorageError::InvalidDownload),
+            };
             let mut pages = Vec::new();
             for index in 0..count {
+                let suffix = match extensions {
+                    None => ".img",
+                    Some(items) => match items[index as usize].as_str() {
+                        Some(ext @ (".jpg" | ".png" | ".webp" | ".gif" | ".bmp" | ".avif"
+                        | ".heic" | ".heif" | ".img")) => ext,
+                        _ => return Err(StorageError::InvalidDownload),
+                    },
+                };
                 let page = park_media::prepare(
-                    park_media::PageFile::Original(owned(&format!("{index:04}.img"))?),
+                    park_media::PageFile::Original(owned(&format!("{index:04}{suffix}"))?),
                     0,
                     false,
                     stage.path(),

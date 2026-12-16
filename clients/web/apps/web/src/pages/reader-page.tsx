@@ -5,6 +5,7 @@ import { chapterIdentityKey } from '@hentai-park/domain-model';
 import { ApiError, api, directImageUrl, mediaUrl, type MediaTokenRequest, type ReaderPayload } from '../api.js';
 import { navigateClick } from '../app/app-context.js';
 import { MediaChoices, ReaderNavigation } from '../content-controls.js';
+import { LocalImage, OfflineMedia, OfflineReader } from '../data-controls.js';
 import { CoverImage } from '../cover-image.js';
 import { t } from '../i18n.js';
 import { ImageReaderLayout } from '../image-reader-layout.js';
@@ -363,8 +364,12 @@ function ArticleContent({
   onPageChange,
   navigate,
   showBlocked,
+  onFailure,
+  visible,
 }: {
   showBlocked?: boolean;
+  onFailure: () => void;
+  visible: boolean;
   reader: ReaderPayload;
   initialPage: number;
   onPageChange: (page: number) => void;
@@ -419,17 +424,20 @@ function ArticleContent({
     return () => window.removeEventListener('pagehide', stop);
   }, []);
 
-  const imageBlocks: LightboxMediaItem[] = (reader.blocks ?? []).flatMap<LightboxMediaItem>(
+  const blocks = reader.offlineContent?.blocks ?? reader.blocks ?? [];
+  const imageBlocks = blocks.flatMap<LightboxMediaItem>(
     (block, idx) =>
       block.type === 'image'
-        ? [{ id: String(idx), type: 'image', authorization: block.mediaAuthorization }]
+        ? ['url' in block
+            ? { id: String(idx), type: 'image', url: block.url }
+            : { id: String(idx), type: 'image', authorization: block.mediaAuthorization }]
         : [],
   );
 
   return (
     <article className="article-reader" aria-label={t('文章正文')}>
       <h1>{reader.workTitle}</h1>
-      {reader.blocks?.map((block, index) => (
+      {blocks.map((block, index) => (
         <div
           key={index}
           data-block={index}
@@ -449,8 +457,14 @@ function ArticleContent({
                 if (pos >= 0) setLightboxIndex(pos);
               }}
             >
-              <AuthorizedImage authorization={block.mediaAuthorization} alt={t('正文图片 ') + (index + 1)} />
+              {'url' in block ? (
+                <LocalImage page={{ index, url: block.url }} onFailure={onFailure} />
+              ) : <AuthorizedImage authorization={block.mediaAuthorization} alt={t('正文图片 ') + (index + 1)} />}
             </button>
+          ) : 'url' in block ? (
+            <section className="article-video" aria-label={t('帖内视频 ') + (index + 1)}>
+              <OfflineMedia url={block.url} audio={false} active={visible} onFailure={onFailure} />
+            </section>
           ) : (
             <section className="article-video" aria-label={t('帖内视频 ') + (index + 1)}>
               {active === block.id ? (
@@ -964,9 +978,18 @@ export function ReaderPage({
   const chapterId = decodeURIComponent(parts[2] ?? '');
   const [attempt, setAttempt] = useState(0);
   const [showBlocked, setShowBlocked] = useState(false);
+  const progressKey = chapterIdentityKey({ source, workId, chapterId });
+  const [failedLocal, setFailedLocal] = useState<string>();
+  const [noticeDismissed, setNoticeDismissed] = useState(false);
+  const onlineOnly = failedLocal === progressKey;
+  const fallback = useCallback(() => setFailedLocal(progressKey), [progressKey]);
+  useEffect(() => {
+    setNoticeDismissed(false);
+    setFailedLocal(undefined);
+  }, [progressKey]);
   const state = useAsync(
-    (signal) => api.reader(source, workId, chapterId, signal, showBlocked),
-    [source, workId, chapterId, attempt, showBlocked],
+    (signal) => api.reader(source, workId, chapterId, signal, showBlocked, !onlineOnly),
+    [source, workId, chapterId, attempt, showBlocked, onlineOnly],
     (value) => {
       if (value.webPlayer) void api.webPlayerControl(value.webPlayer.controlUrl, { action: 'close' }, true).catch(() => undefined);
     },
@@ -987,8 +1010,7 @@ export function ReaderPage({
   const [selectedMedia, setSelectedMedia] = useState<{ auth: MediaTokenRequest; format?: string }>();
 
   const shared = useSharedState();
-  const progressKey = chapterIdentityKey({ source, workId, chapterId });
-  const pageCount = state.data?.blocks?.length ?? state.data?.pages?.length ?? 0;
+  const pageCount = state.data?.offlineContent?.blocks?.length ?? state.data?.blocks?.length ?? state.data?.pages?.length ?? 0;
   const previewIndex = Number.isSafeInteger(requestedPage) && requestedPage > 0 && pageCount
     ? Math.min(requestedPage, pageCount) - 1
     : undefined;
@@ -1017,7 +1039,7 @@ export function ReaderPage({
       const identity = { source, workId, chapterId };
       const data =
         progress.page !== undefined
-          ? { page: progress.page, pageCount: state.data?.blocks?.length ?? state.data?.pages?.length }
+          ? { page: progress.page, pageCount: state.data?.offlineContent?.blocks?.length ?? state.data?.blocks?.length ?? state.data?.pages?.length }
           : { position: progress.position, duration: progress.duration };
       queue.current = queue.current.catch(() => undefined).then(async () => {
         try {
@@ -1039,7 +1061,7 @@ export function ReaderPage({
         }
       });
     },
-    [active, source, workId, chapterId, progressKey, mode, authorEpoch, shared.incognito, state.data?.category, state.data?.blocks?.length, state.data?.pages?.length],
+    [active, source, workId, chapterId, progressKey, mode, authorEpoch, shared.incognito, state.data?.category, state.data?.offlineContent?.blocks?.length, state.data?.blocks?.length, state.data?.pages?.length],
   );
 
   const pageSave = useRef<{ page: number; save: () => void } | undefined>(undefined);
@@ -1177,6 +1199,9 @@ export function ReaderPage({
 
   const workHref = '/work/' + [source, workId].map(encodeURIComponent).join('/');
   const offlineTask = reader?.offlineTaskId ?? reader?.partialOfflineTaskId;
+  const offlineHref = offlineTask
+    ? '/offline/' + encodeURIComponent(offlineTask) + (reader?.offlineTaskId ? '' : '?incomplete=1')
+    : undefined;
 
   return (
     <ReadingChrome active={!embedded && Boolean(reader && ['comic', 'novel'].includes(reader.mediaKind))}>
@@ -1186,11 +1211,13 @@ export function ReaderPage({
             {t('作品详情')}
           </a>
           <div className="action-row" style={{ margin: 0 }}>
-            {offlineTask ? (
+            {reader?.offlineContent ? (
+              <span className="chip">{t('本地离线')}</span>
+            ) : offlineHref ? (
               <a
                 className="chip"
-                href={'/offline/' + encodeURIComponent(offlineTask)}
-                onClick={(e) => navigateClick(e, navigate, '/offline/' + encodeURIComponent(offlineTask))}
+                href={offlineHref}
+                onClick={(e) => navigateClick(e, navigate, offlineHref)}
               >
                 {reader?.offlineTaskId ? t('使用离线文件打开') : t('边下边读（离线缓存）')}
               </a>
@@ -1200,6 +1227,12 @@ export function ReaderPage({
         </div>
       ) : null}
 
+      {reader && (reader.offlineFallback || onlineOnly) && !noticeDismissed ? (
+        <div role="status" className="action-row">
+          {t('本地离线文件不可用，已自动切换在线源')}
+          <button className="chip" onClick={() => setNoticeDismissed(true)}>{t('关闭')}</button>
+        </div>
+      ) : null}
       {saveError ? (
         <StatusMessage tone="danger" title={t('进度尚未保存')}>
           {saveError}
@@ -1242,14 +1275,18 @@ export function ReaderPage({
             <ControlledWebPlayer key={reader.webPlayer.playerId} player={reader.webPlayer} onRetry={() => setAttempt((value) => value + 1)} />
           ) : reader?.mediaKind === 'novel' ? (
             <NovelReader reader={reader} initialOffset={reader.textOffset ?? 0} onOffsetChange={persistText} />
-          ) : reader?.blocks ? (
+          ) : reader?.blocks || reader?.offlineContent?.blocks ? (
             <ArticleContent
+              visible={active}
+              onFailure={fallback}
               reader={reader}
               initialPage={initialPage}
               onPageChange={savePage}
               navigate={navigate}
               showBlocked={showBlocked}
             />
+          ) : reader?.offlineContent ? (
+            <OfflineReader key={progressKey} content={reader.offlineContent} active={active} requestedPage={requestedPage} onFailure={fallback} />
           ) : reader ? (
             <ReaderContent
               key={chapterIdentityKey({ source, workId, chapterId })}
@@ -1299,7 +1336,7 @@ export function ReaderPage({
             />
           ) : null}
         </section>
-        {reader && !reader.webPlayer && ['video', 'voice'].includes(reader.mediaKind) && !embedded ? (
+        {reader && !reader.webPlayer && (['video', 'voice'].includes(reader.mediaKind) || (reader.offlineContent && reader.mediaKind === 'comic')) && !embedded ? (
           <ReaderNavigation source={source} workId={workId} chapterId={chapterId} />
         ) : null}
         {reader?.category === 'live' ? (

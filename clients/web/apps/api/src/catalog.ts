@@ -305,13 +305,18 @@ export class SourceCatalog {
     if (!preserveReadCursors) { this.cursors.clear(); this.catalogCursors.clear(); }
     await Promise.all(closing);
   }
-  async reader(source: string, workId: string, chapterId: string, sessionId: string, signal?: AbortSignal) {
+  async reader(source: string, workId: string, chapterId: string, sessionId: string, signal?: AbortSignal, preferOffline = false) {
     if(!this.db.db.prepare('SELECT 1 FROM works WHERE source=? AND work_id=?').get(source,workId)||!this.db.db.prepare('SELECT 1 FROM chapters WHERE source=? AND work_id=? AND chapter_id=?').get(source,workId,chapterId))await this.detail(source,workId,signal);
-    const work = this.work(source,workId); const manifest = this.manifest(source); const identity = {id:workId,chapterId,episodeId:chapterId}; const resourceKey = `chapter:${chapterIdentityKey({source,workId,chapterId})}`;
+    const work = this.work(source,workId); const identity = {id:workId,chapterId,episodeId:chapterId}; const resourceKey = `chapter:${chapterIdentityKey({source,workId,chapterId})}`;
     const chapter = this.db.db.prepare('SELECT * FROM chapters WHERE source=? AND work_id=? AND chapter_id=?').get(source,workId,chapterId); if (!chapter) throw fail('NOT_FOUND',404);
     const completedDownload = this.db.db.prepare("SELECT task_id FROM download_tasks WHERE source=? AND work_id=? AND chapter_id=? AND status='completed' ORDER BY updated_at DESC LIMIT 1").get(source,workId,chapterId) as Row | undefined;
     const partialDownload = !completedDownload ? this.db.db.prepare("SELECT task_id FROM download_tasks WHERE source=? AND work_id=? AND chapter_id=? AND status IN ('running','paused','queued') AND completed_count>0 ORDER BY updated_at DESC LIMIT 1").get(source,workId,chapterId) as Row | undefined : undefined;
     const base = {source,workId,chapterId,title:chapter.title,workTitle:work.title,category:work.category,mediaKind:chapter.node_type==='video'?'video':chapter.node_type==='audio'?'voice':!chapter.node_type&&work.mediaKind==='voice'&&work.voiceMediaForm==='videoOnly'?'video':work.mediaKind,version:chapter.version,pageProgress:chapter.page_progress,videoPosition:chapter.video_position,duration:chapter.duration,textOffset:chapter.text_offset??0,...(completedDownload?{offlineTaskId:String(completedDownload.task_id)}:{}),...(partialDownload?{partialOfflineTaskId:String(partialDownload.task_id)}:{})};
+    // The browser reads the existing authenticated offline endpoint before requesting any upstream resources.
+    if (preferOffline && completedDownload && work.category !== 'live') {
+      return {...base, offlineCandidate: true};
+    }
+    const manifest = this.manifest(source);
     if (manifest.metadataOnly) throw fail('UNSUPPORTED',422);
     if(chapter.node_type==='other')throw fail('UNSUPPORTED',422);
     if(chapter.node_type&&['image','script','subtitle'].includes(String(chapter.node_type))){const resource=object(await this.invoke(source,'voiceResource',{id:workId,nodeId:chapterId,chapterId},signal));const url=text(resource.url,'resource.url',8192);if(chapter.node_type==='image')return {...base,mediaKind:'comic',pages:[{index:0,mediaAuthorization:this.authorization(source,resourceKey,url,sessionId,undefined,undefined,true)}]};if(!this.host.fetchResource)throw fail('UNSUPPORTED',422);const response=await this.host.fetchResource(source,url,{signal});if(!response.ok)throw fail('NETWORK');const reader=response.body?.getReader();const chunks:Uint8Array[]=[];let size=0;try{if(reader)for(;;){const next=await reader.read();if(next.done)break;size+=next.value.length;if(size>2_000_000)throw fail('PARSE');chunks.push(next.value);}}finally{await reader?.cancel().catch(()=>{});}return {...base,mediaKind:'article',content:Buffer.concat(chunks).toString('utf8')};}

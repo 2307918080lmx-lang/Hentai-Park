@@ -2135,5 +2135,7 @@
   "正在缓冲…": "Cargando…",
   "范围筛选": "Filtro de alcance",
   "静音": "Silenciar",
-  "取消静音": "Activar sonido"
+  "取消静音": "Activar sonido",
+  "本地离线": "Sin conexión",
+  "本地离线文件不可用，已自动切换在线源": "Los archivos sin conexión no están disponibles; se cambió automáticamente a la fuente en línea"
 }

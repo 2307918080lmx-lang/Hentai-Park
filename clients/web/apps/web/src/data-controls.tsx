@@ -1,7 +1,7 @@
 import { uuid } from './uuid.js';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { confirmAction } from '@hentai-park/design-system';
-import { api, ApiError, historyScopeKey, request, type DownloadTask, type HistoryEntry, type ImageTransform } from './api.js';
+import { api, ApiError, historyScopeKey, request, type DownloadTask, type HistoryEntry, type LocalPage, type OfflineContent } from './api.js';
 import {sharedStateStore, useMediaLifecycle, type ProgressState} from './native.js';
 import { CategoryCatalog } from './app/app-context.js';
 import { FilePicker } from './file-picker.js';
@@ -14,26 +14,6 @@ import { usePreferences } from './preferences.js';
 import { openSubscription } from './subscription-navigation.js';
 
 type Row = Record<string, unknown>;
-type LocalPage = { index: number; url: string; transform?: ImageTransform };
-type OfflineContent = {
-  source: string;
-  workId: string;
-  chapterId: string;
-  mediaKind: string;
-  pageProgress?: number;
-  videoPosition?: number;
-  version?: number;
-  totalCount?: number;
-  incomplete?: boolean;
-  previewOnly?: boolean;
-  blocks?: Array<{ type: 'text' | 'image' | 'video'; text?: string; url?: string }>;
-  pages: LocalPage[];
-  mediaUrl?: string;
-  volumes?: Array<{ volume: number; url: string }>;
-  paragraphs?: string[];
-  files: Array<{ id: number; url: string; kind: string }>;
-};
-
 const key = () => uuid();
 const changed = () => window.dispatchEvent(new Event('hp:invalidate'));
 const message = (reason: unknown) => (reason instanceof Error ? reason.message : t('操作未完成，请重试。'));
@@ -76,7 +56,7 @@ function Notice({ error, notice }: { error?: string; notice?: string }) {
   return error ? <p role="alert">{error}</p> : notice ? <p role="status">{notice}</p> : null;
 }
 
-function LocalImage({ page, cropMargins = false, onImageState, onUserRetry }: { page: LocalPage; cropMargins?: boolean;
+export function LocalImage({ page, onFailure, cropMargins = false, onImageState, onUserRetry }: { page: LocalPage; onFailure?: () => void; cropMargins?: boolean;
   onUserRetry?: (page: LocalPage) => void;
   onImageState?: (page: LocalPage, image: HTMLImageElement, ready: boolean) => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -84,10 +64,11 @@ function LocalImage({ page, cropMargins = false, onImageState, onUserRetry }: { 
   const [canvasReady, setCanvasReady] = useState(false);
   const [error, setError] = useState('');
   const needsCanvas = Boolean(page.transform || cropMargins);
+  useEffect(() => { if (error) onFailure?.(); }, [error, onFailure]);
 
   return (
     <div className="authorized-image">
-      {error ? (
+      {error && !onFailure ? (
         <p role="alert">
           {error}
           <button
@@ -151,11 +132,13 @@ function LocalImage({ page, cropMargins = false, onImageState, onUserRetry }: { 
 }
 
 type OfflineProgress = {page?:number;pageCount?:number;position?:number;duration?:number};
-type MediaSave = {position?:number; onProgress?: (state:ProgressState) => void};
-function OfflineMedia({ url, audio, position, onProgress }: { url: string; audio: boolean } & MediaSave) {
+type MediaSave = {onFailure?: () => void; active?: boolean; position?:number; onProgress?: (state:ProgressState) => void};
+export function OfflineMedia({ url, audio, position, onProgress, onFailure, active = true }: { url: string; audio: boolean } & MediaSave) {
   const [media,setMedia] = useState<HTMLMediaElement | null>(null);
   const [error, setError] = useState('');
   useMediaLifecycle(media,url,onProgress);
+  useEffect(() => { if (error) onFailure?.(); }, [error, onFailure]);
+  useEffect(() => { if (!active) media?.pause(); }, [active, media]);
   const resume = useRef(position);
   useEffect(() => {
     let live = true;
@@ -167,6 +150,10 @@ function OfflineMedia({ url, audio, position, onProgress }: { url: string; audio
       }
     };
     if (media) {
+      const failed = () => {
+        if (live && media.error && media.error.code !== MediaError.MEDIA_ERR_ABORTED) setError(t('本地媒体文件不可用'));
+      };
+      media.addEventListener('error', failed, { signal: controller.signal });
       media.addEventListener('loadedmetadata',restore,{once:true});
       if (/\.m3u8(?:$|\?)/i.test(url)) {
         void import('./hls.js')
@@ -229,7 +216,7 @@ function OfflineMedia({ url, audio, position, onProgress }: { url: string; audio
   );
 }
 
-function OfflinePlayback({ content,position,onProgress }: { content: OfflineContent } & MediaSave) {
+function OfflinePlayback({ content,position,onProgress,onFailure,active }: { content: OfflineContent } & MediaSave) {
   const [volume, setVolume] = useState(0);
   const volumes = content.volumes ?? [];
   const url = volumes[volume]?.url ?? content.mediaUrl;
@@ -247,7 +234,7 @@ function OfflinePlayback({ content,position,onProgress }: { content: OfflineCont
           </select>
         </label>
       ) : null}
-      {url ? <OfflineMedia key={url} url={url} audio={content.mediaKind === 'voice'}
+      {url ? <OfflineMedia key={url} onFailure={onFailure} active={active} url={url} audio={content.mediaKind === 'voice'}
         position={volumes.length > 1 ? undefined : position} onProgress={volumes.length > 1 ? undefined : onProgress} /> : null}
     </>
   );
@@ -292,13 +279,17 @@ export function OfflinePage({ taskId }: { taskId: string }) {
   );
 }
 
-function OfflineReader({content}: {content: OfflineContent}) {
+export function OfflineReader({content, onFailure, active = true, requestedPage = 0}: {
+  content: OfflineContent; onFailure?: () => void; active?: boolean; requestedPage?: number;
+}) {
   const prefs = usePreferences();
   const privateMode = prefs.ready ? prefs.settings.incognito === true : undefined;
   const privacy = useRef(privateMode);
   privacy.current = privateMode;
   const privacyGeneration = useRef(0);
-  const initial = useRef(content).current;
+  const initial = useRef(requestedPage > 0 && content.pages.length
+    ? { ...content, pageProgress: content.pages[Math.min(requestedPage, content.pages.length) - 1]!.index }
+    : content).current;
   const version = useRef(initial.version);
   const queue = useRef(Promise.resolve());
   const lastPage = useRef(initial.pageProgress);
@@ -430,16 +421,16 @@ function OfflineReader({content}: {content: OfflineContent}) {
                     {block.text}
                   </p>
                 ) : block.type === 'image' ? (
-                  <LocalImage key={index} page={{ index, url: block.url! }} />
+                  <LocalImage onFailure={onFailure} key={index} page={{ index, url: block.url }} />
                 ) : (
                   <div className="article-video-block" key={index}>
-                    <OfflineMedia url={block.url!} audio={false} />
+                    <OfflineMedia active={active} onFailure={onFailure} url={block.url} audio={false} />
                   </div>
                 ),
               )}
             </article>
           ) : null}
-          {content.mediaUrl ? <OfflinePlayback content={content} position={initial.videoPosition} onProgress={mediaProgress} /> : null}
+          {content.mediaUrl ? <OfflinePlayback active={active} onFailure={onFailure} content={content} position={initial.videoPosition} onProgress={mediaProgress} /> : null}
           {content.paragraphs ? (
             <article className="chapter-text" style={{ maxWidth: '70ch', marginInline: 'auto' }}>
               {content.paragraphs.map((paragraph, index) => (
@@ -464,7 +455,7 @@ function OfflineReader({content}: {content: OfflineContent}) {
                   saveDecodedPage();
                 }}
                 renderPage={(index, _active, cropMargins) => (
-                  <LocalImage key={content.pages[index]!.url} page={content.pages[index]!} cropMargins={cropMargins} onImageState={imageState} onUserRetry={userRetry} />
+                  <LocalImage onFailure={onFailure} key={content.pages[index]!.url + String(cropMargins)} page={content.pages[index]!} cropMargins={cropMargins} onImageState={imageState} onUserRetry={userRetry} />
                 )}
               />
             </div>

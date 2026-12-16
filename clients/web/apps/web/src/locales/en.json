@@ -2135,5 +2135,7 @@
   "正在缓冲…": "Buffering…",
   "范围筛选": "Scope filter",
   "静音": "Mute",
-  "取消静音": "Unmute"
+  "取消静音": "Unmute",
+  "本地离线": "Offline",
+  "本地离线文件不可用，已自动切换在线源": "Local offline files are unavailable; switched to online source automatically"
 }

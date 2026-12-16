@@ -8,11 +8,9 @@ import { useBackDismissable } from '../native.js';
 
 export type LightboxMediaItem = {
   id: string;
-  type: 'image' | 'video';
-  authorization: MediaTokenRequest;
   format?: string;
   caption?: string;
-};
+} & ({ type: 'image' | 'video'; authorization: MediaTokenRequest } | { type: 'image'; url: string });
 
 function LightboxVideo({ authorization, format }: { authorization: MediaTokenRequest; format?: string }) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -254,7 +252,9 @@ export function MediaLightboxModal({
               : undefined
           }
         >
-          {current.type === 'image' ? (
+          {'url' in current ? (
+            <img key={current.id} src={current.url} alt={current.caption ?? title ?? t('图片预览')} />
+          ) : current.type === 'image' ? (
             <CoverImage
               key={current.id}
               authorization={current.authorization}

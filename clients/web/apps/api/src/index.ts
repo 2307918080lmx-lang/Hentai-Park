@@ -477,7 +477,23 @@ export function buildApp(db = new AppDatabase(), media = new MediaProxy(), optio
             return {items,requestId:request.id};
           });
         });
-        const reader = async (request: FastifyRequest) => {const params=request.params as Query;const source=sourceKey(params.source);const workId=stringValue(params.workId,'workId',512);const chapterId=stringValue(params.chapterId,'chapterId',512);if(!catalog)throw unavailable('source host unavailable');if(!db.db.prepare('SELECT 1 FROM works WHERE source=? AND work_id=?').get(source,workId))await catalog.detail(source,workId,signal(request));if(isBlocked(catalog.work(source,workId))&&queryObject(request).showBlocked!=='true')throw new HttpError(403,'BLOCKED','Content blocked','validation');return {...await catalog.reader(source,workId,chapterId,sessions.id(request),signal(request)),liveChatAvailable:catalog.manifest(source).capabilities?.liveChat===true,requestId:request.id};};
+        const reader = async (request: FastifyRequest) => {
+          const params = request.params as Query;
+          const source = sourceKey(params.source);
+          const workId = stringValue(params.workId, 'workId', 512);
+          const chapterId = stringValue(params.chapterId, 'chapterId', 512);
+          const query = queryObject(request);
+          if (!catalog) throw unavailable('source host unavailable');
+          if (!db.db.prepare('SELECT 1 FROM works WHERE source=? AND work_id=?').get(source, workId)) {
+            await catalog.detail(source, workId, signal(request));
+          }
+          if (isBlocked(catalog.work(source, workId)) && query.showBlocked !== 'true') {
+            throw new HttpError(403, 'BLOCKED', 'Content blocked', 'validation');
+          }
+          const result = await catalog.reader(source, workId, chapterId, sessions.id(request), signal(request), query.preferOffline === 'true');
+          const liveChatAvailable = !('offlineCandidate' in result) && catalog.manifest(source).capabilities?.liveChat === true;
+          return {...result, liveChatAvailable, requestId: request.id};
+        };
         router.get('/articles/:source/:workId/media/:mediaId',async request=>{if(!catalog)throw unavailable('source host unavailable');const p=request.params as Query;const source=sourceKey(p.source),workId=stringValue(p.workId,'workId',512);await catalog.detail(source,workId,signal(request));if(isBlocked(catalog.work(source,workId))&&queryObject(request).showBlocked!=='true')throw new HttpError(403,'BLOCKED','Content blocked','validation');return {...await catalog.articleMedia(source,workId,stringValue(p.mediaId,'mediaId',512),sessions.id(request),signal(request)),requestId:request.id};});
         router.get('/reader/:source/:workId/:chapterId', reader); 
         router.get('/library/similar-favorite', async request => {

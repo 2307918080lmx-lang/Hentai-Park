@@ -632,12 +632,18 @@ public static class DiscoverAndSearchViews
             catch (Exception) when (request.IsCancellationRequested) { }
             catch (SourceError se)
             {
-                var translated = L.TranslatePlugin(rec.Manifest.I18n, se.RawMessage, se.Params);
-                ShowFailure(translated, se.Verification != null ? rec.Manifest.Name : rec.Manifest.VpnHint ? "VPN / Proxy" : se.Code, se);
+                var message = se.Verification != null ? L.Tr("站点验证暂未完成") : (se.Code, se.Status) switch
+                {
+                    ("HTTP", 401) => L.Tr("这个站点需要登录后才能浏览"),
+                    ("HTTP", 403) => L.Tr("访问受限，请在原站检查权限"),
+                    ("HTTP", 404) => L.Tr("内容不存在或已被删除"),
+                    _ => L.TranslatePlugin(rec.Manifest.I18n, se.RawMessage, se.Params),
+                };
+                ShowFailure(message, rec.Manifest.Name, se);
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                ShowFailure(ex.Message, rec.Manifest.Name);
+                ShowFailure(L.Tr("站点加载失败，请重试"), rec.Manifest.Name);
             }
             finally
             {

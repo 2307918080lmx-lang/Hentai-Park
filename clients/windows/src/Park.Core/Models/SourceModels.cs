@@ -38,7 +38,9 @@ public sealed class SourceError : Exception
 
         var code = element.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString()! : "PARSE";
         var msg = element.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString()! : code;
-        int? status = element.TryGetProperty("status", out var s) && s.TryGetInt32(out var sv) ? sv : null;
+        int? status = element.TryGetProperty("status", out var s)
+            && s.ValueKind == JsonValueKind.Number && s.TryGetInt32(out var sv)
+            && sv is >= 100 and <= 599 ? sv : null;
         var url = element.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null;
 
         var prms = new Dictionary<string, string>(StringComparer.Ordinal);

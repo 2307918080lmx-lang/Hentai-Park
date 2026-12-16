@@ -60,6 +60,8 @@ internal fun sourceMessage(e: Exception) = when (e) {
     is SourceFailure.ConfirmationRequired -> "站点需要在浏览器中确认后访问"
     is SourceFailure.FirewallBlocked -> "站点拒绝了当前网络的访问，请更换网络或代理后重试"
     is SourceFailure.AccessDenied -> "访问受限，请在原站检查权限"
+    is SourceFailure.NotFound -> "内容不存在或已被删除"
+    is SourceFailure.Unsupported -> "不支持此操作"
     is SourceFailure.Timeout, is SourceFailure.ReceiveTimeout -> "请求超时"
     is SourceFailure.Network, is SourceFailure.Connection -> "网络连接失败"
     is SourceFailure.Dns -> "无法解析站点域名"

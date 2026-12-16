@@ -228,9 +228,11 @@ pub(super) fn checked(value: Value) -> Result<Value> {
             {
                 SourceFailure::FirewallBlocked
             }
-            Some("BLOCKED" | "HTTP") if value["error"]["status"] == 403 => {
-                SourceFailure::AccessDenied
-            }
+            Some("BLOCKED") => SourceFailure::AccessDenied,
+            Some("HTTP") if value["error"]["status"] == 403 => SourceFailure::AccessDenied,
+            Some("HTTP") if value["error"]["status"] == 401 => SourceFailure::LoginRequired,
+            Some("HTTP") if value["error"]["status"] == 404 => SourceFailure::NotFound,
+            Some("NOT_FOUND") => SourceFailure::NotFound,
             Some("TIMEOUT") => SourceFailure::Timeout,
             Some("LIMIT") => SourceFailure::Limit,
             Some("NETWORK") if value["error"]["diagnostics"]["reason"] == "DNS" => {
@@ -663,5 +665,48 @@ impl SourceService {
             }
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod request_failure_tests {
+    use super::*;
+
+    fn response(code: &str, status: Option<u16>) -> Result<Value> {
+        checked(json!({"ok": false, "error": {"code": code, "status": status}}))
+    }
+
+    #[test]
+    fn ordinary_http_failures_are_not_confirmation_requests() {
+        assert!(matches!(
+            response("HTTP", Some(401)),
+            Err(SourceFailure::LoginRequired)
+        ));
+        assert!(matches!(
+            response("HTTP", Some(403)),
+            Err(SourceFailure::AccessDenied)
+        ));
+        assert!(matches!(
+            response("BLOCKED", Some(403)),
+            Err(SourceFailure::AccessDenied)
+        ));
+        // Some plugins report a known denial without duplicating the HTTP code.
+        assert!(matches!(
+            response("BLOCKED", None),
+            Err(SourceFailure::AccessDenied)
+        ));
+        assert!(matches!(
+            response("HTTP", Some(404)),
+            Err(SourceFailure::NotFound)
+        ));
+        assert!(matches!(
+            response("NOT_FOUND", None),
+            Err(SourceFailure::NotFound)
+        ));
+        assert!(matches!(response("PARSE", None), Err(SourceFailure::Parse)));
+        assert!(matches!(
+            response("HTTP", None),
+            Err(SourceFailure::Unavailable)
+        ));
     }
 }

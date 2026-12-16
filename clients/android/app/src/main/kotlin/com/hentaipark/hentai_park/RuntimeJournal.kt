@@ -37,7 +37,7 @@ internal object RuntimeJournal {
     }
 
     // 只允许固定分类，日志写入和读回都不接收异常文本、URL 或搜索词。
-    enum class Code { NETWORK, TIMEOUT, BLOCKED, PARSE, CONFIG, AUTH, UNSUPPORTED, CONFIRM_REQUIRED, UNKNOWN, LIMIT }
+    enum class Code { NETWORK, TIMEOUT, BLOCKED, PARSE, CONFIG, AUTH, UNSUPPORTED, CONFIRM_REQUIRED, UNKNOWN, LIMIT, NOT_FOUND }
     enum class Reason { CONNECTION, RECEIVE_TIMEOUT, FIREWALL_BLOCKED, DNS }
 
     fun sourceFailure(event: Event, error: Exception) {
@@ -53,6 +53,7 @@ internal object RuntimeJournal {
             is uniffi.park_ffi.SourceFailure.LoginRequired -> Code.AUTH
             is uniffi.park_ffi.SourceFailure.ConfirmationRequired -> Code.CONFIRM_REQUIRED
             is uniffi.park_ffi.SourceFailure.Unsupported -> Code.UNSUPPORTED
+            is uniffi.park_ffi.SourceFailure.NotFound -> Code.NOT_FOUND
             else -> Code.UNKNOWN
         }
         val reason = when (error) {

@@ -295,7 +295,7 @@ pub fn record(error: &SourceFailure) {
         Configuration => "CONFIG",
         ConfirmationRequired => "CONFIRM_REQUIRED",
         Parse => "PARSE",
-        Storage | Limit | Unavailable => "UNKNOWN",
+        Storage | Limit | Unavailable | NotFound => "UNKNOWN",
     };
     entry(json!({"event":"source","code":code}));
 }

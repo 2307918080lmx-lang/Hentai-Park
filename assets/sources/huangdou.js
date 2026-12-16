@@ -9,10 +9,12 @@ Park.register({
     "ru": {"高分推荐": "С высоким рейтингом", "黄豆短剧": "Короткие сериалы Huangdou"},
     "ar": {"高分推荐": "الأعلى تقييمًا", "黄豆短剧": "مسلسلات Huangdou القصيرة"},
   },
-  key: 'huangdou', name: '黄豆短剧', version: '0.0.13', minAppVersion: '0.13.6',
+  key: 'huangdou', name: '黄豆短剧', version: '0.0.14', minAppVersion: '0.13.6',
   type: 'video', category: 'aiDrama', color: '#FFC857',
   description: 'AI短剧与漫剧，支持分类、排行、搜索和分集播放',
-  homepage: 'https://aihuangdou.com', domains: ['aihuangdou.com'], language: 'zh',
+  homepage: 'https://aihuangdou.com',
+  domains: ['aihuangdou.com', 'sezbfidww.cc', 'hdgssoxkt.cc', 'fqbsvqpl.cc', 'mcdkghtu.cc', 'mtgmgdcw.cc', 'huangdougw.com', 'huangtaod.com'],
+  language: 'zh',
   linkPatterns: ['aihuangdou\\.com/(?:drama|video)/(\\d+)(?:/|[?#]|$)'],
   idPattern: '^([1-9]\\d*)$',
   imageHeaders: { Referer: 'https://aihuangdou.com/' },
@@ -43,7 +45,30 @@ Park.register({
     ] },
   ],
   searchHint: '搜索作品名、标签或作者',
-  BASE: 'https://aihuangdou.com', COVER_ASPECT: 360 / 640,
+  COVER_ASPECT: 360 / 640,
+  mirrorOrigins: [
+    'https://a0de7.sezbfidww.cc', 'https://drby.sezbfidww.cc', 'https://grnqo.sezbfidww.cc',
+    'https://thu.fqbsvqpl.cc', 'https://pku.mcdkghtu.cc', 'https://fdu.mtgmgdcw.cc',
+    'https://aihuangdou.com',
+  ],
+  _resolver: null,
+  _ensureResolver() {
+    if (!this._resolver) {
+      const origins = this.mirrorOrigins;
+      this._resolver = Park.createDomainResolver({
+        initialOrigin: origins[0],
+        accept: origin => origins.includes(origin),
+        async discover() { return origins; },
+        verify(body) {
+          if (typeof body !== 'string' || body.length > 2 * 1024 * 1024) return false;
+          const doc = Park.html.parse(body);
+          return !!doc.querySelector('.drama-card, .hero-card');
+        },
+      });
+    }
+    return this._resolver;
+  },
+  get BASE() { return this._ensureResolver().current(this); },
 
   absolute(value) {
     if (typeof value !== 'string' || !value) return '';
@@ -61,8 +86,9 @@ Park.register({
     return img ? this.absolute(img.getAttribute('data-src') || img.getAttribute('src')) : '';
   },
   async document(path, params) {
-    const res = await this.http.get(this.BASE + path, {
-      params, headers: { Referer: this.BASE + '/', 'Cache-Control': 'no-cache' },
+    const {response: res} = await this._ensureResolver().request(this, path, {
+      method: 'GET', params, timeout: 20000,
+      headers: { Referer: this._ensureResolver().current(this) + '/', 'Cache-Control': 'no-cache' },
     });
     if (res.status === 401) throw Park.error('LOGIN_REQUIRED', 'AI短剧需要登录后访问');
     if (res.status === 403) throw Park.error('BLOCKED', '访问受限');

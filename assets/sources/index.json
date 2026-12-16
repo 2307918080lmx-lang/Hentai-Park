@@ -536,7 +536,7 @@
     {
       "key": "huangdou",
       "name": "黄豆短剧",
-      "version": "0.0.13",
+      "version": "0.0.14",
       "type": "video",
       "category": "aiDrama",
       "file": "huangdou.js",
@@ -546,7 +546,7 @@
     {
       "key": "drama91",
       "name": "91短剧",
-      "version": "0.0.13",
+      "version": "0.0.14",
       "type": "video",
       "category": "aiDrama",
       "file": "drama91.js",
@@ -556,7 +556,7 @@
     {
       "key": "huangguo",
       "name": "黄果短剧",
-      "version": "0.0.16",
+      "version": "0.0.17",
       "type": "video",
       "category": "aiDrama",
       "file": "huangguo.js",

@@ -120,9 +120,9 @@ function LocalImage({ page, cropMargins = false, onImageState, onUserRetry }: { 
         src={page.url}
         crossOrigin={needsCanvas ? 'use-credentials' : undefined}
         alt={needsCanvas && canvasReady ? '' : t('离线漫画第') + (page.index + 1) + t('页')}
-        hidden={Boolean(page.transform || (cropMargins && canvasReady))}
+        hidden={needsCanvas && canvasReady}
         loading="lazy"
-        style={{ maxWidth: '100%', height: 'auto' }}
+        style={{ maxWidth: '100%', height: 'auto', visibility: page.transform && !canvasReady ? 'hidden' : undefined }}
         onLoad={async (event) => {
           const image = event.currentTarget;
           try {

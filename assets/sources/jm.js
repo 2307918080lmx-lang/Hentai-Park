@@ -19,7 +19,7 @@ Park.register({
   },
   key: 'jm',
   name: '禁漫天堂',
-  version: '0.0.19', minAppVersion: '0.9.2',
+  version: '0.0.20', minAppVersion: '0.9.2',
   type: 'comic',
   category: 'doujin',
   color: '#F7841E',
@@ -550,13 +550,17 @@ Park.register({
     return `${this.imageHost}/media/albums/${id}_3x4.jpg`;
   },
 
+  cleanText(value) {
+    return String(value || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  },
+
   toItem(e) {
-    const cat = (e.category && e.category.title) || '';
-    const sub = (e.category_sub && e.category_sub.title) || '';
+    const cat = this.cleanText((e.category && e.category.title) || '');
+    const sub = this.cleanText((e.category_sub && e.category_sub.title) || '');
     return {
       id: String(e.id),
-      title: e.name || `JM${e.id}`,
-      subtitle: e.author || '',
+      title: this.cleanText(e.name) || `JM${e.id}`,
+      subtitle: this.cleanText(Array.isArray(e.author) ? e.author.join(', ') : e.author),
       cover: this.cover(e.id),
       coverAspect: 0.75,
       category: sub && sub !== cat ? `${cat}·${sub}` : cat,
@@ -610,8 +614,8 @@ Park.register({
     const extra = kind === 'cosplay' ? '角色扮演' : kind === '3D' ? '3D' : kind === 'library' ? '禁漫书库' : '';
     if (extra && !tags.includes(extra)) tags.unshift(extra);
     if (!tags.length) return this.filter('0', sort, page);
-    if (tags.length === 1 && kind === 'latest') return this.filter(tags[0], sort, page);
-    if (tags.length === 1 && !extra) return this.filter(tags[0], sort, page);
+    // /categories/filter 的 c 只认站点分类，标签名会被忽略并退回全部最新。
+    // 单选和多选都走 +标签 搜索，结果才会按作品标签收窄。
     const data = await this.api('/search', {
       search_query: tags.map((name) => '+' + name).join(' '),
       page,
@@ -738,7 +742,7 @@ Park.register({
         : null;
     return {
       id: aid,
-      title: d.name,
+      title: this.cleanText(d.name) || `JM${aid}`,
       subtitle: `JM${aid}`,
       cover: this.cover(aid),
       url: `https://18comic.vip/album/${aid}/`,

@@ -490,6 +490,8 @@ internal sealed class IsolatedSourceRuntime : IAsyncDisposable
 
         _controller = await _env.CreateCoreWebView2ControllerAsync(hostHwnd, opts);
         _controller.IsVisible = false;
+        // 隐藏的控制器窗口仍保留默认尺寸，主窗口调整大小后可能位于内容区之上并吞掉鼠标输入（#116）。
+        _controller.Bounds = System.Drawing.Rectangle.Empty;
         _webView = _controller.CoreWebView2;
         if (!_webView.Profile.IsInPrivateModeEnabled ||
             !string.Equals(_webView.Profile.ProfileName, opts.ProfileName, StringComparison.OrdinalIgnoreCase))

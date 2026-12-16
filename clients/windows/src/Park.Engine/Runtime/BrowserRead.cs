@@ -60,6 +60,7 @@ internal static class BrowserRead
             options.IsInPrivateModeEnabled = true;
             controller = await env.CreateCoreWebView2ControllerAsync(parent, options);
             controller.IsVisible = false;
+            controller.Bounds = System.Drawing.Rectangle.Empty;
             token.ThrowIfCancellationRequested();
             var web = controller.CoreWebView2;
             if (!web.Profile.IsInPrivateModeEnabled || web.Profile.ProfileName != options.ProfileName)

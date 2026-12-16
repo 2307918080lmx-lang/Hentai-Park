@@ -264,6 +264,7 @@ GitHub Release 正文就是应用内更新对话框的内容，由各平台更�
 
 - `release.yml` 在 `codex/release-*` 候选分支推送后构建全平台。可以在默认分支手动选择 `build`。候选运行生成 Android 三个 ABI 的正式签名 APK、Apple IPA 与通用 macOS ZIP、Windows 两种架构的安装程序与便携包、Linux amd64 的 deb 和摘要，并检查 Web 双架构镜像构建。
 - 将通过验收的同一提交放到默认分支并创建版本标签，再在标签上执行 `publish`。填写构建运行号和三个已验 APK 摘要。流程核对提交、工件、包名、版本码、ABI 和证书，用两个原生架构的运行器构建并合并 Web 镜像，随后把原工件附到同一 GitHub Release。发布工作流也可在默认分支运行，此时填写已签收的标签以定位原工件。
+- 发布体验版时，在 `publish` 阶段勾选 `prerelease`。新建的 GitHub Release 会标记为 Pre-release，Web 镜像只推送版本号和提交标签，保留稳定版的 `latest`。
 - `pubspec.yaml` 保存原生应用版本和构建号，`clients/web/package.json` 保存 Web 版本。联合发布时，两处版本必须与 `vX.Y.Z` 标签一致。发布说明写在 `docs/RELEASE_NOTES.md`。
 
 | 设置 | 用途 |

@@ -5,6 +5,9 @@ on:
       publish:
         type: boolean
         required: true
+      prerelease:
+        type: boolean
+        default: false
       source_tag:
         type: string
         default: ''
@@ -37,6 +40,7 @@ jobs:
         env:
           DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
           PUBLISH_IMAGE: ${{ inputs.publish }}
+          PRERELEASE: ${{ inputs.prerelease }}
           SOURCE_TAG: ${{ inputs.source_tag }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |

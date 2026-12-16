@@ -8,6 +8,10 @@ on:
         type: choice
         options: [build, publish]
         required: true
+      prerelease:
+        description: 发布为 GitHub 体验版，保留 Docker latest 标签
+        type: boolean
+        default: false
       release_tag:
         description: 已签收的标签（从默认分支执行发布时填写）
         type: string
@@ -148,6 +152,7 @@ jobs:
     uses: ./.github/workflows/web-docker.yml
     with:
       publish: true
+      prerelease: ${{ inputs.prerelease }}
       source_tag: ${{ needs.verify.outputs.tag }}
     secrets: inherit
   publish:
@@ -159,6 +164,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+      PRERELEASE: ${{ inputs.prerelease }}
     steps:
       - uses: actions/download-artifact@v4
         with: {name: verified-distribution, path: test}
@@ -167,5 +173,7 @@ jobs:
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" test/release/* --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$RELEASE_TAG" test/release/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "HentaiPark $RELEASE_TAG" --notes-file test/release-notes.md
+            flags=()
+            if [[ "$PRERELEASE" == true ]]; then flags+=(--prerelease --latest=false); fi
+            gh release create "$RELEASE_TAG" test/release/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "HentaiPark $RELEASE_TAG" --notes-file test/release-notes.md "${flags[@]}"
           fi

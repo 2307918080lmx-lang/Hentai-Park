@@ -11,6 +11,8 @@ export function MediaSurface({children,settings,audio=false,title,artwork,subtit
  const idle=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),held=useRef(false),targetRef=useRef<number|null>(null);
  const reveal=()=>{setAwake(true);clearTimeout(idle.current);idle.current=setTimeout(()=>setAwake(false),2800);};
  useEffect(()=>{reveal();return()=>clearTimeout(idle.current);},[playing,open]);
+ const tap=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
+ const cancelTap=()=>{clearTimeout(tap.current);tap.current=undefined;};
  const hold=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),previousRate=useRef<number|undefined>(undefined),pointer=useRef<{x:number;y:number}|undefined>(undefined);
  const cancelHold=()=>{clearTimeout(hold.current);hold.current=undefined;pointer.current=undefined;if(media&&previousRate.current!==undefined){media.playbackRate=previousRate.current;previousRate.current=undefined;}setBoost(false);};
  useEffect(()=>{if(open)root.current?.querySelector<HTMLButtonElement>('.media-settings header button')?.focus({preventScroll:true});},[open]);
@@ -22,21 +24,87 @@ export function MediaSurface({children,settings,audio=false,title,artwork,subtit
   const events=['timeupdate','durationchange','loadedmetadata','play','pause','ended','volumechange','emptied'];events.forEach(name=>element.addEventListener(name,update));element.addEventListener('seeked',settled);element.addEventListener('error',failed);update();
   return()=>{events.forEach(name=>element.removeEventListener(name,update));element.removeEventListener('seeked',settled);element.removeEventListener('error',failed);targetRef.current=null;element.controls=true;clearTimeout(hold.current);if(previousRate.current!==undefined)element.playbackRate=previousRate.current;};
  },[media,native]);
- useEffect(()=>{const cancel=()=>cancelHold();window.addEventListener('blur',cancel);document.addEventListener('visibilitychange',cancel);return()=>{window.removeEventListener('blur',cancel);document.removeEventListener('visibilitychange',cancel);};},[media]);
+ useEffect(()=>{const cancel=()=>{cancelTap();cancelHold();};window.addEventListener('blur',cancel);document.addEventListener('visibilitychange',cancel);return()=>{cancel();window.removeEventListener('blur',cancel);document.removeEventListener('visibilitychange',cancel);};},[media]);
  const toggle=()=>{if(!media)return;setError('');if(media.paused)void media.play().catch(()=>setError(t('播放未能开始，请重试。')));else media.pause();};
  const seek=(value:number)=>{if(!media||!Number.isFinite(value)||!duration)return;const next=Math.max(0,Math.min(duration,value));targetRef.current=next;setTarget(next);setPosition(next);media.currentTime=next;};
  const close=()=>{setOpen(false);menuButton.current?.focus();};
+ const video=media instanceof HTMLVideoElement ? media as HTMLVideoElement & {webkitEnterFullscreen?:()=>void} : null;
+ const toggleFullscreen=async()=>{
+  setError('');
+  try {
+   if(document.fullscreenElement) await document.exitFullscreen();
+   else if(document.fullscreenEnabled && root.current) {
+    try { await root.current.requestFullscreen(); }
+    catch (reason) {
+     if (!video?.webkitEnterFullscreen) throw reason;
+     video.webkitEnterFullscreen();
+    }
+   }
+   else video?.webkitEnterFullscreen?.();
+  } catch {
+   setError(t('全屏不可用'));
+  }
+ };
+ const volumeControl=media ? <label className="media-volume">{t('音量')}<input type="range" aria-label={t('音量')} min={0} max={1} step={.05} value={volume} onChange={event=>{media.muted=false;media.volume=Number(event.target.value);}}/></label> : null;
  return <div ref={root} className={'media-surface'+(audio?' media-surface-audio':'')} data-native={native} data-controls-visible={audio||awake||!playing||open||focused} data-portrait={ratio!==undefined&&ratio<1} onPointerMove={reveal} onFocusCapture={event=>{setFocused(event.target.matches(':focus-visible'));reveal();}} onBlurCapture={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node))setFocused(false);}} style={ratio?{'--media-ratio':ratio} as React.CSSProperties:undefined} tabIndex={0} aria-label={t(audio?'音声播放器':'视频播放器')} onKeyDown={event=>{
   reveal();
   if(event.key==='Escape'&&open){event.preventDefault();close();return;}
   if(event.target!==event.currentTarget||open)return;
   if([' ','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)){event.preventDefault();cancelHold();if(event.key===' ')toggle();else if(event.key==='ArrowLeft')seek(position-5);else if(event.key==='ArrowRight')seek(position+5);else if(media){media.muted=false;media.volume=Math.max(0,Math.min(1,media.volume+(event.key==='ArrowUp'?.05:-.05)));}}
  }}>
-  <div className="media-picture" onClick={event=>{if(native||audio||event.target!==media)return;if(held.current){held.current=false;return;}if(event.detail===1){reveal();toggle();}}} onDoubleClick={event=>{if(native||audio||event.target!==media||!duration)return;const rect=(event.currentTarget as HTMLElement).getBoundingClientRect();const delta=event.clientX<rect.left+rect.width*.2?-5:event.clientX>rect.left+rect.width*.8?5:0;if(delta)seek(position+delta);}} onPointerDown={event=>{if(native||audio||open||event.button!==0||event.target!==root.current?.querySelector('video'))return;held.current=false;pointer.current={x:event.clientX,y:event.clientY};event.currentTarget.setPointerCapture(event.pointerId);hold.current=setTimeout(()=>{if(media){held.current=true;previousRate.current=media.playbackRate;media.playbackRate=2;setBoost(true);}},450);}} onPointerMove={event=>{if(pointer.current&&Math.hypot(event.clientX-pointer.current.x,event.clientY-pointer.current.y)>12){held.current=true;cancelHold();}}} onPointerUp={cancelHold} onPointerCancel={cancelHold} onLostPointerCapture={cancelHold}>{children}</div>
+  <div className="media-picture"
+   onClick={event=>{
+    if(native||audio||event.target!==media)return;
+    if(held.current){held.current=false;return;}
+    if(event.detail!==1)return;
+    const showOnly=playing&&!awake&&!focused;
+    reveal();
+    if(showOnly)return;
+    const rect=event.currentTarget.getBoundingClientRect();
+    const edge=event.clientX<rect.left+rect.width*.2||event.clientX>rect.left+rect.width*.8;
+    if(duration&&edge)tap.current=setTimeout(toggle,300);
+    else toggle();
+   }}
+   onDoubleClick={event=>{
+    if(native||audio||event.target!==media||!duration)return;
+    cancelTap();
+    const rect=event.currentTarget.getBoundingClientRect();
+    const delta=event.clientX<rect.left+rect.width*.2?-5:event.clientX>rect.left+rect.width*.8?5:0;
+    if(delta)seek(position+delta);
+   }}
+   onPointerDown={event=>{
+    if(native||audio||open||event.button!==0||!video||event.target!==video)return;
+    cancelTap();
+    held.current=false;
+    pointer.current={x:event.clientX,y:event.clientY};
+    video.setPointerCapture(event.pointerId);
+    hold.current=setTimeout(()=>{
+     held.current=true;
+     previousRate.current=video.playbackRate;
+     video.playbackRate=2;
+     setBoost(true);
+    },450);
+   }} onPointerMove={event=>{if(pointer.current&&Math.hypot(event.clientX-pointer.current.x,event.clientY-pointer.current.y)>12){held.current=true;cancelHold();}}} onPointerUp={cancelHold} onPointerCancel={cancelHold} onLostPointerCapture={cancelHold}>{children}</div>
   {audio?<div className="audio-now-playing"><div className="audio-artwork">{artwork||<svg viewBox="0 0 100 100" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="50" cy="50" r="32"/><circle cx="50" cy="50" r="9"/><path d="M50 18a32 32 0 0 1 32 32M50 29a21 21 0 0 1 21 21"/></svg>}</div><div><strong>{title||t('音声')}</strong>{subtitle?<span>{subtitle}</span>:null}</div></div>:null}
   {boost?<span className="media-boost" role="status">2×</span>:null}
-  {media&&!native?<div className="media-control-layer"><div className="media-progress"><input type="range" aria-label={t('播放位置')} min={0} max={duration||1} step={.1} value={Math.min(target??position,duration||1)} disabled={!duration} onChange={event=>seek(Number(event.target.value))}/><span>{time(target??position)} / {duration?time(duration):t('正在加载')}</span></div><div className="media-actions"><button className="media-play" type="button" onClick={toggle} aria-label={t(playing?'暂停':'播放')}><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{playing?<path d="M6 4h4v16H6zm8 0h4v16h-4z"/>:<path d="M7 3v18l15-9z"/>}</svg></button>{audio?<><button className="media-rewind" type="button" aria-label={t('后退15秒')} onClick={()=>seek(position-15)}><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M5 8a8 8 0 1 1-1 7M5 3v5h5"/></svg><span>15</span></button><button className="media-forward" type="button" aria-label={t('前进15秒')} onClick={()=>seek(position+15)}><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M19 8a8 8 0 1 0 1 7M19 3v5h-5"/></svg><span>15</span></button></>:null}<label className="media-volume">{t('音量')}<input type="range" aria-label={t('音量')} min={0} max={1} step={.05} value={volume} onChange={event=>{media.muted=false;media.volume=Number(event.target.value);}}/></label><button ref={menuButton} type="button" aria-expanded={open} onClick={()=>{cancelHold();setOpen(value=>!value);}}>{t('播放设置')}</button>{!audio&&document.fullscreenEnabled?<button type="button" onClick={()=>{void (document.fullscreenElement?document.exitFullscreen():root.current!.requestFullscreen()).catch(()=>setError(t('全屏不可用')));}}>{t('全屏')}</button>:null}</div></div>:null}
-  <section hidden={!open} className="media-settings" aria-label={t('播放设置')}><header><div><strong>{t('播放设置')}</strong>{title?<p>{title}</p>:null}</div><button type="button" onClick={close}>{t('关闭')}</button></header>{settings||<label>{t('播放速度')}<select defaultValue={media?.playbackRate??1} onChange={event=>{if(media)media.playbackRate=Number(event.target.value);}}>{[.5,1,1.25,1.5,2].map(rate=><option key={rate} value={rate}>{rate}×</option>)}</select></label>}{media?.textTracks.length?<label>{t('字幕')}<select defaultValue="-1" onChange={event=>Array.from(media.textTracks).forEach((track,index)=>{track.mode=index===Number(event.target.value)?'showing':'disabled';})}><option value="-1">{t('关闭')}</option>{Array.from(media.textTracks).map((track,index)=><option key={index} value={index}>{track.label||track.language||String(index+1)}</option>)}</select></label>:null}<button type="button" onClick={()=>{setNative(true);setOpen(false);}}>{t('使用浏览器播放控件')}</button></section>
+  {media&&!native?<div className="media-control-layer"><div className="media-progress"><input type="range" aria-label={t('播放位置')} min={0} max={duration||1} step={.1} value={Math.min(target??position,duration||1)} disabled={!duration} onChange={event=>seek(Number(event.target.value))}/><span>{time(target??position)} / {duration?time(duration):t('正在加载')}</span></div><div className="media-actions"><button className="media-play" type="button" onClick={toggle} aria-label={t(playing?'暂停':'播放')}><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{playing?<path d="M6 4h4v16H6zm8 0h4v16h-4z"/>:<path d="M7 3v18l15-9z"/>}</svg></button>{audio?<><button className="media-rewind" type="button" aria-label={t('后退15秒')} onClick={()=>seek(position-15)}><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M5 8a8 8 0 1 1-1 7M5 3v5h5"/></svg><span>15</span></button><button className="media-forward" type="button" aria-label={t('前进15秒')} onClick={()=>seek(position+15)}><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M19 8a8 8 0 1 0 1 7M19 3v5h-5"/></svg><span>15</span></button></>:null}
+   {volumeControl}
+   <button ref={menuButton} type="button" aria-label={t('播放设置')} aria-expanded={open} onClick={()=>{cancelHold();setOpen(value=>!value);}}>
+    <svg className="media-compact-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+     <path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/>
+    </svg>
+    <span>{t('播放设置')}</span>
+   </button>
+   {!audio&&(document.fullscreenEnabled||video?.webkitEnterFullscreen)?(
+    <button type="button" aria-label={t('全屏')} onClick={toggleFullscreen}>
+     <svg className="media-compact-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/>
+     </svg>
+     <span>{t('全屏')}</span>
+    </button>
+   ):null}
+  </div></div>:null}
+  <section hidden={!open} className="media-settings" aria-label={t('播放设置')}><header><div><strong>{t('播放设置')}</strong>{title?<p>{title}</p>:null}</div><button type="button" onClick={close}>{t('关闭')}</button></header>{!audio && volumeControl}{settings||<label>{t('播放速度')}<select defaultValue={media?.playbackRate??1} onChange={event=>{if(media)media.playbackRate=Number(event.target.value);}}>{[.5,1,1.25,1.5,2].map(rate=><option key={rate} value={rate}>{rate}×</option>)}</select></label>}{media?.textTracks.length?<label>{t('字幕')}<select defaultValue="-1" onChange={event=>Array.from(media.textTracks).forEach((track,index)=>{track.mode=index===Number(event.target.value)?'showing':'disabled';})}><option value="-1">{t('关闭')}</option>{Array.from(media.textTracks).map((track,index)=><option key={index} value={index}>{track.label||track.language||String(index+1)}</option>)}</select></label>:null}<button type="button" onClick={()=>{setNative(true);setOpen(false);}}>{t('使用浏览器播放控件')}</button></section>
   {native?<button className="media-native-return" onClick={()=>setNative(false)}>{t('恢复播放器控件')}</button>:null}
   {error?<p className="media-control-error" role="alert">{error}</p>:null}
  </div>;

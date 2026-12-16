@@ -814,7 +814,7 @@ export function ReaderContent({
 
         <div className="media-caption" hidden={audio}>
           <h1>{reader.workTitle || (audio ? t('音声播放器') : t('视频播放器'))}</h1>
-          <p>{reader.title}</p>
+          {reader.title && reader.title.trim() !== reader.workTitle?.trim() ? <p>{reader.title}</p> : null}
         </div>
 
         {subtitleErrors.length ? (

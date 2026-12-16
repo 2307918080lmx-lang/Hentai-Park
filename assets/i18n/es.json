@@ -1,4 +1,5 @@
 {
+  "失去焦点时隐藏内容": "Ocultar el contenido cuando la ventana pierda el foco",
   "只在隔离环境中运行内置插件的注册代码；不会安装插件或访问备份中的网址。": "Solo se ejecuta el código de registro de los complementos integrados en un entorno aislado. No se instalan complementos ni se abren enlaces de la copia de seguridad.",
   "检查内置插件": "Comprobar complementos integrados",
   "声明的域名": "Dominios declarados",

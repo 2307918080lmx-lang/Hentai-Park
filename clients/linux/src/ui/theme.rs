@@ -150,6 +150,27 @@ headerbar {{
     background-color: {workspace};
 }}
 
+.park-onboarding progressbar text {{
+    color: {on_variant};
+}}
+
+.park-onboarding progressbar progress,
+.park-onboarding button.suggested-action,
+.park-onboarding checkbutton check:checked {{
+    background-image: none;
+    background-color: {accent};
+    border-color: {accent};
+    color: {accent_fg};
+}}
+
+.park-onboarding button.suggested-action:hover {{
+    background-color: {accent_hover};
+}}
+
+.park-onboarding checkbutton {{
+    padding: 4px 0;
+}}
+
 button {{
     border-radius: 8px;
     transition: background-color 150ms ease, border-color 150ms ease;

@@ -1,4 +1,5 @@
 {
+  "失去焦点时隐藏内容": "Hide content when the window loses focus",
   "只在隔离环境中运行内置插件的注册代码；不会安装插件或访问备份中的网址。": "Only the registration code of bundled plugins runs in isolation. No plugins are installed and no URLs from the backup are opened.",
   "检查内置插件": "Check bundled plugins",
   "声明的域名": "Declared domains",

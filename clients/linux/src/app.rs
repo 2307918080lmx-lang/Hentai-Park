@@ -390,48 +390,7 @@ fn enter(application: &gtk::Application, window: &gtk::ApplicationWindow, state:
     window.close();
 }
 
-fn onboarding(application: gtk::Application, window: gtk::ApplicationWindow, state: Rc<App>) {
-    ui::theme::install(state.pref_i64("themeMode").unwrap_or(0));
-    let body = gtk::Box::new(gtk::Orientation::Vertical, 18);
-    body.set_valign(gtk::Align::Center);
-    body.set_margin_start(32);
-    body.set_margin_end(32);
-    let title = gtk::Label::new(Some("HentaiPark"));
-    title.add_css_class("title-1");
-    let message = gtk::Label::new(Some(&state.tr("这里的内容来自第三方站点，可能包含成人内容。继续前请确认：你已年满 18 周岁（或所在地区的法定成年年龄），并且在你所在的地区浏览此类内容是合法的。")));
-    message.set_wrap(true);
-    message.set_max_width_chars(54);
-    let accept = gtk::Button::with_label(&state.tr("我已成年，继续"));
-    accept.add_css_class("suggested-action");
-    body.append(&title);
-    body.append(&message);
-    body.append(&accept);
-    window.set_child(Some(&body));
-    let weak_window = window.downgrade();
-    accept.connect_clicked(move |button| {
-        let Some(window) = weak_window.upgrade() else {
-            return;
-        };
-        button.set_sensitive(false);
-        let store = state.store.clone();
-        let (application, state, button) = (application.clone(), state.clone(), button.clone());
-        glib::spawn_future_local(async move {
-            let result = gio::spawn_blocking(move || {
-                store.save_preference("adultConfirmed".into(), "true".into())
-            })
-            .await;
-            if !window.is_visible() {
-                return;
-            }
-            if matches!(result, Ok(Ok(()))) {
-                enter(&application, &window, state);
-            } else {
-                button.set_label(&state.tr("重试"));
-                button.set_sensitive(true);
-            }
-        });
-    });
-}
+mod onboarding;
 
 pub fn run() -> glib::ExitCode {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--version")) {
@@ -468,7 +427,7 @@ pub fn run() -> glib::ExitCode {
             }
             match result.map(Rc::new) {
                 Ok(state) if state.pref_bool("adultConfirmed") => enter(&app, &window, state),
-                Ok(state) => onboarding(app, window, state),
+                Ok(state) => onboarding::show(app, window, state),
                 Err(()) => {
                     let label = catalog(&Value::Null).text("启动失败".into(), Default::default());
                     window.set_child(Some(&gtk::Label::new(Some(&label))));

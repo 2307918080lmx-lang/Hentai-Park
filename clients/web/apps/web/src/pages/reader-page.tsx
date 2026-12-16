@@ -14,7 +14,7 @@ import { LiveChat } from '../live-chat.js';
 import { loadHls, playerModuleError } from '../load-hls.js';
 import { useMediaGrant } from '../media-grant.js';
 import { MediaSurface } from '../media-surface.js';
-import { useMediaLifecycle, useSharedState, type ProgressState } from '../native.js';
+import { onScrollIntent, useMediaLifecycle, useSharedState, type ProgressState } from '../native.js';
 import { NovelReader } from '../novel-reader.js';
 import { StateView, errorMessage, useAsync } from '../page-ui.js';
 import { usePreferences } from '../preferences.js';
@@ -55,10 +55,15 @@ export function AuthorizedImage({
   const [attempt, setAttempt] = useState(0);
   const [fallbackToken, setFallbackToken] = useState<string>();
   const [canvasReady, setCanvasReady] = useState(false);
+  const [measured, setMeasured] = useState<{ resourceKey: string; cropMargins: boolean; width: number; height: number }>();
   const [error, setError] = useState<string>();
   const scrollAtRetry = useRef<number | undefined>(undefined);
   const direct = directImageUrl(authorization);
   const needsCanvas = Boolean(transform || cropMargins);
+  // Keep the rendered geometry when the image is unloaded, not the decoded pixels.
+  const size = measured?.resourceKey === authorization.resourceKey && measured.cropMargins === cropMargins
+    ? measured
+    : width && height && width > 0 && height > 0 ? { width, height } : undefined;
 
   useEffect(() => {
     const node = root.current;
@@ -128,6 +133,7 @@ export function AuthorizedImage({
 
   const renderImage = useCallback((image: HTMLImageElement) => {
     try {
+      let useCanvas = false;
       if (transform && canvas.current) {
         restoreImage(canvas.current, image, transform);
         if (cropMargins) {
@@ -138,12 +144,17 @@ export function AuthorizedImage({
             canvas.current.getContext('2d')?.drawImage(tmp, 0, 0);
           }
         }
-        setCanvasReady(true);
+        useCanvas = true;
       } else if (cropMargins && canvas.current) {
-        setCanvasReady(cropComicMargins(canvas.current, image));
-      } else setCanvasReady(false);
+        useCanvas = cropComicMargins(canvas.current, image);
+      }
+      setCanvasReady(useCanvas);
+      const rendered = useCanvas ? canvas.current : null;
+      const width = rendered?.width ?? image.naturalWidth;
+      const height = rendered?.height ?? image.naturalHeight;
+      if (width && height) setMeasured({ resourceKey: authorization.resourceKey, cropMargins, width, height });
     } catch (reason) { setError(errorMessage(reason)); }
-  }, [transform, cropMargins]);
+  }, [transform, cropMargins, authorization.resourceKey]);
   useEffect(() => {
     const image = imageRef.current;
     if (resolvedSrc && image?.complete && image.naturalWidth && image.currentSrc === image.src) renderImage(image);
@@ -154,7 +165,7 @@ export function AuthorizedImage({
     <div
       ref={root}
       className={'authorized-image ' + className}
-      style={width && height && width > 0 && height > 0 && !canvasReady ? { aspectRatio: width + ' / ' + height } : undefined}
+      style={size ? { aspectRatio: size.width + ' / ' + size.height, '--image-width': size.width + 'px' } as React.CSSProperties : undefined}
     >
       {error ? (
         <div className="image-error" role="status">
@@ -192,7 +203,7 @@ export function AuthorizedImage({
           />
         </>
       ) : (
-        <div className="image-placeholder" aria-hidden="true">
+        <div className={size ? 'image-placeholder sized' : 'image-placeholder'} aria-hidden="true">
           {t('图片待加载')}
         </div>
       )}
@@ -354,30 +365,34 @@ function ArticleContent({
 }) {
   const [active, setActive] = useState<string>();
   const [lightboxIndex, setLightboxIndex] = useState<number>();
-  const restoring = useRef(false);
   const elements = useRef<Array<HTMLDivElement | null>>([]);
   const save = useRef(onPageChange);
   save.current = onPageChange;
 
   useEffect(() => {
     const target = elements.current[initialPage];
-    restoring.current = initialPage > 0;
+    let restoring = initialPage > 0 && !!target;
+    let stopListening: (() => void) | undefined;
+    let timeout: number | undefined;
     const stop = () => {
-      restoring.current = false;
+      restoring = false;
+      stopListening?.();
+      window.clearTimeout(timeout);
       resize.disconnect();
     };
     const restore = () => {
-      if (restoring.current) target?.scrollIntoView({ block: 'start' });
+      if (restoring) target?.scrollIntoView({ block: 'start' });
     };
     const resize = new ResizeObserver(restore);
-    if (restoring.current) {
+    if (restoring) {
+      stopListening = onScrollIntent(stop);
+      timeout = window.setTimeout(stop, 4000);
       for (const element of elements.current.slice(0, initialPage + 1)) if (element) resize.observe(element);
       restore();
     }
-    for (const name of ['wheel', 'pointerdown', 'keydown']) window.addEventListener(name, stop, { once: true });
     const observer = new IntersectionObserver(
       (entries) => {
-        if (restoring.current) return;
+        if (restoring) return;
         for (const entry of entries) {
           if (entry.isIntersecting) save.current(Number((entry.target as HTMLElement).dataset.block));
         }
@@ -387,8 +402,7 @@ function ArticleContent({
     for (const element of elements.current) if (element) observer.observe(element);
     return () => {
       observer.disconnect();
-      resize.disconnect();
-      for (const name of ['wheel', 'pointerdown', 'keydown']) window.removeEventListener(name, stop);
+      stop();
     };
   }, [reader]);
 

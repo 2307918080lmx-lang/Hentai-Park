@@ -266,6 +266,16 @@ export function usePageLifecycle(onVisibility?: (visible: boolean) => void) {
   }, [onVisibility]);
 }
 
+// Capture before nested controls can stop propagation. Programmatic scrolling
+// also fires scroll events, so only explicit input should interrupt restoration.
+export function onScrollIntent(stop: () => void) {
+  const events = ['wheel', 'touchstart', 'touchmove', 'pointerdown', 'keydown'];
+  for (const name of events) window.addEventListener(name, stop, { capture: true, passive: true });
+  return () => {
+    for (const name of events) window.removeEventListener(name, stop, true);
+  };
+}
+
 const scrollPositions = new Map<string, number>();
 export function useScrollRestoration(routeKey: string, incognito: boolean | undefined, documentScroll: boolean) {
   useEffect(() => {
@@ -290,7 +300,10 @@ export function useScrollRestoration(routeKey: string, incognito: boolean | unde
     let frame: number | undefined;
     const target = Number.isFinite(saved) ? saved : 0;
     const finish = () => {
+      if (finished) return;
       finished = true;
+      clearTimeout(timeout);
+      stopListening();
       observer.disconnect();
       if (frame !== undefined) cancelAnimationFrame(frame);
       frame = undefined;
@@ -343,9 +356,11 @@ export function useScrollRestoration(routeKey: string, incognito: boolean | unde
     window.addEventListener('pagehide', persist);
     const observer = new ResizeObserver(schedule);
     observer.observe(document.body);
+    const stopListening = onScrollIntent(finish);
     const timeout = setTimeout(() => {
-      observer.disconnect();
-      schedule();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      restore();
+      finish();
     }, routeKey.includes('#') ? 20000 : 3000);
     schedule();
     return () => {

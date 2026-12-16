@@ -1,7 +1,8 @@
 // 按可见性和站点配置加载发现页分区，分页与验证后的重试复用当前站点会话。
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { sourceProtocol } from '@hentai-park/domain-model';
 import { type ApiWork, type Source, type DiscoveryShelf } from './api.js';
-import { Arrow, ContentShelf, computeBatchAspect } from './browse-ui.js';
+import { Arrow, ContentShelf, computeBatchAspect, shelfAspectClass } from './browse-ui.js';
 import { errorMessage } from './page-ui.js';
 import { t, pluginText } from './i18n.js';
 
@@ -106,7 +107,7 @@ export function HomeSource({ source, visible, directory, hiddenWorks = false, sa
     {canLoad ? <>
       {pages.length ? <ContentShelf shelf={shelf} heading={false} local navigate={navigate} renderItem={renderItem} batchAspect={aspect} loadingMore={snapshot.loadingMore} onReachEnd={activated && visible && nextCursor && !snapshot.paused && !loading && !error ? loadNext : undefined} /> : null}
       {snapshot.paused && !error && <button className="chip" onClick={() => void session.load(true,true)}>{t('继续加载')}</button>}
-      {!pages.length && (!activated || loading) ? <HomeShelfSkeleton mediaKind={manifest.isPlayable === true ? 'video' : manifest.type === 'article' ? 'article' : 'comic'} /> : null}
+      {!hasPages && !error ? <HomeShelfSkeleton manifest={manifest} aspect={aspect} /> : null}
       {error ? <div className="source-feed-status" role="status">
         <p>{errorMessage(error)}</p>
         {visible && <ReadVerification source={source.source} error={error} onRetry={() => void session.retry()} />}
@@ -116,10 +117,19 @@ export function HomeSource({ source, visible, directory, hiddenWorks = false, sa
   </section>;
 }
 
-function HomeShelfSkeleton({mediaKind}:{mediaKind:'comic'|'video'|'article'}) {
-  return <div className="shelf-carousel home-skeleton-carousel" role="status" aria-label={t('正在加载')}>
+function HomeShelfSkeleton({ manifest, aspect }: { manifest: Record<string, unknown>; aspect: number }) {
+  const mediaKind = sourceProtocol.types.find(type => type === manifest.type) ?? (manifest.isPlayable === true ? 'video' : 'comic');
+  return <div className="content-shelf shelf-carousel home-skeleton-carousel" role="status" aria-label={t('正在加载')}>
     <button className="shelf-side shelf-side-start" disabled aria-label={t('向前浏览')}><Arrow previous full /></button>
-    <div className={'shelf-track shelf-'+mediaKind} tabIndex={-1} aria-hidden="true"><div className="home-skeleton-strip" data-media-kind={mediaKind} /></div>
+    <div className={'shelf-track home-skeleton-strip ' + shelfAspectClass(aspect) + ' shelf-' + mediaKind} data-media-kind={mediaKind} aria-hidden="true">
+      {/* One sizing card follows the real shelf's breakpoints, cover and caption metrics. */}
+      <div className="shelf-item">
+        <div className={'work-card browse-cover-card media-' + mediaKind}>
+          <div className="browse-cover-frame cover" style={{ aspectRatio: String(Number(aspect.toFixed(4))) }} />
+          <div className="browse-card-body work-meta" />
+        </div>
+      </div>
+    </div>
     <button className="shelf-side shelf-side-end" disabled aria-label={t('向后浏览')}><Arrow full /></button>
   </div>;
 }

@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -31,32 +32,45 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun OnboardingFrame(
     prefs: ReaderPreferences, step: Int?, title: String, message: String, actions: @Composable RowScope.() -> Unit,
+    secondary: @Composable () -> Unit = {},
     body: @Composable ColumnScope.() -> Unit,
 ) {
     Box(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.Center) {
-        Column(Modifier.widthIn(max = 520.dp).fillMaxSize().padding(horizontal = 16.dp)) {
-            if (step != null) Row(Modifier.padding(top = 16.dp).semantics {
-                contentDescription=prefs.tr("第 {value0} 步，共 {value1} 步",mapOf("value0" to (step+1).toString(),"value1" to "3"))
-            }, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                repeat(3) { index ->
-                    Spacer(Modifier.size(if (index == step) 28.dp else 12.dp, 4.dp).background(
-                        if (index <= step) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape))
+        BoxWithConstraints(Modifier.widthIn(max = 520.dp).fillMaxSize().padding(horizontal = 16.dp)) {
+            val scale = LocalDensity.current.fontScale
+            val stack = maxWidth < 320.dp * scale
+            val short = maxHeight < 200.dp * scale
+            val scroll = key(step) { rememberScrollState() }
+            Column(if (short) Modifier.fillMaxSize().verticalScroll(scroll) else Modifier.fillMaxSize()) {
+                if (step != null) Row(Modifier.padding(top = 16.dp).semantics {
+                    contentDescription=prefs.tr("第 {value0} 步，共 {value1} 步",mapOf("value0" to (step+1).toString(),"value1" to "3"))
+                }, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    repeat(3) { index ->
+                        Spacer(Modifier.size(if (index == step) 28.dp else 12.dp, 4.dp).background(
+                            if (index <= step) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape))
+                    }
+                }
+                key(step) {
+                    val content = if (short) Modifier else Modifier.weight(1f).verticalScroll(scroll)
+                    Column(content.fillMaxWidth().padding(vertical = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(title, Modifier.semantics { heading() }, style=MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.SemiBold, fontFamily=FontFamily.Serif)
+                        Text(message, style=MaterialTheme.typography.bodyLarge,color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        body()
+                    }
+                }
+                if (stack) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) { secondary() }
+                Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (!stack) secondary()
+                    actions()
                 }
             }
-            key(step) {
-                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(title, Modifier.semantics { heading() }, style=MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.SemiBold, fontFamily=FontFamily.Serif)
-                    Text(message, style=MaterialTheme.typography.bodyLarge,color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    body()
-                }
-            }
-            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically, content = actions)
         }
     }
 }
@@ -133,11 +147,13 @@ internal fun OnboardingSetup(prefs: ReaderPreferences) {
     BackHandler { if (!saving) interests = false }
     OnboardingFrame(prefs,if (interests) 2 else 1, prefs.tr(if (interests) "感兴趣的分类" else "隐私偏好"),
         prefs.tr(if (interests) "发现页会为这些分类放上书架。所有分类仍可在发现页顶部切换。" else "都可以稍后在“我的 → 隐私与安全”中修改。"),
-        actions = {
+        secondary = {
             if (interests) {
                 OnboardingSecondary(prefs.tr("返回"), !saving) { interests = false }
                 OnboardingSecondary(prefs.tr("跳过"), !saving) { save { prefs.finishOnboarding(emptySet()) } }
             }
+        },
+        actions = {
             OnboardingPrimary(prefs.tr(if (interests) "开始使用" else "下一步"), !saving && (!interests || selected.isNotEmpty())) {
                 if (interests) save {
                     prefs.finishOnboarding(if (selected.size == domains.size) emptySet() else domains.filter { it in selected }.toSet())
@@ -145,6 +161,15 @@ internal fun OnboardingSetup(prefs: ReaderPreferences) {
             }
         }) {
         if (interests) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                itemVerticalAlignment = Alignment.CenterVertically) {
+                val all = selected.size == domains.size
+                ParkTool(prefs.tr(if (all) "取消全选" else "全选"), enabled = !saving) {
+                    selected = if (all) arrayListOf() else ArrayList(domains)
+                }
+                Text(prefs.tr("已选 {count}", mapOf("count" to selected.size.toString())),
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             InterestChoices(prefs, domains, selected, !saving) { id ->
                 selected = ArrayList(if (id in selected) selected - id else selected + id)
             }

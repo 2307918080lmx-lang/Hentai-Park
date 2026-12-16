@@ -19,7 +19,7 @@
 ## 下載與平台
 
 - **穩定版**：[v0.15.6](https://github.com/twobirdsfly/Hentai-Park/releases/tag/v0.15.6)
-- **體驗版**：[v0.17.1](https://github.com/twobirdsfly/Hentai-Park/releases/tag/v0.17.1)
+- **體驗版**：[v0.17.2](https://github.com/twobirdsfly/Hentai-Park/releases/tag/v0.17.2)
 
 HentaiPark 最初只為 Android 手機開發。**目前唯一推薦日常使用的是 Android 手機版。** 只有手機版的介面配置和操作體驗經過實機測試與反覆微調。Android 平板和其他各端都還在原型驗證階段。
 

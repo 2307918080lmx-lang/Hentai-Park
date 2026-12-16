@@ -7,19 +7,27 @@
  * - Images are scrambled into horizontal strips (count derived from md5(photoId + filename)); the host
  *   reassembles them natively using the `transform` descriptor returned with each page.
  */
+const jmThemes = {
+  hot: ['乳汁', '王者荣耀', '丰满', '兄妹', 'Gyou', '活火山', '真。网友大推', '韩漫天花板', '珠希副社', '韶多小可爱'],
+  theme: ['无修正', '剧情向', '青年漫', '校服', '纯爱', '人妻', '教师', '百合', 'Yaoi', '性转', 'NTR', '女装', '痴女', '全彩', '女性向', '完结', '禁漫汉化组'],
+  role: ['御姐', '熟女', '巨乳', '贫乳', '女性支配', '教师', '女仆', '护士', '泳装', '眼镜', '连裤袜', '其他制服', '兔女郎'],
+  play: ['群交', '足交', '束缚', '肛交', '阿黑颜', '药物', '扶他', '调教', '野外露出', '催眠', '自慰', '触手', '兽交', '亚人', '怪物女孩', '皮物', 'ryona', '骑大车'],
+  other: ['CG', '重口', '猎奇', '非H', '血腥暴力', '站长推荐'],
+};
+
 Park.register({
   i18n: {
-    "zh-Hant": {"所选 API 线路不可用，请重新选择线路": "所選 API 線路無法使用，請重新選擇線路", "API 线路": "API 線路", "JM{value0} 不存在": "JM{value0} 不存在", "中文本子与韩漫资源丰富，支持连载分话、自动切换线路与图片还原": "中文字子與韓漫資源豐富，支援連載分話、自動切換線路與圖片還原", "作品": "作品", "分流 4": "分流 4", "单本": "單本", "可搜索作品名、作者、标签；直接输入车号（如 350234）可跳转作品。在「标签」范围输入 +全彩 +眼鏡 可同时匹配两项。": "可搜尋作品名、作者、標籤；直接輸入車號（如 350234）可跳轉作品。在「標籤」範圍輸入 +全彩 +眼鏡 可同時比對兩項。", "图片分流": "圖片分流", "所有禁漫线路均不可用": "所有禁漫線路均不可用", "搜索范围": "搜尋範圍", "最多喜欢": "最多喜歡", "最多图片": "最多圖片", "没有可随机的作品": "沒有可隨機的作品", "登场人物": "登場人物", "禁漫天堂": "禁漫天堂", "禁漫汉化组": "禁漫漢化組", "禁漫漢化組": "禁漫漢化組", "禁漫线路 {value0} 异常（HTTP {value1}）": "禁漫線路 {value0} 異常（HTTP {value1}）", "禁漫：{value0}": "禁漫：{value0}", "章节没有图片": "章節沒有圖片", "线路 1": "線路 1", "线路 2": "線路 2", "线路 3": "線路 3", "线路 4": "線路 4", "美漫": "美漫", "自动模式会在请求失败时依次尝试其他线路": "自動模式會在請求失敗時依次嘗試其他線路"},
-    "ja": {"所选 API 线路不可用，请重新选择线路": "選択した API 回線は利用できません。別の回線を選択してください。", "API 线路": "APIライン", "JM{value0} 不存在": "JM{value0}は存在しません", "中文本子与韩漫资源丰富，支持连载分话、自动切换线路与图片还原": "中国語の字幕と韓国語の漫画はリソースが豊富で、シリアル化、自動行切り替え、画像復元をサポートしています。", "作品": "作品", "分流 4": "サーバー 4", "单本": "単一コピー", "可搜索作品名、作者、标签；直接输入车号（如 350234）可跳转作品。在「标签」范围输入 +全彩 +眼鏡 可同时匹配两项。": "作品名・作者・タグで検索できます。作品 ID（例：350234）を入力すると直接開けます。タグ範囲で +全彩 +眼鏡 と入力すると両方に一致します。", "图片分流": "画像サーバー", "所有禁漫线路均不可用": "禁止されている漫画のセリフはすべて利用できません", "搜索范围": "検索範囲", "最多喜欢": "ほとんどの場合と同様に、", "最多图片": "ほとんどの写真", "没有可随机的作品": "ランダムな仕事は存在しない", "登场人物": "キャラクター", "禁漫天堂": "JMComic", "禁漫汉化组": "禁断の漫画中国語グループ", "禁漫漢化組": "禁断の漫画中国語グループ", "禁漫线路 {value0} 异常（HTTP {value1}）": "禁止された漫画行 {value0} 例外 (HTTP {value1})", "禁漫：{value0}": "禁断の漫画：{value0}", "章节没有图片": "章には絵がありません", "线路 1": "1行目", "线路 2": "2行目", "线路 3": "3行目", "线路 4": "4行目", "美漫": "アメリカンコミックス", "自动模式会在请求失败时依次尝试其他线路": "自動モードでは、リクエストが失敗した場合に他の行を順番に試行します。"},
-    "ko": {"所选 API 线路不可用，请重新选择线路": "선택한 API 경로를 사용할 수 없습니다. 다른 경로를 선택하세요.", "API 线路": "API 라인", "JM{value0} 不存在": "JM{value0}가 존재하지 않습니다.", "中文本子与韩漫资源丰富，支持连载分话、自动切换线路与图片还原": "중국어 자막과 한국 만화의 풍부한 자원, 연재 및 분할 지원, 자동 줄바꿈 및 그림 복원 지원", "作品": "일하다", "分流 4": "서버 4", "单本": "단일 사본", "可搜索作品名、作者、标签；直接输入车号（如 350234）可跳转作品。在「标签」范围输入 +全彩 +眼鏡 可同时匹配两项。": "제목, 작가, 태그로 검색할 수 있습니다. 작품 ID(예: 350234)를 입력하면 바로 열립니다. 태그 범위에서 +全彩 +眼鏡을 입력하면 두 태그를 모두 검색합니다.", "图片分流": "이미지 서버", "所有禁漫线路均不可用": "금지된 만화 대사는 모두 사용할 수 없습니다.", "搜索范围": "검색범위", "最多喜欢": "가장 좋아하는 것", "最多图片": "대부분의 사진", "没有可随机的作品": "임의의 작품이 없습니다", "登场人物": "캐릭터", "禁漫天堂": "JMComic", "禁漫汉化组": "금지된 만화 중국어 그룹", "禁漫漢化組": "금단의 만화 중국어판 그룹", "禁漫线路 {value0} 异常（HTTP {value1}）": "금지된 만화 줄 {value0} 예외(HTTP {value1})", "禁漫：{value0}": "금지된 만화: {value0}", "章节没有图片": "챕터에 사진이 없습니다", "线路 1": "1호선", "线路 2": "2호선", "线路 3": "3호선", "线路 4": "4호선", "美漫": "미국 만화", "自动模式会在请求失败时依次尝试其他线路": "요청이 실패하면 자동 모드는 순차적으로 다른 라인을 시도합니다."},
-    "en": {"所选 API 线路不可用，请重新选择线路": "The selected API route is unavailable. Select a different route.", "API 线路": "API line", "JM{value0} 不存在": "JM{value0} does not exist", "中文本子与韩漫资源丰富，支持连载分话、自动切换线路与图片还原": "Chinese subtitles and Korean comics are rich in resources, supporting serialization, automatic line switching and picture restoration.", "作品": "Works", "分流 4": "Server 4", "单本": "Single copy", "可搜索作品名、作者、标签；直接输入车号（如 350234）可跳转作品。在「标签」范围输入 +全彩 +眼鏡 可同时匹配两项。": "Search by title, author or tag; enter a work ID (e.g. 350234) to open it directly. In the tag scope, enter +全彩 +眼鏡 to match both tags.", "图片分流": "Image server", "所有禁漫线路均不可用": "All prohibited comic lines are unavailable", "搜索范围": "Search scope", "最多喜欢": "Like most", "最多图片": "Most pictures", "没有可随机的作品": "There is no random work", "登场人物": "Characters on the stage", "禁漫天堂": "JMComic", "禁漫汉化组": "Forbidden comic Chinese group", "禁漫漢化組": "Forbidden comic Chinese group", "禁漫线路 {value0} 异常（HTTP {value1}）": "Forbidden comic line {value0} exception (HTTP {value1})", "禁漫：{value0}": "Forbidden comics: {value0}", "章节没有图片": "Chapter has no picture", "线路 1": "Line 1", "线路 2": "Line 2", "线路 3": "Line 3", "线路 4": "Line 4", "美漫": "American comics", "自动模式会在请求失败时依次尝试其他线路": "Automatic mode will try other lines in sequence when the request fails."},
-    "es": {"所选 API 线路不可用，请重新选择线路": "La ruta API seleccionada no está disponible. Elige otra ruta.", "API 线路": "Línea API", "JM{value0} 不存在": "JM{value0} no existe", "中文本子与韩漫资源丰富，支持连载分话、自动切换线路与图片还原": "Amplios recursos de subtítulos chinos y cómics coreanos, que admiten serialización y división, cambio automático de líneas y restauración de imágenes.", "作品": "Obras", "分流 4": "Servidor 4", "单本": "Copia única", "可搜索作品名、作者、标签；直接输入车号（如 350234）可跳转作品。在「标签」范围输入 +全彩 +眼鏡 可同时匹配两项。": "Busca por título, autor o etiqueta; introduce el ID de una obra (p. ej., 350234) para abrirla directamente. En el ámbito de etiquetas, +全彩 +眼鏡 exige ambas.", "图片分流": "Servidor de imágenes", "所有禁漫线路均不可用": "Todas las líneas cómicas prohibidas no están disponibles", "搜索范围": "Alcance de la búsqueda", "最多喜欢": "Como la mayoría", "最多图片": "La mayoría de las imágenes", "没有可随机的作品": "No hay trabajo aleatorio", "登场人物": "Personajes en el escenario", "禁漫天堂": "JMComic", "禁漫汉化组": "Grupo chino cómico prohibido.", "禁漫漢化組": "Grupo chino cómico prohibido.", "禁漫线路 {value0} 异常（HTTP {value1}）": "Línea cómica prohibida {value0} excepción (HTTP {value1})", "禁漫：{value0}": "Cómics prohibidos: {value0}", "章节没有图片": "El capítulo no tiene imagen.", "线路 1": "Línea 1", "线路 2": "Línea 2", "线路 3": "Línea 3", "线路 4": "Línea 4", "美漫": "Cómics americanos", "自动模式会在请求失败时依次尝试其他线路": "El modo automático probará secuencialmente otras líneas si la solicitud falla"},
-    "ru": {"所选 API 线路不可用，请重新选择线路": "Выбранный маршрут API недоступен. Выберите другой маршрут.", "API 线路": "Линия API", "JM{value0} 不存在": "JM{value0} не существует", "中文本子与韩漫资源丰富，支持连载分话、自动切换线路与图片还原": "Китайские субтитры и корейские комиксы богаты ресурсами, поддерживающими сериализацию, автоматическое переключение строк и восстановление изображений.", "作品": "Работы", "分流 4": "Сервер 4", "单本": "Единственный экземпляр", "可搜索作品名、作者、标签；直接输入车号（如 350234）可跳转作品。在「标签」范围输入 +全彩 +眼鏡 可同时匹配两项。": "Ищите по названию, автору или тегу; введите ID произведения (например, 350234), чтобы открыть его напрямую. В режиме тегов запрос +全彩 +眼鏡 требует оба тега.", "图片分流": "Сервер изображений", "所有禁漫线路均不可用": "Все запрещенные комиксы недоступны.", "搜索范围": "Область поиска", "最多喜欢": "Как и большинство", "最多图片": "Большинство фотографий", "没有可随机的作品": "Случайной работы нет.", "登场人物": "Персонажи на сцене", "禁漫天堂": "JMComic", "禁漫汉化组": "Запрещенная комическая китайская группа", "禁漫漢化組": "Запрещенная комическая китайская группа", "禁漫线路 {value0} 异常（HTTP {value1}）": "Исключение запрещенной строки комикса {value0} (HTTP {value1})", "禁漫：{value0}": "Запрещенные комиксы: {value0}", "章节没有图片": "В главе нет изображений", "线路 1": "Строка 1", "线路 2": "Строка 2", "线路 3": "Строка 3", "线路 4": "Строка 4", "美漫": "Американские комиксы", "自动模式会在请求失败时依次尝试其他线路": "Автоматический режим будет пробовать другие линии последовательно, если запрос не удался."},
-    "ar": {"所选 API 线路不可用，请重新选择线路": "مسار API المحدد غير متاح. اختر مسارًا آخر.", "API 线路": "خط API", "JM{value0} 不存在": "JM{value0} غير موجود", "中文本子与韩漫资源丰富，支持连载分话、自动切换线路与图片还原": "الترجمات الصينية والقصص المصورة الكورية غنية بالموارد، وتدعم التسلسل، والتبديل التلقائي للسطور، واستعادة الصورة.", "作品": "يعمل", "分流 4": "الخادم 4", "单本": "نسخة واحدة", "可搜索作品名、作者、标签；直接输入车号（如 350234）可跳转作品。在「标签」范围输入 +全彩 +眼鏡 可同时匹配两项。": "ابحث بالعنوان أو المؤلف أو الوسم؛ أدخل معرّف العمل (مثل 350234) لفتحه مباشرة. في نطاق الوسوم، اكتب ‎+全彩 +眼鏡‎ لمطابقة الوسمين.", "图片分流": "خادم الصور", "所有禁漫线路均不可用": "جميع الخطوط الكوميدية المحظورة غير متوفرة", "搜索范围": "نطاق البحث", "最多喜欢": "مثل معظم", "最多图片": "معظم الصور", "没有可随机的作品": "لا يوجد عمل عشوائي", "登场人物": "الشخصيات على المسرح", "禁漫天堂": "JMComic", "禁漫汉化组": "مجموعة صينية كوميدية محظورة", "禁漫漢化組": "مجموعة صينية كوميدية محظورة", "禁漫线路 {value0} 异常（HTTP {value1}）": "استثناء الخط الهزلي المحظور {value0} (HTTP {value1})", "禁漫：{value0}": "القصص المصورة المحرمة: {value0}", "章节没有图片": "الفصل ليس به صور", "线路 1": "السطر 1", "线路 2": "السطر 2", "线路 3": "السطر 3", "线路 4": "السطر 4", "美漫": "القصص المصورة الأمريكية", "自动模式会在请求失败时依次尝试其他线路": "سيحاول الوضع التلقائي الأسطر الأخرى بالتسلسل عند فشل الطلب."},
+    "zh-Hant": {"所选 API 线路不可用，请重新选择线路": "所選 API 線路無法使用，請重新選擇線路", "API 线路": "API 線路", "JM{value0} 不存在": "JM{value0} 不存在", "中文本子与韩漫资源丰富，支持连载分话、自动切换线路与图片还原": "中文字子與韓漫資源豐富，支援連載分話、自動切換線路與圖片還原", "作品": "作品", "分流 4": "分流 4", "单本": "單本", "可搜索作品名、作者、标签；直接输入车号（如 350234）可跳转作品。在「标签」范围输入 +全彩 +眼鏡 可同时匹配两项。": "可搜尋作品名、作者、標籤；直接輸入車號（如 350234）可跳轉作品。在「標籤」範圍輸入 +全彩 +眼鏡 可同時比對兩項。", "图片分流": "圖片分流", "所有禁漫线路均不可用": "所有禁漫線路均不可用", "搜索范围": "搜尋範圍", "最多喜欢": "最多喜歡", "最多图片": "最多圖片", "没有可随机的作品": "沒有可隨機的作品", "登场人物": "登場人物", "禁漫天堂": "禁漫天堂", "禁漫汉化组": "禁漫漢化組", "禁漫漢化組": "禁漫漢化組", "禁漫线路 {value0} 异常（HTTP {value1}）": "禁漫線路 {value0} 異常（HTTP {value1}）", "禁漫：{value0}": "禁漫：{value0}", "章节没有图片": "章節沒有圖片", "线路 1": "線路 1", "线路 2": "線路 2", "线路 3": "線路 3", "线路 4": "線路 4", "美漫": "美漫", "自动模式会在请求失败时依次尝试其他线路": "自動模式會在請求失敗時依次嘗試其他線路", "类别": "類別", "热门关键词（全部字段）": "熱門關鍵字（全部欄位）", "主题A漫": "主題A漫", "角色 / 扮演": "角色 / 扮演", "特殊PLAY": "特殊玩法", "最新A漫": "最新A漫", "角色扮演": "角色扮演", "禁漫书库": "禁漫書庫"},
+    "ja": {"所选 API 线路不可用，请重新选择线路": "選択した API 回線は利用できません。別の回線を選択してください。", "API 线路": "APIライン", "JM{value0} 不存在": "JM{value0}は存在しません", "中文本子与韩漫资源丰富，支持连载分话、自动切换线路与图片还原": "中国語の字幕と韓国語の漫画はリソースが豊富で、シリアル化、自動行切り替え、画像復元をサポートしています。", "作品": "作品", "分流 4": "サーバー 4", "单本": "単一コピー", "可搜索作品名、作者、标签；直接输入车号（如 350234）可跳转作品。在「标签」范围输入 +全彩 +眼鏡 可同时匹配两项。": "作品名・作者・タグで検索できます。作品 ID（例：350234）を入力すると直接開けます。タグ範囲で +全彩 +眼鏡 と入力すると両方に一致します。", "图片分流": "画像サーバー", "所有禁漫线路均不可用": "禁止されている漫画のセリフはすべて利用できません", "搜索范围": "検索範囲", "最多喜欢": "ほとんどの場合と同様に、", "最多图片": "ほとんどの写真", "没有可随机的作品": "ランダムな仕事は存在しない", "登场人物": "キャラクター", "禁漫天堂": "JMComic", "禁漫汉化组": "禁断の漫画中国語グループ", "禁漫漢化組": "禁断の漫画中国語グループ", "禁漫线路 {value0} 异常（HTTP {value1}）": "禁止された漫画行 {value0} 例外 (HTTP {value1})", "禁漫：{value0}": "禁断の漫画：{value0}", "章节没有图片": "章には絵がありません", "线路 1": "1行目", "线路 2": "2行目", "线路 3": "3行目", "线路 4": "4行目", "美漫": "アメリカンコミックス", "自动模式会在请求失败时依次尝试其他线路": "自動モードでは、リクエストが失敗した場合に他の行を順番に試行します。", "类别": "カテゴリ", "热门关键词（全部字段）": "人気キーワード（全項目）", "主题A漫": "漫画のテーマ", "角色 / 扮演": "キャラクター・役柄", "特殊PLAY": "特殊なテーマ", "最新A漫": "新着漫画", "角色扮演": "コスプレ", "禁漫书库": "JMライブラリ"},
+    "ko": {"所选 API 线路不可用，请重新选择线路": "선택한 API 경로를 사용할 수 없습니다. 다른 경로를 선택하세요.", "API 线路": "API 라인", "JM{value0} 不存在": "JM{value0}가 존재하지 않습니다.", "中文本子与韩漫资源丰富，支持连载分话、自动切换线路与图片还原": "중국어 자막과 한국 만화의 풍부한 자원, 연재 및 분할 지원, 자동 줄바꿈 및 그림 복원 지원", "作品": "일하다", "分流 4": "서버 4", "单本": "단일 사본", "可搜索作品名、作者、标签；直接输入车号（如 350234）可跳转作品。在「标签」范围输入 +全彩 +眼鏡 可同时匹配两项。": "제목, 작가, 태그로 검색할 수 있습니다. 작품 ID(예: 350234)를 입력하면 바로 열립니다. 태그 범위에서 +全彩 +眼鏡을 입력하면 두 태그를 모두 검색합니다.", "图片分流": "이미지 서버", "所有禁漫线路均不可用": "금지된 만화 대사는 모두 사용할 수 없습니다.", "搜索范围": "검색범위", "最多喜欢": "가장 좋아하는 것", "最多图片": "대부분의 사진", "没有可随机的作品": "임의의 작품이 없습니다", "登场人物": "캐릭터", "禁漫天堂": "JMComic", "禁漫汉化组": "금지된 만화 중국어 그룹", "禁漫漢化組": "금단의 만화 중국어판 그룹", "禁漫线路 {value0} 异常（HTTP {value1}）": "금지된 만화 줄 {value0} 예외(HTTP {value1})", "禁漫：{value0}": "금지된 만화: {value0}", "章节没有图片": "챕터에 사진이 없습니다", "线路 1": "1호선", "线路 2": "2호선", "线路 3": "3호선", "线路 4": "4호선", "美漫": "미국 만화", "自动模式会在请求失败时依次尝试其他线路": "요청이 실패하면 자동 모드는 순차적으로 다른 라인을 시도합니다.", "类别": "카테고리", "热门关键词（全部字段）": "인기 키워드(모든 필드)", "主题A漫": "만화 주제", "角色 / 扮演": "캐릭터와 역할", "特殊PLAY": "특수 테마", "最新A漫": "최신 만화", "角色扮演": "코스프레", "禁漫书库": "JM 서재"},
+    "en": {"所选 API 线路不可用，请重新选择线路": "The selected API route is unavailable. Select a different route.", "API 线路": "API line", "JM{value0} 不存在": "JM{value0} does not exist", "中文本子与韩漫资源丰富，支持连载分话、自动切换线路与图片还原": "Chinese subtitles and Korean comics are rich in resources, supporting serialization, automatic line switching and picture restoration.", "作品": "Works", "分流 4": "Server 4", "单本": "Single copy", "可搜索作品名、作者、标签；直接输入车号（如 350234）可跳转作品。在「标签」范围输入 +全彩 +眼鏡 可同时匹配两项。": "Search by title, author or tag; enter a work ID (e.g. 350234) to open it directly. In the tag scope, enter +全彩 +眼鏡 to match both tags.", "图片分流": "Image server", "所有禁漫线路均不可用": "All prohibited comic lines are unavailable", "搜索范围": "Search scope", "最多喜欢": "Like most", "最多图片": "Most pictures", "没有可随机的作品": "There is no random work", "登场人物": "Characters on the stage", "禁漫天堂": "JMComic", "禁漫汉化组": "Forbidden comic Chinese group", "禁漫漢化組": "Forbidden comic Chinese group", "禁漫线路 {value0} 异常（HTTP {value1}）": "Forbidden comic line {value0} exception (HTTP {value1})", "禁漫：{value0}": "Forbidden comics: {value0}", "章节没有图片": "Chapter has no picture", "线路 1": "Line 1", "线路 2": "Line 2", "线路 3": "Line 3", "线路 4": "Line 4", "美漫": "American comics", "自动模式会在请求失败时依次尝试其他线路": "Automatic mode will try other lines in sequence when the request fails.", "类别": "Categories", "热门关键词（全部字段）": "Popular keywords (all fields)", "主题A漫": "Comic themes", "角色 / 扮演": "Characters and roles", "特殊PLAY": "Special themes", "最新A漫": "Latest comics", "角色扮演": "Cosplay", "禁漫书库": "JM library"},
+    "es": {"所选 API 线路不可用，请重新选择线路": "La ruta API seleccionada no está disponible. Elige otra ruta.", "API 线路": "Línea API", "JM{value0} 不存在": "JM{value0} no existe", "中文本子与韩漫资源丰富，支持连载分话、自动切换线路与图片还原": "Amplios recursos de subtítulos chinos y cómics coreanos, que admiten serialización y división, cambio automático de líneas y restauración de imágenes.", "作品": "Obras", "分流 4": "Servidor 4", "单本": "Copia única", "可搜索作品名、作者、标签；直接输入车号（如 350234）可跳转作品。在「标签」范围输入 +全彩 +眼鏡 可同时匹配两项。": "Busca por título, autor o etiqueta; introduce el ID de una obra (p. ej., 350234) para abrirla directamente. En el ámbito de etiquetas, +全彩 +眼鏡 exige ambas.", "图片分流": "Servidor de imágenes", "所有禁漫线路均不可用": "Todas las líneas cómicas prohibidas no están disponibles", "搜索范围": "Alcance de la búsqueda", "最多喜欢": "Como la mayoría", "最多图片": "La mayoría de las imágenes", "没有可随机的作品": "No hay trabajo aleatorio", "登场人物": "Personajes en el escenario", "禁漫天堂": "JMComic", "禁漫汉化组": "Grupo chino cómico prohibido.", "禁漫漢化組": "Grupo chino cómico prohibido.", "禁漫线路 {value0} 异常（HTTP {value1}）": "Línea cómica prohibida {value0} excepción (HTTP {value1})", "禁漫：{value0}": "Cómics prohibidos: {value0}", "章节没有图片": "El capítulo no tiene imagen.", "线路 1": "Línea 1", "线路 2": "Línea 2", "线路 3": "Línea 3", "线路 4": "Línea 4", "美漫": "Cómics americanos", "自动模式会在请求失败时依次尝试其他线路": "El modo automático probará secuencialmente otras líneas si la solicitud falla", "类别": "Categorías", "热门关键词（全部字段）": "Palabras populares (todos los campos)", "主题A漫": "Temas de cómics", "角色 / 扮演": "Personajes y roles", "特殊PLAY": "Temas especiales", "最新A漫": "Últimos cómics", "角色扮演": "Cosplay", "禁漫书库": "Biblioteca JM"},
+    "ru": {"所选 API 线路不可用，请重新选择线路": "Выбранный маршрут API недоступен. Выберите другой маршрут.", "API 线路": "Линия API", "JM{value0} 不存在": "JM{value0} не существует", "中文本子与韩漫资源丰富，支持连载分话、自动切换线路与图片还原": "Китайские субтитры и корейские комиксы богаты ресурсами, поддерживающими сериализацию, автоматическое переключение строк и восстановление изображений.", "作品": "Работы", "分流 4": "Сервер 4", "单本": "Единственный экземпляр", "可搜索作品名、作者、标签；直接输入车号（如 350234）可跳转作品。在「标签」范围输入 +全彩 +眼鏡 可同时匹配两项。": "Ищите по названию, автору или тегу; введите ID произведения (например, 350234), чтобы открыть его напрямую. В режиме тегов запрос +全彩 +眼鏡 требует оба тега.", "图片分流": "Сервер изображений", "所有禁漫线路均不可用": "Все запрещенные комиксы недоступны.", "搜索范围": "Область поиска", "最多喜欢": "Как и большинство", "最多图片": "Большинство фотографий", "没有可随机的作品": "Случайной работы нет.", "登场人物": "Персонажи на сцене", "禁漫天堂": "JMComic", "禁漫汉化组": "Запрещенная комическая китайская группа", "禁漫漢化組": "Запрещенная комическая китайская группа", "禁漫线路 {value0} 异常（HTTP {value1}）": "Исключение запрещенной строки комикса {value0} (HTTP {value1})", "禁漫：{value0}": "Запрещенные комиксы: {value0}", "章节没有图片": "В главе нет изображений", "线路 1": "Строка 1", "线路 2": "Строка 2", "线路 3": "Строка 3", "线路 4": "Строка 4", "美漫": "Американские комиксы", "自动模式会在请求失败时依次尝试其他线路": "Автоматический режим будет пробовать другие линии последовательно, если запрос не удался.", "类别": "Категории", "热门关键词（全部字段）": "Популярные запросы (все поля)", "主题A漫": "Темы комиксов", "角色 / 扮演": "Персонажи и роли", "特殊PLAY": "Особые темы", "最新A漫": "Новые комиксы", "角色扮演": "Косплей", "禁漫书库": "Библиотека JM"},
+    "ar": {"所选 API 线路不可用，请重新选择线路": "مسار API المحدد غير متاح. اختر مسارًا آخر.", "API 线路": "خط API", "JM{value0} 不存在": "JM{value0} غير موجود", "中文本子与韩漫资源丰富，支持连载分话、自动切换线路与图片还原": "الترجمات الصينية والقصص المصورة الكورية غنية بالموارد، وتدعم التسلسل، والتبديل التلقائي للسطور، واستعادة الصورة.", "作品": "يعمل", "分流 4": "الخادم 4", "单本": "نسخة واحدة", "可搜索作品名、作者、标签；直接输入车号（如 350234）可跳转作品。在「标签」范围输入 +全彩 +眼鏡 可同时匹配两项。": "ابحث بالعنوان أو المؤلف أو الوسم؛ أدخل معرّف العمل (مثل 350234) لفتحه مباشرة. في نطاق الوسوم، اكتب ‎+全彩 +眼鏡‎ لمطابقة الوسمين.", "图片分流": "خادم الصور", "所有禁漫线路均不可用": "جميع الخطوط الكوميدية المحظورة غير متوفرة", "搜索范围": "نطاق البحث", "最多喜欢": "مثل معظم", "最多图片": "معظم الصور", "没有可随机的作品": "لا يوجد عمل عشوائي", "登场人物": "الشخصيات على المسرح", "禁漫天堂": "JMComic", "禁漫汉化组": "مجموعة صينية كوميدية محظورة", "禁漫漢化組": "مجموعة صينية كوميدية محظورة", "禁漫线路 {value0} 异常（HTTP {value1}）": "استثناء الخط الهزلي المحظور {value0} (HTTP {value1})", "禁漫：{value0}": "القصص المصورة المحرمة: {value0}", "章节没有图片": "الفصل ليس به صور", "线路 1": "السطر 1", "线路 2": "السطر 2", "线路 3": "السطر 3", "线路 4": "السطر 4", "美漫": "القصص المصورة الأمريكية", "自动模式会在请求失败时依次尝试其他线路": "سيحاول الوضع التلقائي الأسطر الأخرى بالتسلسل عند فشل الطلب.", "类别": "الفئات", "热门关键词（全部字段）": "كلمات شائعة (كل الحقول)", "主题A漫": "مواضيع القصص المصورة", "角色 / 扮演": "الشخصيات والأدوار", "特殊PLAY": "مواضيع خاصة", "最新A漫": "أحدث القصص المصورة", "角色扮演": "تقمص الشخصيات", "禁漫书库": "مكتبة JM"},
   },
   key: 'jm',
   name: '禁漫天堂',
-  version: '0.0.17', minAppVersion: '0.9.2',
+  version: '0.0.18', minAppVersion: '0.9.2',
   type: 'comic',
   category: 'doujin',
   color: '#F7841E',
@@ -112,6 +120,70 @@ Park.register({
             { value: '3D', label: '3D' },
             { value: '禁漫漢化組', label: '禁漫汉化组' },
           ],
+        },
+        {
+          key: 'sort',
+          label: '排序',
+          default: 'mr',
+          values: [
+            { value: 'mr', label: '最新' },
+            { value: 'mv', label: '最多观看' },
+            { value: 'mv_w', label: '本周热门' },
+            { value: 'tf', label: '最多喜欢' },
+            { value: 'mp', label: '最多图片' },
+          ],
+        },
+      ],
+    },
+    {
+      key: 'tags',
+      label: '类别',
+      options: [
+        {
+          key: 'kind',
+          label: '类别',
+          default: 'latest',
+          values: [
+            { value: 'latest', label: '最新A漫' },
+            { value: 'cosplay', label: '角色扮演' },
+            { value: '3D', label: '3D' },
+            { value: 'library', label: '禁漫书库' },
+          ],
+        },
+        {
+          key: 'hot',
+          label: '热门关键词（全部字段）',
+          type: 'multi',
+          default: [],
+          values: jmThemes.hot.map(value => ({ value, label: value })),
+        },
+        {
+          key: 'theme',
+          label: '主题A漫',
+          type: 'multi',
+          default: [],
+          values: jmThemes.theme.map(value => ({ value, label: value })),
+        },
+        {
+          key: 'role',
+          label: '角色 / 扮演',
+          type: 'multi',
+          default: [],
+          values: jmThemes.role.map(value => ({ value, label: value })),
+        },
+        {
+          key: 'play',
+          label: '特殊PLAY',
+          type: 'multi',
+          default: [],
+          values: jmThemes.play.map(value => ({ value, label: value })),
+        },
+        {
+          key: 'other',
+          label: '其他',
+          type: 'multi',
+          default: [],
+          values: jmThemes.other.map(value => ({ value, label: value })),
         },
         {
           key: 'sort',
@@ -417,13 +489,17 @@ Park.register({
     return `${this.imageHost}/media/albums/${id}_3x4.jpg`;
   },
 
+  cleanText(value) {
+    return String(value || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  },
+
   toItem(e) {
-    const cat = (e.category && e.category.title) || '';
-    const sub = (e.category_sub && e.category_sub.title) || '';
+    const cat = this.cleanText((e.category && e.category.title) || '');
+    const sub = this.cleanText((e.category_sub && e.category_sub.title) || '');
     return {
       id: String(e.id),
-      title: e.name || `JM${e.id}`,
-      subtitle: e.author || '',
+      title: this.cleanText(e.name) || `JM${e.id}`,
+      subtitle: this.cleanText(Array.isArray(e.author) ? e.author.join(', ') : e.author),
       cover: this.cover(e.id),
       coverAspect: 0.75,
       category: sub && sub !== cat ? `${cat}·${sub}` : cat,
@@ -442,6 +518,45 @@ Park.register({
     return { items, page, totalPages, total, hasNext: totalPages ? page < totalPages : items.length >= 80 };
   },
 
+
+  pickedTags(options) {
+    const picked = [];
+    const seen = new Set();
+    for (const [key, allowed] of Object.entries(jmThemes)) {
+      const raw = options[key];
+      const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+      for (const item of list) {
+        const name = String(item || '').trim();
+        if (!name) continue;
+        if (!allowed.includes(name)) throw Park.error('CONFIG', '筛选参数无效');
+        if (seen.has(name)) continue;
+        seen.add(name);
+        picked.push(name);
+      }
+    }
+    return picked;
+  },
+
+  async themeFeed(options, page) {
+    const kind = String(options.kind || 'latest');
+    if (!['latest', 'cosplay', '3D', 'library'].includes(kind)) throw Park.error('CONFIG', '筛选参数无效');
+    const sort = String(options.sort || 'mr');
+    if (!['mr', 'mv', 'mv_w', 'tf', 'mp'].includes(sort)) throw Park.error('CONFIG', '筛选参数无效');
+    const tags = this.pickedTags(options);
+    const extra = kind === 'cosplay' ? '角色扮演' : kind === '3D' ? '3D' : kind === 'library' ? '禁漫书库' : '';
+    if (extra && !tags.includes(extra)) tags.unshift(extra);
+    if (!tags.length) return this.filter('0', sort, page);
+    // /categories/filter 的 c 只认站点分类，标签名会被忽略并退回全部最新。
+    // 热门关键词包含作者和作品名，只有这组或特殊类别参与时才使用全字段匹配。
+    const data = await this.api('/search', {
+      search_query: tags.map((name) => '+' + name).join(' '),
+      page,
+      o: sort,
+      main_tag: extra || options.hot?.length ? '0' : '3',
+    });
+    return this.pageOf(data, page);
+  },
+
   async feed(key, req) {
     const page = Math.max(1, req.page || 1);
     const o = req.options || {};
@@ -455,6 +570,7 @@ Park.register({
     }
     if (key === 'latest') return this.filter('0', 'mr', page);
     if (key === 'ranking') return this.filter('0', o.period || 'mv_m', page);
+    if (key === 'tags') return this.themeFeed(o, page);
     return this.filter(o.category || 'doujin', o.sort || 'mr', page);
   },
 
@@ -558,7 +674,7 @@ Park.register({
         : null;
     return {
       id: aid,
-      title: d.name,
+      title: this.cleanText(d.name) || `JM${aid}`,
       subtitle: `JM${aid}`,
       cover: this.cover(aid),
       url: `https://18comic.vip/album/${aid}/`,

@@ -2965,8 +2965,9 @@ private struct AppleSettingsForm<Content: View>: View {
         .frame(maxWidth: .infinity)
     }
 
+    @ViewBuilder
     private var primary: some View {
-        Button {
+        let button = Button {
             if confirmingAge { Task { await access.load(confirmAge: true) } }
             else if choosingInterests { complete(allSelected ? [] : categories) }
             else { choosingInterests = true }
@@ -2979,7 +2980,13 @@ private struct AppleSettingsForm<Content: View>: View {
         .buttonStyle(.borderedProminent)
         .disabled(choosingInterests && categories.isEmpty)
         #if os(macOS)
-        .keyboardShortcut(choosingInterests ? .defaultAction : nil)
+        if choosingInterests {
+            button.keyboardShortcut(.defaultAction)
+        } else {
+            button
+        }
+        #else
+        button
         #endif
     }
 

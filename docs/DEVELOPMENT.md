@@ -136,6 +136,10 @@ Android、Apple 通过共享核心按调用创建和关闭 QuickJS 实例，所�
 
 ## 检查与验证
 
+合入 `main` 的 PR 只能修改已有站点插件。可以更新脚本内容、版本和描述，也可以调整清单顺序。禁止增删、移动或重命名 `assets/sources/` 下的脚本，清单中的插件 `key` 和对应的 `file` 必须保持不变。新增站点请提交「新站点接入请求」Issue。
+
+工作流从 `main` 读取检查脚本，将插件检查和提交署名检查一起报告到必过项 `Human attribution policy`。本地可运行 `node tools/check_pr_sources.mjs $(git rev-parse origin/main) $(git rev-parse HEAD)` 检查从共同祖先到当前提交的净变化。
+
 在仓库根目录运行 `.\tools\check.ps1`，检查八语言文案和官方插件清单。各平台编译与实际运行通过自己的入口验收。修改公共契约 `assets/public-contract.json` 后，运行 `pnpm --dir clients/web run contract:generate` 并同步对应平台的生成定义。
 
 - 所有测试、复现脚本、夹具和测试产物统一放在仓库根目录的 `test/`，由 `.gitignore` 排除。

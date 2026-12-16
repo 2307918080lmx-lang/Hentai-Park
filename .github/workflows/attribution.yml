@@ -1,4 +1,4 @@
-name: Commit attribution
+name: PR policy
 on:
   pull_request_target:
     branches: [main]
@@ -27,14 +27,16 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-      - name: Inspect commit metadata
+      - name: Check site plugin changes and commit attribution
         id: inspect
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
           git fetch --no-tags origin "$HEAD_SHA"
-          node tools/check_attribution.mjs history "$HEAD_SHA" "$(git rev-parse HEAD)"
+          BASE_SHA=$(git rev-parse HEAD)
+          node tools/check_pr_sources.mjs "$BASE_SHA" "$HEAD_SHA"
+          node tools/check_attribution.mjs history "$HEAD_SHA" "$BASE_SHA"
       - name: Report the result on the proposed commit
         if: always() && steps.inspect.outcome != 'skipped'
         env:
@@ -42,7 +44,10 @@ jobs:
           RESULT: ${{ steps.inspect.outcome }}
         run: |
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          # Keep the check name required by the main branch ruleset.
           gh api "repos/$GITHUB_REPOSITORY/check-runs" --method POST --silent \
             -f name="Human attribution policy" -f head_sha="$HEAD_SHA" \
             -f status=completed -f conclusion="$RESULT" \
+            -f 'output[title]=Site plugins and commit attribution' \
+            -f 'output[summary]=PRs may only modify existing site plugins. See the workflow logs for details.' \
             -f details_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

@@ -2076,6 +2076,7 @@ dependencies = [
  "cookie",
  "fs2",
  "getrandom 0.2.17",
+ "http",
  "park-domain",
  "park-media",
  "park-net",

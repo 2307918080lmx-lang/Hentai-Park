@@ -190,7 +190,7 @@ export function ReverseSearch({ navigate }: { navigate: (to: string) => void }) 
     }
     try {
       const selected = chosenSources.length ? chosenSources : source ? [source] : [];
-      const contentBase64 = await normalizeSearchImage(file!, abort.signal);
+      const contentBase64 = more ? '' : await normalizeSearchImage(file!, abort.signal);
       if (!more) cursors.current.clear();
       const pending = more ? selected.filter((key) => cursors.current.get(key)) : selected;
       const settled = await Promise.allSettled(

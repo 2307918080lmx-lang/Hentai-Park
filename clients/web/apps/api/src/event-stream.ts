@@ -100,8 +100,12 @@ export function registerEvents(
     let ticks = 0;
     heartbeatTimer = setInterval(() => {
       push();
-      if (!closed && ++ticks % 5 === 0) {
-        reply.raw.write(': heartbeat\n\n');
+      if (!closed && !reply.raw.destroyed && !reply.raw.writableNeedDrain && ++ticks % 5 === 0) {
+        try {
+          reply.raw.write(': heartbeat\n\n');
+        } catch {
+          stop();
+        }
       }
     }, 3000);
     heartbeatTimer.unref();

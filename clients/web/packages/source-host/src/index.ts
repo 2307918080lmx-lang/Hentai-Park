@@ -417,9 +417,11 @@ export async function fetchPinnedResource(
             resHeaders.append(res.rawHeaders[i]!, res.rawHeaders[i + 1]!);
           }
           const status = res.statusCode ?? 502;
+          const emptyBody = options.method === 'HEAD' || [204, 205, 304].includes(status);
+          if (emptyBody) res.resume();
           done(
             new Response(
-              options.method === 'HEAD' || [204, 205, 304].includes(status)
+              emptyBody
                 ? null
                 : (Readable.toWeb(res) as ReadableStream<Uint8Array>),
               { status, headers: resHeaders },
@@ -590,10 +592,13 @@ export class NetworkBroker {
             });
 
       if (sourceTarget && this.jar) {
-        for (const cookie of response.headers.getSetCookie()) {
-          await this.jar.setCookie(cookie, target.href, { ignoreError: true });
+        const setCookies = response.headers.getSetCookie();
+        if (setCookies.length > 0) {
+          for (const cookie of setCookies) {
+            await this.jar.setCookie(cookie, target.href, { ignoreError: true });
+          }
+          await this.persistCookies?.();
         }
-        await this.persistCookies?.();
       }
 
       if (REDIRECT_STATUSES.has(response.status) && req.followRedirects !== false) {

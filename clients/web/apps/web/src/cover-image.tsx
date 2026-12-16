@@ -1,7 +1,7 @@
 import { uuid } from './uuid.js';
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { api, directImageUrl, mediaUrl, type MediaTokenRequest } from './api.js';
-import { useSharedState } from './native.js';
+import { useSharedSelector } from './native.js';
 import { t } from './i18n.js';
 
 export type CoverScope = 'cards' | 'transient';
@@ -45,7 +45,7 @@ if (typeof window !== 'undefined') {
  * (zero `POST /api/v1/media/tokens` preflight storm, zero JS ReadableStream/Blob duplication, native HTTP cache).
  * Falls back to `api.mediaToken` only for legacy payloads lacking `directUrl`.
  */
-export function CoverImage({
+export const CoverImage = memo(function CoverImage({
   authorization,
   alt,
   className = '',
@@ -64,13 +64,13 @@ export function CoverImage({
   allowUnblur?: boolean;
   openOnError?: boolean;
 }) {
-  const shared = useSharedState();
+  const coverBlur = useSharedSelector((s) => s.coverBlur);
   const direct = directImageUrl(authorization);
   const [attempt, setAttempt] = useState(0);
   const [fallbackToken, setFallbackToken] = useState<string>();
   const [error, setError] = useState<string>();
   const [unblurred, setUnblurred] = useState(false);
-  const [, setBuster] = useState(cacheVersion);
+  const [buster, setBuster] = useState(cacheVersion);
 
   useEffect(() => {
     const listener = () => setBuster(cacheVersion);
@@ -100,9 +100,10 @@ export function CoverImage({
 
   const base = direct ?? (fallbackToken ? mediaUrl(fallbackToken) : undefined);
   let resolvedSrc = base;
-  if (base && (coverRevision || attempt)) {
+  if (base && (coverRevision || attempt || buster)) {
     const url = new URL(base, window.location.href);
     if (coverRevision) url.searchParams.set('coverRefresh', coverRevision);
+    if (buster) url.searchParams.set('v', String(buster));
     if (attempt) url.searchParams.set('retry', String(attempt));
     resolvedSrc = url.href;
   }
@@ -138,7 +139,7 @@ export function CoverImage({
             decoding="async"
             onError={() => setError(t('图片加载失败，请重试。'))}
           />
-          {allowUnblur && shared.coverBlur ? (
+          {allowUnblur && coverBlur ? (
             <button
               type="button"
               className="cover-unblur-btn"
@@ -157,4 +158,4 @@ export function CoverImage({
       )}
     </div>
   );
-}
+});

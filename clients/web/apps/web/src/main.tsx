@@ -6,6 +6,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -30,6 +31,7 @@ import {
   currentRoute,
   navigateClick,
   routes,
+  settingsSectionTitles,
   type Route,
 } from './app/app-context.js';
 import { AppLockGate } from './app-lock.js';
@@ -52,14 +54,14 @@ import {
 } from './native.js';
 import { PageHeader, errorMessage, useAsync, useServerVersion } from './page-ui.js';
 import { DiscoverPage } from './pages/discover-page.js';
-import { OfflinePage } from './data-controls.js';
-import { DownloadsPage } from './pages/downloads-page.js';
-import { LibraryPage } from './pages/library-page.js';
 import { CommentLinkDestination } from './content-controls.js';
 import { PreferenceSettingsContext as PreferenceContext, PreferencesProvider, usePreferences } from './preferences.js';
-import { SettingsPage, settingsSectionTitles } from './settings-page.js';
 
 /* Route-level React.lazy code splitting for secondary/heavy views */
+const OfflinePage = lazy(() => import('./data-controls.js').then((m) => ({ default: m.OfflinePage })));
+const DownloadsPage = lazy(() => import('./pages/downloads-page.js').then((m) => ({ default: m.DownloadsPage })));
+const LibraryPage = lazy(() => import('./pages/library-page.js').then((m) => ({ default: m.LibraryPage })));
+const SettingsPage = lazy(() => import('./settings-page.js').then((m) => ({ default: m.SettingsPage })));
 const SearchPage = lazy(() => import('./pages/search-page.js').then((m) => ({ default: m.SearchPage })));
 const ReverseSearch = lazy(() => import('./pages/search-page.js').then((m) => ({ default: m.ReverseSearch })));
 const SourcePage = lazy(() => import('./pages/source-page.js').then((m) => ({ default: m.SourcePage })));
@@ -431,11 +433,15 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
   const preferences = usePreferences();
   const sourceNameVersion = useServerVersion(['plugin.installed','account.updated','sync.required']);
   const sourceNameState = useAsync(() => allPages(api.sources), [], undefined, { refreshKey: sourceNameVersion });
-  const sourceNames = Object.fromEntries(
-    (sourceNameState.data ?? []).map((item) => [
-      item.source,
-      pluginText(item.manifest ?? {}, String(item.manifest?.name ?? item.source)),
-    ]),
+  const sourceNames = useMemo(
+    () =>
+      Object.fromEntries(
+        (sourceNameState.data ?? []).map((item) => [
+          item.source,
+          pluginText(item.manifest ?? {}, String(item.manifest?.name ?? item.source)),
+        ]),
+      ),
+    [sourceNameState.data, language],
   );
   const [categoryAttempt, setCategoryAttempt] = useState(0);
   const categoryVersion = useServerVersion(['collection.changed', 'backup.restored', 'sync.required']);
@@ -443,11 +449,17 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
     (signal) => request<{ items: LibraryCategory[] }>('/api/v1/categories', { signal }),
     [], undefined, { refreshKey: categoryVersion + categoryAttempt },
   );
-  const items = categories.data?.items ?? [];
-  const categoryCatalog = {
-    items, names: Object.fromEntries(items.map(({ id, name }) => [id, name])),
-    loading: categories.loading, error: categories.error, retry: () => setCategoryAttempt(value => value + 1),
-  };
+  const retryCategories = useCallback(() => setCategoryAttempt((value) => value + 1), []);
+  const categoryCatalog = useMemo(() => {
+    const items = categories.data?.items ?? [];
+    return {
+      items,
+      names: Object.fromEntries(items.map(({ id, name }) => [id, name])),
+      loading: categories.loading,
+      error: categories.error,
+      retry: retryCategories,
+    };
+  }, [categories.data, categories.loading, categories.error, retryCategories]);
 
   const [location, setLocation] = useState(currentRoute());
   const shared = useSharedState();
@@ -677,7 +689,6 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
       ) {
         return;
       }
-      sharedStateStore.setState((value) => value);
       schedule();
     };
 
@@ -1166,21 +1177,27 @@ function RouterSwitch({
       ) : null}
       {mountedRoots.library ? (
         <KeepAliveView active={isLibraryRoot} storageKey="/library" incognito={incognito}>
-          <LibraryPage
-            navigate={navigate}
-            view={params.get('view') === 'recent' ? 'recent' : 'favorites'}
-            category={params.get('category') ?? ''}
-          />
+          <Suspense fallback={<StatusMessage title={t('正在加载')} />}>
+            <LibraryPage
+              navigate={navigate}
+              view={params.get('view') === 'recent' ? 'recent' : 'favorites'}
+              category={params.get('category') ?? ''}
+            />
+          </Suspense>
         </KeepAliveView>
       ) : null}
       {mountedRoots.downloads ? (
         <KeepAliveView active={isDownloadsRoot} storageKey="/downloads" incognito={incognito}>
-          <DownloadsPage active={isDownloadsRoot} navigate={navigate} />
+          <Suspense fallback={<StatusMessage title={t('正在加载')} />}>
+            <DownloadsPage active={isDownloadsRoot} navigate={navigate} />
+          </Suspense>
         </KeepAliveView>
       ) : null}
       {mountedRoots.settings ? (
         <KeepAliveView active={isSettingsRoot} storageKey="/settings" incognito={incognito}>
-          <SettingsPage navigate={navigate} />
+          <Suspense fallback={<StatusMessage title={t('正在加载')} />}>
+            <SettingsPage navigate={navigate} />
+          </Suspense>
         </KeepAliveView>
       ) : null}
 

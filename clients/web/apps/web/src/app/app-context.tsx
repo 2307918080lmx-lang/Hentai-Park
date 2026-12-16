@@ -17,6 +17,21 @@ export const CategoryCatalog = createContext<{
   retry: () => void;
 }>({ names: {}, items: [], loading: true, retry: () => {} });
 
+export const settingsSectionTitles = {
+  appearance: '外观',
+  reading: '阅读',
+  shortVideo: '短视频',
+  shelf: '收藏与下载',
+  search: '搜索与翻译',
+  network: '网络',
+  privacy: '隐私与安全',
+  subscriptions: '订阅与通知',
+  filter: '内容过滤',
+  storage: '存储',
+  backup: '备份',
+  about: '关于',
+} as const;
+
 export type Route = { path: string; label: string; href?: string };
 export const routes: Route[] = [
   { path: '/discover', label: '发现' },
@@ -121,19 +136,34 @@ export function KeepAliveView({
   // Capture scrollY synchronously on user scroll while active — BEFORE display:none collapses the DOM to 0.
   useEffect(() => {
     if (!active || typeof window === 'undefined') return;
-    const onScroll = () => {
-      if (restoring.current) return;
-      savedScroll.current = window.scrollY;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const flush = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
       if (storageKey && incognito === false) {
         try {
-          sessionStorage.setItem(`hp-scroll:${storageKey}`, String(window.scrollY));
+          sessionStorage.setItem(`hp-scroll:${storageKey}`, String(savedScroll.current));
         } catch {
           /* optional */
         }
       }
     };
+    const onScroll = () => {
+      if (restoring.current) return;
+      savedScroll.current = window.scrollY;
+      if (timer === undefined && storageKey && incognito === false) {
+        timer = setTimeout(flush, 200);
+      }
+    };
     window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
+    window.addEventListener('pagehide', flush);
+    return () => {
+      flush();
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('scroll', onScroll);
+    };
   }, [active, storageKey, incognito]);
 
   useLayoutEffect(() => {

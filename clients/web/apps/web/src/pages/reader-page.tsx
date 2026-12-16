@@ -67,7 +67,7 @@ export function AuthorizedImage({
 
   useEffect(() => {
     const node = root.current;
-    if (!node || !active) {
+    if (controlled || !node || !active) {
       setNear(false);
       return;
     }
@@ -100,7 +100,7 @@ export function AuthorizedImage({
       window.removeEventListener('resize', check);
       document.removeEventListener('visibilitychange', update);
     };
-  }, [active]);
+  }, [active, controlled]);
 
   useEffect(() => {
     setError(undefined);
@@ -123,13 +123,20 @@ export function AuthorizedImage({
   }, [authorization, direct, retryGeneration, attempt, near, controlled, active]);
 
   const shouldRender = (near || controlled) && active;
-  const resolvedSrc = !shouldRender
-    ? undefined
-    : direct
-      ? direct + (attempt > 0 || retryGeneration > 0 ? `?retry=${retryGeneration}_${attempt}` : '')
-      : fallbackToken
-        ? mediaUrl(fallbackToken)
-        : undefined;
+  let resolvedSrc: string | undefined;
+  if (shouldRender) {
+    if (direct) {
+      if (attempt > 0 || retryGeneration > 0) {
+        const url = new URL(direct, window.location.href);
+        url.searchParams.set('retry', `${retryGeneration}_${attempt}`);
+        resolvedSrc = url.href;
+      } else {
+        resolvedSrc = direct;
+      }
+    } else if (fallbackToken) {
+      resolvedSrc = mediaUrl(fallbackToken);
+    }
+  }
 
   const renderImage = useCallback((image: HTMLImageElement) => {
     try {

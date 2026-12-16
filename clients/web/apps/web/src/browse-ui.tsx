@@ -200,12 +200,17 @@ export function ContentShelf({
     if (!element) return;
     const cover = element.querySelector<HTMLElement>('.cover');
     const card = element.querySelector<HTMLElement>('.work-card');
-    const update = () => {
-      setScrollable(element.scrollWidth > element.clientWidth + 2);
-      setEdges({
-        start: Math.abs(element.scrollLeft) < 2,
-        end: Math.abs(element.scrollLeft) + element.clientWidth >= element.scrollWidth - 2,
-      });
+    let rafId: number | undefined;
+    const updateEdges = () => {
+      rafId = undefined;
+      const nextScrollable = element.scrollWidth > element.clientWidth + 2;
+      const nextStart = Math.abs(element.scrollLeft) < 2;
+      const nextEnd = Math.abs(element.scrollLeft) + element.clientWidth >= element.scrollWidth - 2;
+      setScrollable((prev) => (prev === nextScrollable ? prev : nextScrollable));
+      setEdges((prev) => (prev.start === nextStart && prev.end === nextEnd ? prev : { start: nextStart, end: nextEnd }));
+    };
+    const updateLayout = () => {
+      updateEdges();
       const target = cover && cover.getBoundingClientRect().height > 0 ? cover : card;
       if (target && element.parentElement) {
         const bounds = target.getBoundingClientRect();
@@ -215,18 +220,21 @@ export function ContentShelf({
         );
       }
     };
-    const observer = new ResizeObserver(update);
+    const onScroll = () => {
+      if (rafId === undefined) rafId = requestAnimationFrame(updateEdges);
+    };
+    const observer = new ResizeObserver(updateLayout);
     observer.observe(element);
     if (cover) observer.observe(cover);
     if (card) observer.observe(card);
-    update();
-    element.addEventListener('scroll', update, { passive: true });
+    updateLayout();
+    element.addEventListener('scroll', onScroll, { passive: true });
     return () => {
+      if (rafId !== undefined) cancelAnimationFrame(rafId);
       observer.disconnect();
-      element.removeEventListener('scroll', update);
+      element.removeEventListener('scroll', onScroll);
     };
   }, [items.length, loadingMore]);
-
   const move = (direction: number) => {
     const element = track.current;
     if (element) {

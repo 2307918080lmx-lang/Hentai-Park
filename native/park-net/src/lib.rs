@@ -1,5 +1,6 @@
 pub mod chat;
 mod connect;
+mod dns;
 mod jar;
 mod model;
 mod policy;

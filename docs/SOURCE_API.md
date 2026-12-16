@@ -645,13 +645,13 @@ await this.http.request({
   timeout: 15000,
   responseType: 'text' | 'base64',
   followRedirects: false, // 可选，默认 true；仅原生网络支持
-  connectAddress: '<站点公布的公网 IPv4>', // 可选；仅 HTTPS 443 原生请求
+  connectAddress: '<站点公布的公网 IPv4 或 IPv6>', // 可选；仅 HTTPS 443 原生请求
 });
 // → { status, headers, body, url, ok, json() }
 ```
 
 - `text()` / `json()` 遇到非 2xx 自动抛错（404 → `NOT_FOUND`）。Cookie 自动保存，并按每次重定向的目标地址重新选择。
-- `connectAddress` 仅替换声明域名的 TCP 连接地址，保留原 URL、Host、SNI、系统证书校验、Cookie 分区与重定向策略；不允许私网、保留地址、HTTP 或非 443 端口。不自动回退浏览器。设置代理时仍经代理连接，不绕过用户代理；跨主机重定向恢复正常解析。插件可使用源站公布的地址提示，不能关闭 TLS 校验或向明文地址发送凭据。
+- `connectAddress` 仅替换声明域名的 TCP 连接地址，保留原 URL、Host、SNI、系统证书校验、Cookie 分区与重定向策略；允许公网 IPv4 或 IPv6，不允许私网、保留地址、HTTP 或非 443 端口。提示地址连接失败后回退正常 DNS/DoH 解析，仍校验原域名证书。不自动回退浏览器。设置代理时仍经代理连接，不绕过用户代理；提示地址失败时由代理侧解析域名，跨主机重定向恢复正常解析。插件可使用源站公布的地址提示，不能关闭 TLS 校验或向明文地址发送凭据。
 - 原生网络设置 `followRedirects: false` 时返回原始 30x 响应和 `Location`，不访问跳转目标；浏览器网络不支持该选项并返回 `CONFIG`。需要检查 30x 时用 `request()` / `get()`，不要用要求 2xx 的 `text()` / `json()`。
 - `bodyBase64` 是原始二进制请求体（最多 2 MiB），不能与 `body` 或浏览器模式同时使用；与文本请求使用相同的域名隔离、TLS 和重定向规则。插件不能自行开放浏览器网络、WebSocket 或任意文件访问。
 - 文件上传使用 `multipart: {fields: {name: '文本'}, file: {name: 'file', filename: 'image.png', mimeType: 'image/png', base64: '...'}}`，与 `json/form/body/bodyBase64` 互斥，仅用于原生网络。运行时生成边界、编码 UTF-8 字段和二进制文件，并通过 `bodyBase64` 发送；完整请求体上限仍为 2 MiB。字段名、文件名仅允许 1–100 位 ASCII 字母、数字、下划线、点或短横线，文本字段最多 4096 字符，文件类型限 PNG、JPEG、WebP、GIF。不要上传本机路径、原始文件名或凭据。

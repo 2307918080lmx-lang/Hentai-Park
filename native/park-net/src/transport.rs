@@ -601,9 +601,8 @@ impl Transport {
             return Err(Error::Blocked);
         }
         if request.connect_address.is_some_and(|ip| {
-            !ip.is_ipv4()
-                || !public_address(ip)
-                || matches!(ip,IpAddr::V4(v) if matches!(v.octets(),[198,18|19,_,_]))
+            !public_address(ip)
+                || matches!(ip, IpAddr::V4(v) if matches!(v.octets(), [198, 18 | 19, _, _]))
         }) || request.connect_address.is_some()
             && (!public_https(&request.url) || authorize(&request.url, domains).is_err())
         {

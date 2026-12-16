@@ -1,4 +1,4 @@
-use crate::{policy::public_address, Error};
+use crate::{dns::ResolveSource, policy::public_address, Error};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use percent_encoding::percent_decode_str;
 use rustls::{pki_types::ServerName, ClientConfig};
@@ -6,7 +6,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::{lookup_host, TcpStream};
+use tokio::net::TcpStream;
 use tokio::task::JoinSet;
 use tokio_rustls::TlsConnector;
 use url::Url;
@@ -15,12 +15,28 @@ pub(crate) trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
 pub(crate) type Socket = Box<dyn Stream>;
 
+fn classify_tls_error(error: &std::io::Error) -> Error {
+    let Some(rustls_error) = error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<rustls::Error>())
+    else {
+        return Error::Connection;
+    };
+    match rustls_error {
+        rustls::Error::InvalidCertificate(_)
+        | rustls::Error::NoCertificatesPresented
+        | rustls::Error::UnsupportedNameType
+        | rustls::Error::InvalidCertRevocationList(_) => Error::Tls,
+        _ => Error::Connection,
+    }
+}
+
 async fn tls(io: Socket, host: &str, config: Arc<ClientConfig>) -> Result<(Socket, bool), Error> {
     let name = ServerName::try_from(host.to_owned()).map_err(|_| Error::Blocked)?;
     let stream = TlsConnector::from(config)
         .connect(name, io)
         .await
-        .map_err(|_| Error::Tls)?;
+        .map_err(|error| classify_tls_error(&error))?;
     let h2 = stream.get_ref().1.alpn_protocol() == Some(b"h2".as_slice());
     Ok((Box::new(stream), h2))
 }
@@ -116,13 +132,8 @@ fn proxy_host_allowed(host: &str, policy: &AddressPolicy) -> bool {
         && !lower.ends_with(".local")
 }
 
-fn filter_public_addresses(addresses: &mut Vec<SocketAddr>, allow_mihomo: bool) {
-    addresses.retain(|address| {
-        public_address(address.ip())
-            || (allow_mihomo
-                && matches!(address.ip(), IpAddr::V6(ip)
-                if ip.segments()[..3] == [0xfdfe, 0xdcba, 0x9876]))
-    });
+fn mihomo_address(ip: IpAddr) -> bool {
+    matches!(ip, IpAddr::V6(ip) if ip.segments()[..3] == [0xfdfe, 0xdcba, 0x9876])
 }
 
 fn interleave_addresses(addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
@@ -168,15 +179,15 @@ async fn connect_direct_addr(
         let stream = TcpStream::connect(address)
             .await
             .map_err(|_| Error::Connection)?;
+        let _ = stream.set_nodelay(true);
         if stream.peer_addr().map_err(|_| Error::Network)? != address {
             return Err(Error::Blocked);
         }
         let socket: Socket = Box::new(stream);
-        if https {
-            tls(socket, &host, config).await
-        } else {
-            Ok((socket, false))
+        if !https {
+            return Ok((socket, false));
         }
+        tls(socket, &host, config).await
     })
     .await
     .map_err(|_| Error::Timeout)?
@@ -206,65 +217,38 @@ pub(crate) async fn connect_model(
     )
     .await
 }
-pub(crate) async fn connect(
-    url: &Url,
-    pinned: Option<IpAddr>,
-    proxy: Option<&Url>,
-    config: Arc<ClientConfig>,
-    policy: AddressPolicy,
-) -> Result<(Socket, bool), Error> {
-    let host = url
-        .host_str()
-        .ok_or(Error::Blocked)?
-        .trim_matches(['[', ']']);
-    let port = url.port_or_known_default().ok_or(Error::Blocked)?;
-    let https = url.scheme() == "https";
-
-    if let Some(proxy) = proxy {
-        let target = if let Some(ip) = pinned {
-            if !matches!(policy, AddressPolicy::Model) && !public_address(ip) {
-                return Err(Error::Blocked);
-            }
-            SocketAddr::new(ip, port).to_string()
-        } else {
-            // HTTP 代理链路直接发送经策略核准的域名，避免被本地污染 DNS 阻断或篡改目标。
-            // HTTPS 连接随后会在隧道内完成针对原域名的完整 TLS 证书校验。
-            if !proxy_host_allowed(host, &policy) {
-                return Err(Error::Blocked);
-            }
-            if host.contains(':') {
-                format!("[{host}]:{port}")
-            } else {
-                format!("{host}:{port}")
-            }
-        };
-        let attempt = async {
-            let socket = tunnel(proxy, &target, config.clone()).await?;
-            if https {
-                tls(socket, host, config.clone()).await
-            } else {
-                Ok((socket, false))
-            }
-        };
-        return tokio::time::timeout(Duration::from_secs(10), attempt)
-            .await
-            .map_err(|_| Error::Timeout)?;
+fn same_addresses(left: &[SocketAddr], right: &[SocketAddr]) -> bool {
+    if left.len() != right.len() {
+        return false;
     }
+    let mut left = left.to_vec();
+    let mut right = right.to_vec();
+    left.sort_unstable();
+    right.sort_unstable();
+    left == right
+}
 
-    let mut addresses = if let Some(ip) = pinned {
-        vec![SocketAddr::new(ip, port)]
+fn retryable_connect_failure(error: Error) -> bool {
+    matches!(
+        error,
+        Error::Tls | Error::Connection | Error::Network | Error::Timeout
+    )
+}
+
+fn format_authority(host: &str, port: u16) -> String {
+    if host.contains(':') {
+        format!("[{host}]:{port}")
     } else {
-        lookup_host((host, port))
-            .await
-            .map_err(|_| Error::Dns)?
-            .collect()
-    };
-    if matches!(policy, AddressPolicy::AllPublic) {
-        // Only HTTPS DNS answers can use the proxy pool. Connect to the filtered IPs directly.
-        let allow_mihomo =
-            https && pinned.is_none() && matches!(url.host(), Some(url::Host::Domain(_)));
-        filter_public_addresses(&mut addresses, allow_mihomo);
+        format!("{host}:{port}")
     }
+}
+
+async fn connect_any(
+    addresses: Vec<SocketAddr>,
+    host: &str,
+    https: bool,
+    config: Arc<ClientConfig>,
+) -> Result<(Socket, bool), Error> {
     if addresses.is_empty() {
         return Err(Error::Blocked);
     }
@@ -308,7 +292,7 @@ pub(crate) async fn connect(
             res = set.join_next() => {
                 match res {
                     Some(Ok(Ok(conn))) => return Ok(conn),
-                    Some(Ok(Err(err))) => last = err,
+                    Some(Ok(Err(error))) => last = error,
                     Some(Err(_)) => last = Error::Network,
                     None => break,
                 }
@@ -330,6 +314,125 @@ pub(crate) async fn connect(
         }
     }
     Err(last)
+}
+
+pub(crate) async fn connect(
+    url: &Url,
+    pinned: Option<IpAddr>,
+    proxy: Option<&Url>,
+    config: Arc<ClientConfig>,
+    policy: AddressPolicy,
+) -> Result<(Socket, bool), Error> {
+    let host = url
+        .host_str()
+        .ok_or(Error::Blocked)?
+        .trim_matches(['[', ']']);
+    let port = url.port_or_known_default().ok_or(Error::Blocked)?;
+    let https = url.scheme() == "https";
+    let domain_host = matches!(url.host(), Some(url::Host::Domain(_)));
+
+    if let Some(proxy) = proxy {
+        let pinned_target = if let Some(ip) = pinned {
+            if !matches!(policy, AddressPolicy::Model) && !public_address(ip) {
+                return Err(Error::Blocked);
+            }
+            Some(SocketAddr::new(ip, port).to_string())
+        } else {
+            None
+        };
+        let domain_target = proxy_host_allowed(host, &policy).then(|| format_authority(host, port));
+        let mut targets = Vec::new();
+        if let Some(target) = pinned_target {
+            targets.push(target);
+        }
+        if let Some(target) = domain_target {
+            if targets.last() != Some(&target) {
+                targets.push(target);
+            }
+        }
+        if targets.is_empty() {
+            return Err(Error::Blocked);
+        }
+        let mut last = Error::Network;
+        for target in targets {
+            let attempt = async {
+                let socket = tunnel(proxy, &target, config.clone()).await?;
+                if https {
+                    tls(socket, host, config.clone()).await
+                } else {
+                    Ok((socket, false))
+                }
+            };
+            match tokio::time::timeout(Duration::from_secs(10), attempt).await {
+                Ok(Ok(conn)) => return Ok(conn),
+                Ok(Err(error)) => last = error,
+                Err(_) => last = Error::Timeout,
+            }
+        }
+        return Err(last);
+    }
+
+    let allow_mihomo = https && domain_host;
+    let accept = |address: &SocketAddr| match policy {
+        AddressPolicy::AllPublic => {
+            public_address(address.ip()) || (allow_mihomo && mihomo_address(address.ip()))
+        }
+        AddressPolicy::Model => true,
+    };
+
+    let mut last;
+    let (addresses, source) = if let Some(ip) = pinned {
+        let pinned_address = SocketAddr::new(ip, port);
+        if matches!(policy, AddressPolicy::AllPublic) && !public_address(ip) {
+            return Err(Error::Blocked);
+        }
+        match connect_any(vec![pinned_address], host, https, config.clone()).await {
+            Ok(conn) => return Ok(conn),
+            Err(error) => last = error,
+        }
+        // 站点提示的单个连接地址失败后，回退到正常解析并继续校验原域名证书。
+        let resolved = match crate::dns::resolve(host, port, config.clone(), accept).await {
+            Ok(resolved) => resolved,
+            Err(_) => return Err(last),
+        };
+        if same_addresses(&resolved.0, &[pinned_address]) {
+            return Err(last);
+        }
+        resolved
+    } else {
+        crate::dns::resolve(host, port, config.clone(), accept).await?
+    };
+
+    match connect_any(addresses.clone(), host, https, config.clone()).await {
+        Ok(conn) => return Ok(conn),
+        Err(error) => last = error,
+    }
+    if !domain_host || !retryable_connect_failure(last) {
+        return Err(last);
+    }
+    if matches!(source, ResolveSource::Cached | ResolveSource::Doh) {
+        crate::dns::invalidate(host);
+    }
+    if source == ResolveSource::Doh {
+        return Err(last);
+    }
+    // 系统解析或旧缓存得到的地址连接失败时，用 DoH 重新解析同一域名再试一次。
+    match crate::dns::resolve_doh(host, port, config.clone(), accept).await {
+        Ok(refreshed) if !same_addresses(&refreshed, &addresses) => {
+            match connect_any(refreshed, host, https, config.clone()).await {
+                Ok(conn) => Ok(conn),
+                Err(error) => {
+                    crate::dns::invalidate(host);
+                    Err(error)
+                }
+            }
+        }
+        Ok(_) => {
+            crate::dns::invalidate(host);
+            Err(last)
+        }
+        Err(_) => Err(last),
+    }
 }
 
 #[cfg(test)]
@@ -364,5 +467,32 @@ mod tests {
             &AddressPolicy::AllPublic
         ));
         assert!(proxy_host_allowed("localhost", &AddressPolicy::Model));
+    }
+
+    #[test]
+    fn address_set_comparison_ignores_order() {
+        let a = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)), 443);
+        let b = SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 443);
+        assert!(same_addresses(&[a, b], &[b, a]));
+        assert!(!same_addresses(&[a], &[a, b]));
+        let c = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 443);
+        assert!(!same_addresses(&[a], &[c]));
+    }
+
+    #[test]
+    fn tls_errors_separate_certificate_failures_from_io_resets() {
+        let cert = std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer),
+        );
+        assert!(matches!(classify_tls_error(&cert), Error::Tls));
+        let reset = std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "tls handshake eof");
+        assert!(matches!(classify_tls_error(&reset), Error::Connection));
+    }
+
+    #[test]
+    fn formats_ipv6_authority_with_brackets() {
+        assert_eq!(format_authority("2001:db8::1", 443), "[2001:db8::1]:443");
+        assert_eq!(format_authority("example.com", 443), "example.com:443");
     }
 }

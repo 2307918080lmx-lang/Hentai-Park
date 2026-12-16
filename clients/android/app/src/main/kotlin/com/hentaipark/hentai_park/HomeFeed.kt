@@ -120,6 +120,7 @@ internal class HomeFeed(val arguments: String, val proxy: String, private val st
         } catch (_: ManualReadDismissed) {
             error = "需要确认访问"
         } catch (e: Exception) {
+            RuntimeJournal.sourceFailure(RuntimeJournal.Event.SourceFeed, e)
             if (e is SourceFailure.LoginRequired || e is SourceFailure.AccessDenied ||
                 e is SourceFailure.Configuration || e is SourceFailure.Unsupported) {
                 items.clear()

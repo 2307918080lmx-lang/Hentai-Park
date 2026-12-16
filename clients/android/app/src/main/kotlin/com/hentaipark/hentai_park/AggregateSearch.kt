@@ -39,26 +39,45 @@ private class ConfirmationNeeded : Exception()
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun AggregateSearch(store:ProgressStore,prefs:ReaderPreferences,available:List<JSONObject>,initialKeyword:String="",searchLabel:String="搜索",initialDomain:String="",referenceSites:List<JSONObject> = available){
-    val context=LocalContext.current
+internal fun AggregateSearch(
+    store: ProgressStore, prefs: ReaderPreferences, available: List<JSONObject>, initialKeyword: String = "",
+    searchLabel: String = "搜索", initialDomain: String = "", referenceSites: List<JSONObject> = available,
+    initialDimension: String = "all", initialMedia: String = "all",
+) {
+    val context = LocalContext.current
     var domain by rememberSaveable { mutableStateOf(initialDomain) }
-    val bucket = remember(domain) { if (domain.isEmpty()) listOf("all") else listOf("domain",domain) }
+    var dimension by rememberSaveable { mutableStateOf(initialDimension) }
+    var media by rememberSaveable { mutableStateOf(initialMedia) }
+    // The storage contract accepts ["all"] or ["domain", id]; a temporary
+    // media/dimension refinement must not orphan existing search history.
+    val bucket = remember(domain) { if (domain.isEmpty()) listOf("all") else listOf("domain", domain) }
     val showModeSwitch = remember(referenceSites) {
         referenceSites.any { it.optBoolean("metadata") || (it.optBoolean("rankingOnly") && it.optBoolean("metadataDetail")) }
     }
     var metadataMode by rememberSaveable { mutableStateOf(false) }
-    val sites = remember(metadataMode, referenceSites, available, domain) {
-        if (metadataMode) {
-            referenceSites.filter {
-                it.optBoolean("metadata") && !it.optBoolean("rankingOnly") && it.optBoolean("search") &&
-                    (domain.isEmpty() || it.hasMetadataFor(domain))
-            }
-        } else {
-            if (domain.isEmpty()) available else available.filter { it.optString("category") == domain }
+    val scopedDomains = remember(prefs.domainOrder, dimension, media, metadataMode) {
+        searchScopeDomains(prefs.domainOrder, dimension, if (metadataMode) "all" else media)
+    }
+    val browseableMetadata = remember(referenceSites, domain, scopedDomains) {
+        referenceSites.filter { site ->
+            if (domain.isNotEmpty()) site.hasMetadataFor(domain)
+            else site.optBoolean("metadata") && scopedDomains.any { site.hasMetadataFor(it) }
         }
     }
-    val browseableMetadata = remember(referenceSites, domain) {
-        referenceSites.filter { (domain.isEmpty() && it.optBoolean("metadata")) || (domain.isNotEmpty() && it.hasMetadataFor(domain)) }
+    val sites = remember(metadataMode, browseableMetadata, available, domain, scopedDomains) {
+        if (metadataMode) {
+            browseableMetadata.filter { !it.optBoolean("rankingOnly") && it.optBoolean("search") }
+        } else {
+            available.filter { site ->
+                if (site.optBoolean("metadata")) {
+                    if (domain.isEmpty()) scopedDomains.any { site.hasMetadataFor(it) }
+                    else domain in scopedDomains && site.hasMetadataFor(domain)
+                } else {
+                    val category = site.optString("category")
+                    category in scopedDomains && (domain.isEmpty() || category == domain)
+                }
+            }
+        }
     }
     var showBlocked by rememberSaveable { mutableStateOf(false) }
     var hidePreviews by rememberSaveable { mutableStateOf(false) }
@@ -96,7 +115,9 @@ internal fun AggregateSearch(store:ProgressStore,prefs:ReaderPreferences,availab
         }
     }
     LaunchedEffect(bucket) { historyChange(KeywordHistoryEdit.Read) }
-    val declared=remember(referenceSites){JSONArray(referenceSites).toString()}
+    val declared = remember(referenceSites, scopedDomains) {
+        JSONArray(referenceSites.filter { it.optString("category") in scopedDomains }).toString()
+    }
     var refs by remember(declared,input.text,domain){mutableStateOf<List<WorkReference>>(emptyList())}
     LaunchedEffect(declared,input.text,domain){
         if(input.text.isNotBlank()) refs=withContext(Dispatchers.Default){searchWorkRefs(declared,input.text,domain,false)}
@@ -191,6 +212,17 @@ internal fun AggregateSearch(store:ProgressStore,prefs:ReaderPreferences,availab
         targets = emptyList()
         revision++
     }
+    fun reconcileScope(preferMedia: Boolean = false) {
+        fun choices() = searchScopeDomains(prefs.domainOrder, dimension, if (metadataMode) "all" else media)
+        var compatible = choices()
+        if (compatible.isEmpty()) {
+            // For example, novels only exist in the 3D group. Keep the user's
+            // latest choice rather than leaving an empty category dropdown.
+            if (preferMedia) dimension = "all" else media = "all"
+            compatible = choices()
+        }
+        if (domain !in compatible) domain = ""
+    }
     if (showModeSwitch) {
         FlowRow(
             modifier = Modifier
@@ -205,6 +237,7 @@ internal fun AggregateSearch(store:ProgressStore,prefs:ReaderPreferences,availab
                 onClick = {
                     if (metadataMode) {
                         metadataMode = false
+                        reconcileScope()
                         clearResults()
                     }
                 },
@@ -234,20 +267,6 @@ internal fun AggregateSearch(store:ProgressStore,prefs:ReaderPreferences,availab
         if (site == null) submit(listOf(keyword))
         else { siteQuery=keyword;selectedSource=site;selectedId=null;preview=null }
     }
-    if (!metadataMode && referenceSites.isNotEmpty() && activeScopeFilterText(prefs).isNotEmpty()) {
-        Text(
-            text = prefs.tr(
-                "聚合搜索：{dimension}、{media}",
-                mapOf(
-                    "dimension" to prefs.tr(if (prefs.homeDimension == "all") "全部内容" else dimensionLabels.getValue(prefs.homeDimension)),
-                    "media" to prefs.tr(if (prefs.homeMedia == "all") "全部类型" else mediaLabels.getValue(prefs.homeMedia)),
-                ),
-            ),
-            modifier = Modifier.padding(horizontal = ParkGap.page, vertical = 2.dp),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
     FlowRow(
         modifier = Modifier
             .fillMaxWidth()
@@ -255,7 +274,21 @@ internal fun AggregateSearch(store:ProgressStore,prefs:ReaderPreferences,availab
         horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        SearchDomainChoice(prefs, domain) { next ->
+        SearchDimensionChoice(prefs, dimension) { next ->
+            if (dimension != next) {
+                dimension = next
+                reconcileScope()
+                clearResults()
+            }
+        }
+        if (!metadataMode) SearchMediaChoice(prefs, media) { next ->
+            if (media != next) {
+                media = next
+                reconcileScope(preferMedia = true)
+                clearResults()
+            }
+        }
+        SearchDomainChoice(prefs, domain, scopedDomains) { next ->
             if (domain != next) {
                 domain = next
                 clearResults()
@@ -338,6 +371,9 @@ internal fun AggregateSearch(store:ProgressStore,prefs:ReaderPreferences,availab
                     )
                 }
             }
+        }
+        if (term.isNotBlank() && targets.isEmpty()) item {
+            Text(prefs.tr("还没有启用的站点"), Modifier.padding(ParkGap.page))
         }
         if (term.isNotBlank()) for(site in sites){
             val key=site.getString("key")

@@ -107,14 +107,14 @@ internal fun DetailBarActions(title: String? = null, content: @Composable () -> 
 }
 
 @Composable
-internal fun Discovery(store: ProgressStore, prefs: ReaderPreferences, initialSource: String?, initialId: String?, initialEpisode:String?=null, initialAggregate:Boolean=false, searchDomain:String="", initialPreview:JSONObject?=null, initialSpecial:String="", manageSites:()->Unit, enterDomain:(String)->Unit, leave: () -> Unit) {
+internal fun Discovery(store: ProgressStore, prefs: ReaderPreferences, initialSource: String?, initialId: String?, initialEpisode:String?=null, initialAggregate:Boolean=false, searchDomain:String="", initialPreview:JSONObject?=null, initialSpecial:String="", initialCatalog: List<JSONObject> = emptyList(), manageSites:()->Unit, enterDomain:(String)->Unit, leave: () -> Unit) {
     val context = LocalContext.current
     var sources by remember { mutableStateOf<List<JSONObject>?>(null) }
     var failed by remember { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
-    var source by rememberSaveable { mutableStateOf(initialSource) }
-    var id by rememberSaveable { mutableStateOf(initialId) }
-    var preview by remember { mutableStateOf(initialPreview) }
+    var source by rememberSaveable(initialSource) { mutableStateOf(initialSource) }
+    var id by rememberSaveable(initialSource, initialId) { mutableStateOf(initialId) }
+    var preview by remember(initialSource, initialId) { mutableStateOf(initialPreview) }
     val directoryList = rememberLazyListState()
     val accounts = remember { mutableStateMapOf<String,SiteAccount>() }
     var optionsSite by rememberSaveable { mutableStateOf<String?>(null) }
@@ -162,7 +162,10 @@ internal fun Discovery(store: ProgressStore, prefs: ReaderPreferences, initialSo
         SourceOptions(key,prefs,promptManaged=promptManaged){accounts.remove(key);optionsSite=null;promptManaged=false}
         return
     }
-    val toolbarActions = remember { mutableStateOf<DetailToolbar?>(null) }
+    // The toolbar slot must belong to the current route.  A failed manifest
+    // load returns before DetailBarActions is composed, so an unkeyed slot
+    // otherwise keeps the previous site's title and actions.
+    val toolbarActions = remember(source, id, aggregate, reverse, special) { mutableStateOf<DetailToolbar?>(null) }
     CompositionLocalProvider(LocalReaderToolbar provides changeToolbar, LocalDetailActions provides toolbarActions.takeUnless { readerToolbar }) {
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         if(!readerToolbar)Row(Modifier.fillMaxWidth().padding(horizontal = ParkGap.iconEdge), verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
@@ -179,7 +182,7 @@ internal fun Discovery(store: ProgressStore, prefs: ReaderPreferences, initialSo
         }
         val key = source
         if (key != null) {
-            key(key) { SiteBrowser(store, prefs, key, id, preview,initialEpisode,catalog=sources.orEmpty(),
+            key(key) { SiteBrowser(store, prefs, key, id, preview,initialEpisode,catalog=sources ?: initialCatalog,
                 initialFeed=initialFeed,dedicatedSearch=dedicatedSearch) { item -> preview = item; id = item.getString("id") } }
             return@Column
         }
@@ -212,7 +215,9 @@ internal fun Discovery(store: ProgressStore, prefs: ReaderPreferences, initialSo
         }
         if(reverse){ReverseSearch(store,prefs,catalog);return@Column}
         if(aggregate){
-            AggregateSearch(store,prefs,catalog.filter{it.optBoolean("search") && !it.optBoolean("metadata") && it.optString("category") in prefs.homeDomains},initialDomain=domain,referenceSites=catalog)
+            AggregateSearch(store, prefs, catalog.filter { it.optBoolean("search") && !it.optBoolean("metadata") },
+                initialDomain = domain, referenceSites = catalog,
+                initialDimension = prefs.homeDimension, initialMedia = prefs.homeMedia)
             return@Column
         }
         if(special=="排行榜"){
@@ -392,16 +397,35 @@ private fun SiteAccountAction(source: String, manifest: JSONObject, prefs: Reade
     }
 }
 
+@Composable
+private fun SiteSettingsDialog(source: String, prefs: ReaderPreferences, closeDialog: () -> Unit, changed: () -> Unit) {
+    var dirty by rememberSaveable(source) { mutableStateOf(false) }
+    val close: () -> Unit = {
+        closeDialog()
+        if (dirty) changed()
+    }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = close,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(Modifier.fillMaxSize()) {
+            SourceOptions(source, prefs, onSourceChanged = { dirty = true }, leave = close)
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:String, id:String?, preview:JSONObject?, initialEpisode:String?=null,catalog:List<JSONObject> = emptyList(), initialSearch:String="", chart:RankingBoard?=null, chartOptions:String="{}", openChartSearch:((String)->Unit)?=null, chartDetails:((JSONObject)->Unit)?=null, metadataView:Boolean=false, metadataContext:JSONObject?=null, initialFilters:String="{}", searchLink:String?=null, initialFeed:String?=null, dedicatedSearch:Boolean=false, initialResults:SearchFirstPage?=null, initialShowBlocked:Boolean=false, initialHidePreviews:Boolean=false, chartShowBlocked:Boolean=false, postTarget:String?=null, linkHeader:(@Composable () -> Unit)?=null, linkTranslation:Boolean=false, select:(JSONObject)->Unit) {
     val context=LocalContext.current
     val siteReader = rememberSiteReader(prefs)
-    var manifest by remember { mutableStateOf<JSONObject?>(null) }
-    var images by remember { mutableStateOf<SourceImages?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var reload by remember { mutableIntStateOf(0) }
-    LaunchedEffect(source,reload) {
+    var manifest by remember(source, chart) { mutableStateOf<JSONObject?>(null) }
+    var images by remember(source) { mutableStateOf<SourceImages?>(null) }
+    var error by remember(source) { mutableStateOf<String?>(null) }
+    var reload by remember(source) { mutableIntStateOf(0) }
+    var showSettings by rememberSaveable(source) { mutableStateOf(false) }
+    if (showSettings) SiteSettingsDialog(source, prefs, { showSettings = false }) { reload++ }
+    LaunchedEffect(source, chart, prefs.proxy, reload) {
         error=null
         manifest=null
         var acquired:SourceImages?=null
@@ -418,8 +442,19 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
         catch(e:Exception){RuntimeJournal.sourceFailure(stage,e); error=sourceMessage(e)}
         finally { images=null; acquired?.close() }
     }
-    error?.let { Failure(it,prefs::tr){reload++};return }
-    val site=manifest ?: run { CircularProgressIndicator(); return }
+    val site = manifest
+    if (site == null || error != null) {
+        if (id == null && chart == null && linkHeader == null && postTarget == null && searchLink == null) {
+            val name = catalog.firstOrNull { it.optString("key") == source }?.optString("name").orEmpty()
+            DetailBarActions(title = name.ifBlank { source }) {
+                IconButton(onClick = { showSettings = true }) {
+                    Icon(painterResource(R.drawable.tune), prefs.tr("站点设置"))
+                }
+            }
+        }
+        error?.let { Failure(it,prefs::tr){reload++} } ?: CircularProgressIndicator()
+        return
+    }
     if(chart==null && (site.optBoolean("metadataOnly") || metadataView)) {
         MetadataPage(store,prefs,source,id,preview,site,catalog,initialSearch,metadataContext,images)
         return
@@ -782,9 +817,15 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
             if (browseTools && site.optJSONObject("account") != null) {
                 SiteAccountAction(source, site, prefs) { accountRevision++ }
             }
+            if (browseTools && sitePage && !feedPage) {
+                IconButton(onClick = { showSettings = true }) {
+                    Icon(painterResource(R.drawable.tune), prefs.tr("站点设置"))
+                }
+            }
             if (searching && !ranking) PageTranslationAction(prefs, translation, true) { translation = it }
             if (feedPage || postTarget != null || searchLink != null) {
                 SiteBrowseActions(prefs, busy, feedPage, article, listMode, showBlocked, supportsPreviews, hidePreviews,
+                    settings = if (browseTools && sitePage) ({ showSettings = true }) else null,
                     translate = { showTranslation = true },
                     refresh = { restartFeed() }, toggleLayout = { listMode = !listMode },
                     toggleBlocked = { showBlocked = !showBlocked }, togglePreviews = { hidePreviews = !hidePreviews },

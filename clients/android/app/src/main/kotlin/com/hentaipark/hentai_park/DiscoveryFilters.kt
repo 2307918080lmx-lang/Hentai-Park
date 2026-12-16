@@ -1,6 +1,13 @@
 package com.hentaipark.hentai_park
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
@@ -50,7 +57,7 @@ internal fun activeFilterCount(options: List<JSONObject>, selection: JSONObject)
     val nonDefault = values.keys().asSequence().count { key ->
         val value = values.opt(key)
         val default = options.find { it.optString("key") == key }?.opt("default")
-        present(value) && !sameChoice(value, default) &&
+        (present(value) || present(default)) && !sameChoice(value, default) &&
             !(value is JSONArray && default is JSONArray && value.toString() == default.toString())
     }
     val common = selection.optJSONObject("common")
@@ -117,7 +124,107 @@ internal fun JSONObject.workDay(): Long? {
     return runCatching { albumDay(raw.trim()) }.getOrNull()
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+internal fun parseFilterBound(key: String, text: String): Number? =
+    if (key == "duration") text.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }
+    else text.toLongOrNull()?.takeIf { it in -9007199254740991L..9007199254740991L && (key == "score" || it >= 0) }
+
+private fun JSONObject.orderedBounds(): Boolean =
+    optDouble("min", Double.NEGATIVE_INFINITY) <= optDouble("max", Double.POSITIVE_INFINITY)
+
+@Composable
+private fun FilterChoiceChip(name: String, checked: Boolean, multi: Boolean, enabled: Boolean, select: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.heightIn(min = 48.dp).clip(CircleShape)
+        .selectable(checked, enabled, if (multi) Role.Checkbox else Role.RadioButton, onClick = select),
+        contentAlignment = Alignment.Center) {
+        Surface(shape = CircleShape, color = if (checked) colors.secondaryContainer else colors.surfaceContainerHighest,
+            contentColor = if (checked) colors.onSecondaryContainer else colors.onSurface) {
+            Text(name, Modifier.padding(horizontal = ParkGap.m, vertical = ParkGap.s),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FilterChoiceGroup(
+    option: JSONObject, label: String, active: Any?, enabled: Boolean, copy: CopyCatalog, prefs: ReaderPreferences,
+    load: suspend () -> List<JSONObject>, put: (Any?) -> Unit,
+) {
+    val dynamic = option.optBoolean("dynamic")
+    val multi = option.optString("type") == "multi"
+    var choices by remember { mutableStateOf(option.optJSONArray("values").objects()) }
+    var failure by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(false) }
+    var reload by remember { mutableIntStateOf(0) }
+    var expanded by remember { mutableStateOf(false) }
+    var search by remember { mutableStateOf("") }
+    val current by rememberUpdatedState(active)
+    val update by rememberUpdatedState(put)
+    LaunchedEffect(enabled, reload) {
+        if (!enabled || !dynamic) return@LaunchedEffect
+        loading = true
+        failure = false
+        try {
+            val loaded = load()
+            choices = loaded
+            val value = current
+            fun offered(candidate: Any?) = loaded.any { sameChoice(it.opt("value"), candidate) }
+            if (value is JSONArray) {
+                val kept = JSONArray()
+                for (i in 0 until value.length()) if (offered(value.opt(i))) kept.put(value.opt(i))
+                if (kept.length() != value.length()) update(kept)
+            } else if (present(value) && !offered(value)) update(null)
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { failure = true }
+        finally { loading = false }
+    }
+    val longList = choices.size > 10
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+            color = if (enabled) LocalContentColor.current else MaterialTheme.colorScheme.onSurfaceVariant)
+        if (enabled && longList) TextButton(onClick = { expanded = !expanded; search = "" }) {
+            Text(prefs.tr(if (expanded) "收起" else "展开"))
+        }
+    }
+    if (!enabled) return
+    if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (failure) Failure("站点加载失败，请重试", prefs::tr) { reload++ }
+    if (expanded && longList) ParkSearchInput(search, { search = it }, prefs.tr("搜索"))
+    val labels = remember(choices, copy) {
+        choices.map { choice ->
+            val name = choice.optString("label", choice.optString("value"))
+            choice.get("value") to if (dynamic) name else copy.text(name, emptyMap())
+        }
+    }
+    fun selected(value: Any) = if (active is JSONArray) {
+        (0 until active.length()).any { sameChoice(value, active.opt(it)) }
+    } else sameChoice(value, active)
+    val shown = when {
+        search.isNotBlank() -> labels.filter { it.second.contains(search.trim(), true) }
+        longList && !expanded -> labels.filterIndexed { index, (value, _) -> index < 8 || selected(value) }
+        else -> labels
+    }
+    if (shown.isEmpty() && !loading && !failure) Text(prefs.tr("暂时没有内容"), style = MaterialTheme.typography.bodySmall)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(ParkGap.s)) {
+        for ((value, name) in shown) {
+            val checked = selected(value)
+            FilterChoiceChip(name, checked, multi, !loading) {
+                if (multi) {
+                    val old = active as? JSONArray ?: JSONArray()
+                    val chosen = JSONArray()
+                    for (i in 0 until old.length()) if (!sameChoice(old.opt(i), value)) chosen.put(old.get(i))
+                    if (!checked) chosen.put(value)
+                    put(chosen)
+                } else if (!checked) put(value)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun DiscoveryFilters(source:String,feed:String,keyword:String,options:List<JSONObject>,common:JSONObject,
                               initial:String,copy:CopyCatalog,prefs:ReaderPreferences,close:()->Unit,
@@ -139,7 +246,9 @@ internal fun DiscoveryFilters(source:String,feed:String,keyword:String,options:L
     fun valid(key:String,ok:Boolean){invalid=if(ok)invalid-key else invalid+key}
     fun put(key:String,value:Any?){
         val next=values.cloneJson()
-        if(present(value))next.put(key,value) else next.remove(key)
+        // Empty is a real "all" choice when the plugin's default is non-empty.
+        val fallback = options.firstOrNull { it.optString("key") == key }?.opt("default")
+        if (present(value) || (value != null && present(fallback))) next.put(key, value) else next.remove(key)
         for(child in dependentFilters(options,setOf(key)) - key) { next.remove(child);valid(child,true) }
         values=next
     }
@@ -152,15 +261,20 @@ internal fun DiscoveryFilters(source:String,feed:String,keyword:String,options:L
         for(k in next.keys().asSequence().toList())if(next.getJSONObject(k).length()==0)next.remove(k)
         limits=next
     }
-    AlertDialog(onDismissRequest={if (!saving) close()},title={Text(prefs.tr("筛选"))},text={
-        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-            if (presetKey != null) {
-                TextButton(onClick={dates=true}) {
-                    Text(prefs.tr("日期范围"))
-                    start?.let { from -> end?.let { to -> Text("  ${filterDate(from)} – ${filterDate(to)}") } }
-                }
-                if (start != null) TextButton(onClick={start=null;end=null}) { Text(prefs.tr("清除日期")) }
-            }
+    ModalBottomSheet(
+        onDismissRequest = { if (!saving) close() },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = ParkGap.page), verticalAlignment = Alignment.CenterVertically) {
+            Text(prefs.tr("筛选"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            TextButton(enabled = !saving, onClick = {
+                values = JSONObject(); limits = JSONObject(); start = null; end = null; invalid = emptySet(); reset++
+            }) { Text(prefs.tr("重置")) }
+        }
+        HorizontalDivider()
+        Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())
+            .padding(horizontal = ParkGap.page, vertical = ParkGap.m), verticalArrangement = Arrangement.spacedBy(ParkGap.m)) {
             key(reset) {
                 options.forEach{option->key(option.getString("key")){
                     val k=option.getString("key");val label=copy.text(option.optString("label",k),emptyMap())
@@ -174,67 +288,31 @@ internal fun DiscoveryFilters(source:String,feed:String,keyword:String,options:L
                         "number","text","password"->{
                             var text by remember(dependencies.toString()){mutableStateOf(active?.toString().orEmpty())}
                             val number=option.optString("type")=="number"
+                            Text(label, style = MaterialTheme.typography.titleSmall)
                             OutlinedTextField(text,{input->
                                 text=input
                                 val n=input.toDoubleOrNull()
                                 val ok=!number || input.isBlank() || n!=null && option.acceptsNumber(n)
                                 valid(k,ok)
                                 if(ok)put(k,if(number) input.toLongOrNull() ?: n else input)
-                            },singleLine=true,enabled=enabled,isError=k in invalid,label={Text(label)},modifier=Modifier.fillMaxWidth(),
+                            },singleLine=true,enabled=enabled,isError=k in invalid,modifier=Modifier.fillMaxWidth(),
                                 visualTransformation=if(option.optString("type")=="password") androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
                                 keyboardOptions=KeyboardOptions(keyboardType=if(number) KeyboardType.Decimal else KeyboardType.Text))
                         }
-                        "switch"->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                            Text(label);Switch(checked=active==true,onCheckedChange={put(k,it)},enabled=enabled)
+                        "switch" -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(label, Modifier.weight(1f))
+                            Switch(checked = active == true, onCheckedChange = { put(k, it) }, enabled = enabled)
                         }
-                        else->{
-                            var menu by remember{mutableStateOf(false)}
-                            var search by remember{mutableStateOf("")}
-                            var choices by remember(dependencies.toString()){mutableStateOf(option.optJSONArray("values").objects())}
-                            var failure by remember{mutableStateOf(false)}
-                            var reload by remember{mutableIntStateOf(0)}
-                            LaunchedEffect(menu,enabled,dependencies.toString(),reload){
-                                if(!menu || !enabled || !option.optBoolean("dynamic"))return@LaunchedEffect
-                                failure=false
-                                try {
-                                    choices=readFilterChoices(context,siteReader,prefs,source,feed,keyword,searchScope,k,dependencies)
-                                    val current=values.opt(k)
-                                    if(current is JSONArray) {
-                                        val kept=JSONArray()
-                                        for(i in 0 until current.length()) if(choices.any {sameChoice(it.opt("value"),current.opt(i))}) kept.put(current.opt(i))
-                                        if(kept.length()!=current.length()) put(k,kept)
-                                    } else if(current!=null && choices.none { sameChoice(it.opt("value"),current) }) put(k,null)
-                                }
-                                catch(e:CancellationException){throw e}
-                                catch(_:Exception){failure=true}
-                            }
-                            val multi=option.optString("type")=="multi"
-                            val selected=if(active is JSONArray) active.strings() else listOfNotNull(active?.toString())
-                            val selectedLabels=choices.filter{it.optString("value") in selected}.map{copy.text(it.optString("label",it.optString("value")),emptyMap())}
-                            OutlinedButton(onClick={menu=!menu},enabled=enabled){Text(listOf(label,selectedLabels.joinToString()).filter{it.isNotBlank()}.joinToString(" · "))}
-                            if(menu){
-                                if(failure)Failure("站点加载失败，请重试",prefs::tr){reload++}
-                                if (choices.size > 8) ParkSearchInput(search, { search = it }, prefs.tr("搜索"))
-                                for(choice in choices){
-                                    val value=choice.get("value")
-                                    val name=copy.text(choice.optString("label",value.toString()),emptyMap())
-                                    if(search.isNotEmpty() && !name.contains(search,true))continue
-                                    val checked=value.toString() in selected
-                                    ParkFilterChip(checked,{
-                                        if(multi){
-                                            val old=active as? JSONArray ?: JSONArray()
-                                            val chosen=JSONArray()
-                                            for(i in 0 until old.length())if(old.optString(i)!=value.toString())chosen.put(old.get(i))
-                                            if(!checked)chosen.put(value)
-                                            put(k,chosen)
-                                        }else{put(k,value);menu=false}
-                                    },{Text(name)})
-                                }
+                        else -> key(source, feed, keyword, searchScope, dependencies.toString()) {
+                            Column(Modifier.fillMaxWidth()) {
+                                FilterChoiceGroup(option, label, active, enabled, copy, prefs, load = {
+                                    readFilterChoices(context, siteReader, prefs, source, feed, keyword, searchScope, k, dependencies)
+                                }) { put(k, it) }
                             }
                         }
                     }
                 }}
-                val titles=mapOf("pages" to "页数","likes" to "点赞数","duration" to "时长","score" to "分数","favorites" to "收藏数")
+                val titles=mapOf("pages" to "页数","likes" to "点赞数","duration" to "时长（秒）","score" to "分数","favorites" to "收藏数")
                 titles.forEach{(k,title)->common.optJSONObject(k)?.let{spec->
                     Text(prefs.tr(title),style=MaterialTheme.typography.titleMedium)
                     val rules=limits.optJSONObject(k) ?: JSONObject()
@@ -243,46 +321,60 @@ internal fun DiscoveryFilters(source:String,feed:String,keyword:String,options:L
                         val key="$k.$field"
                         OutlinedTextField(input,{raw->
                             input=raw
-                            val num=raw.toLongOrNull()
-                            valid(key,raw.isBlank() || num!=null && (num>=0 || k=="score"))
+                            val num = parseFilterBound(k, raw)
+                            valid(key,raw.isBlank() || num!=null)
                             if(raw.isBlank() || num!=null)bound(k,field,num)
                         },singleLine=true,isError=key in invalid,label={Text(prefs.tr(if(field=="min")"最小值" else "最大值"))},
-                            keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
+                            modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions=KeyboardOptions(keyboardType=if(k=="duration") KeyboardType.Decimal else KeyboardType.Number))
                     }
-                    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){for(order in listOf("asc","desc"))if(permitted(spec,"sort",order)){
+                    if (!rules.orderedBounds()) Text(prefs.tr("最小值不能大于最大值"), color = MaterialTheme.colorScheme.error)
+                    FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){for(order in listOf("asc","desc"))if(permitted(spec,"sort",order)){
                         val chosen=rules.optString("order")==order
-                        ParkFilterChip(chosen,{bound(k,"order",if(chosen)null else order)},{Text(prefs.tr(if(order=="asc")"升序" else "降序"))})
+                        FilterChoiceChip(prefs.tr(if (order == "asc") "升序" else "降序"), chosen, false, true) {
+                            bound(k, "order", if (chosen) null else order)
+                        }
                     }}
                 }}
             }
-            if (presetKey != null) Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+            if (presetKey != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(ParkGap.s)) {
+                TextButton(onClick = { dates = true }) {
+                    Text(prefs.tr("日期范围"))
+                    start?.let { from -> end?.let { to -> Text("  ${filterDate(from)} – ${filterDate(to)}") } }
+                }
+                if (start != null) TextButton(onClick = { start = null; end = null }) { Text(prefs.tr("清除日期")) }
+            }
+            if (presetKey != null) Row(verticalAlignment=Alignment.CenterVertically) {
                 Checkbox(rememberChoice,{rememberChoice=it},enabled=!saving)
                 Text(prefs.tr("记住筛选项"))
             }
             if (failedSave) Text(prefs.tr("保存失败，请重试"))
-            TextButton(enabled=!saving,onClick={values=JSONObject();limits=JSONObject();start=null;end=null;invalid=emptySet();reset++}){Text(prefs.tr("重置"))}
         }
-    },confirmButton={
-        val ordered=limits.keys().asSequence().all{k->val v=limits.getJSONObject(k);v.optLong("min",Long.MIN_VALUE)<=v.optLong("max",Long.MAX_VALUE)}
-        TextButton(enabled=!saving && invalid.isEmpty() && ordered,onClick={
-            val next=JSONObject().put("options",values).put("common",limits)
-            start?.let { next.put("start",filterDate(it)+"T00:00:00.000") }
-            end?.let { next.put("end",filterDate(it)+"T00:00:00.000") }
-            if (presetKey == null) apply(next.toString()) else {
-                saving=true
-                scope.launch {
-                    try {
-                        val preset = JSONObject(next.toString())
-                        preset.put("filters", preset.remove("options"))
-                        prefs.rememberFilter(presetKey,preset.takeIf { rememberChoice })
-                        apply(next.toString())
-                    } catch(e:CancellationException){throw e}
-                    catch(_:Exception){failedSave=true}
-                    finally {saving=false}
+        HorizontalDivider()
+        val ordered = limits.keys().asSequence().all { limits.getJSONObject(it).orderedBounds() }
+        Row(Modifier.fillMaxWidth().padding(horizontal = ParkGap.page, vertical = ParkGap.s),
+            horizontalArrangement = Arrangement.spacedBy(ParkGap.m)) {
+            OutlinedButton(modifier = Modifier.weight(1f), enabled = !saving, onClick = close) { Text(prefs.tr("取消")) }
+            Button(modifier = Modifier.weight(1f), enabled = !saving && invalid.isEmpty() && ordered, onClick = {
+                val next = JSONObject().put("options", values).put("common", limits)
+                start?.let { next.put("start", filterDate(it) + "T00:00:00.000") }
+                end?.let { next.put("end", filterDate(it) + "T00:00:00.000") }
+                if (presetKey == null) apply(next.toString()) else {
+                    saving = true
+                    scope.launch {
+                        try {
+                            val preset = JSONObject(next.toString())
+                            preset.put("filters", preset.remove("options"))
+                            prefs.rememberFilter(presetKey, preset.takeIf { rememberChoice })
+                            apply(next.toString())
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { failedSave = true }
+                        finally { saving = false }
+                    }
                 }
-            }
-        }){Text(prefs.tr("应用"))}
-    },dismissButton={TextButton(enabled=!saving,onClick=close){Text(prefs.tr("取消"))}})
+            }) { Text(prefs.tr("应用")) }
+        }
+    }
     if (dates) {
         val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp /
             androidx.compose.ui.platform.LocalDensity.current.fontScale < 340

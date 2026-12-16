@@ -8,6 +8,11 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.combinedClickable
@@ -72,18 +77,27 @@ internal fun DetailTags(store: ProgressStore, source: String, site: JSONObject, 
     DisposableEffect(copy) { onDispose { copy.close() } }
     val groups = remember(detail) {
         val rows = mutableListOf<Pair<String,List<DetailTag>>>()
-        val raw = detail.optJSONArray("tags") ?: detail.optJSONArray("tagGroups")
+        val raw = detail.optJSONArray("tagGroups")?.takeIf { it.length() > 0 } ?: detail.optJSONArray("tags")
         val flat = mutableListOf<DetailTag>()
         for (i in 0 until (raw?.length() ?: 0)) {
             when (val row = raw!!.opt(i)) {
                 is String -> flat.add(DetailTag(row,row,null,""))
                 is JSONObject -> {
                     val ns = row.optString("namespace")
-                    val tags = row.optJSONArray("tags").objects().mapNotNull { tag ->
-                        val name = tag.optString("name").takeIf(String::isNotBlank) ?: return@mapNotNull null
-                        DetailTag(name,tag.optString("keyword",name),tag.optJSONObject("filters"),ns,count=(tag.opt("count") as? Number)?.toInt(),
-                            searchTerm=(tag.opt("searchTerm") as? String)?.takeIf { it.isNotEmpty() })
+                    fun parseTag(value: Any?): DetailTag? {
+                        if (value is String) return value.takeIf(String::isNotBlank)?.let { DetailTag(it, it, null, ns) }
+                        val tag = value as? JSONObject ?: return null
+                        val name = tag.optString("name").takeIf(String::isNotBlank) ?: return null
+                        return DetailTag(name, tag.optString("keyword", name), tag.optJSONObject("filters"), ns,
+                            count = (tag.opt("count") as? Number)?.toInt(),
+                            searchTerm = (tag.opt("searchTerm") as? String)?.takeIf { it.isNotEmpty() })
                     }
+                    val nested = row.optJSONArray("tags")
+                    if (nested == null) {
+                        parseTag(row)?.let(flat::add)
+                        continue
+                    }
+                    val tags = (0 until nested.length()).mapNotNull { parseTag(nested.opt(it)) }
                     if (tags.isNotEmpty()) rows.add(row.optString("label").ifBlank { ns } to tags)
                 }
             }
@@ -121,18 +135,29 @@ internal fun DetailTags(store: ProgressStore, source: String, site: JSONObject, 
     val visibleGroups = remember(groups) { mutableStateMapOf<Int,Boolean>() }
     DictionaryGuide(prefs,source,site.optString("name",source),
         (translationOverride ?: prefs.autoTranslate) && visibleGroups.values.any { it })
+    val labels = remember(groups, copy) { groups.map { copy.text(it.first, emptyMap()) } }
+    val measurer = rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.labelMedium
+    val density = LocalDensity.current
+    val labelWidth = remember(labels, measurer, labelStyle, density) {
+        val widest = labels.maxOfOrNull { measurer.measure(it, labelStyle, maxLines = 1).size.width } ?: 0
+        with(density) { widest.toDp().coerceIn(40.dp, 84.dp) }
+    }
     for ((index,group) in groups.withIndex()) {
-        val label = group.first
+        val label = labels[index]
         val tags = if (selecting) group.second.filter { it.searchTerm != null } else group.second
         if (tags.isEmpty()) continue
         Row(Modifier.fillMaxWidth().onGloballyPositioned {
             val bounds = it.boundsInWindow()
             visibleGroups[index] = bounds.width > 0 && bounds.height > 0
         }, horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            Text(copy.text(label,emptyMap()),Modifier.widthIn(max=84.dp),style=MaterialTheme.typography.labelMedium)
-            FlowRow(Modifier.weight(1f),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                for (tag in tags) Surface(shape=MaterialTheme.shapes.small,color=if (selecting && tag.searchTerm in selected)
-                    MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer) {
+            Box(Modifier.width(labelWidth).heightIn(min = 28.dp), contentAlignment = Alignment.CenterStart) {
+                Text(label, style = labelStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (tag in tags) {
+                    val chosen = selecting && tag.searchTerm in selected
                     val displayed = translatedTagName(source, tag.name, tag.namespace,
                         !tag.author && tag.namespace.lowercase() !in properNameNamespaces, translationOverride, prefs)
                     val term = tag.searchTerm
@@ -149,7 +174,22 @@ internal fun DetailTags(store: ProgressStore, source: String, site: JSONObject, 
                             }
                         } ?: searchDestination(tag.keyword,tag.filters)) },
                         onLongClick={failure=null; menu=tag})
-                    Text(displayed + (tag.count?.let { "  $it" } ?: ""), interaction.padding(horizontal=10.dp,vertical=8.dp))
+                    Surface(
+                        shape = CircleShape,
+                        color = if (chosen) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                        contentColor = if (chosen) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                    ) {
+                        Row(interaction.heightIn(min = 28.dp).padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(ParkGap.xs)) {
+                            Text(displayed, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            tag.count?.let { count ->
+                                Text(count.toString(), style = MaterialTheme.typography.labelSmall,
+                                    color = LocalContentColor.current.copy(alpha = .75f))
+                            }
+                        }
+                    }
                 }
             }
         }

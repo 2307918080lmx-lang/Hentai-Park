@@ -17,7 +17,7 @@ internal fun SiteBrowseActions(
     prefs: ReaderPreferences, busy: Boolean, feedPage: Boolean, article: Boolean, listMode: Boolean,
     showBlocked: Boolean, supportsPreviews: Boolean, hidePreviews: Boolean,
     refresh: () -> Unit, toggleLayout: () -> Unit, toggleBlocked: () -> Unit, togglePreviews: () -> Unit,
-    choosePage: () -> Unit, scrollUp: () -> Unit, translate: () -> Unit,
+    choosePage: () -> Unit, scrollUp: () -> Unit, translate: () -> Unit, settings: (() -> Unit)?,
 ) {
     IconButton(enabled = !busy, onClick = refresh) {
         Icon(painterResource(R.drawable.refresh_action), prefs.tr("刷新"))
@@ -37,6 +37,10 @@ internal fun SiteBrowseActions(
                 Icon(painterResource(R.drawable.more_action), prefs.tr("更多"))
             }
             DropdownMenu(open, { open = false }) {
+                if (settings != null) DropdownMenuItem(
+                    text = { Text(prefs.tr("站点设置")) },
+                    onClick = { open = false; settings() },
+                )
                 DropdownMenuItem(
                     text = { Text(prefs.tr(if (showBlocked) "隐藏已屏蔽内容" else "显示已屏蔽内容")) },
                     onClick = { toggleBlocked(); open = false },

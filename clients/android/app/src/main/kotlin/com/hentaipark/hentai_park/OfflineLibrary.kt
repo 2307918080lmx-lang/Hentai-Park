@@ -239,7 +239,8 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
             SubscriptionRead(key, onlineSource.orEmpty(), onlineId.orEmpty(), onlineEpisode, subscriptionPost, subscriptionDetail)
         } else null
         CompositionLocalProvider(LocalSubscriptionRead provides notificationRead) {
-        Discovery(store,prefs,onlineSource,onlineId,onlineEpisode,aggregate,homeDomain,onlinePreview,specialty, manageSites={siteOrder=true},enterDomain = { chosen ->
+        Discovery(store,prefs,onlineSource,onlineId,onlineEpisode,aggregate,homeDomain,onlinePreview,specialty,
+            initialCatalog = shelves.catalog.orEmpty(), manageSites={siteOrder=true},enterDomain = { chosen ->
             domainStates.removeState("discovery-route")
             homeDomain = chosen; tab = 0; history = false; discover = false; aggregate = false
             specialty = ""

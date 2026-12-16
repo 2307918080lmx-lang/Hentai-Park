@@ -115,6 +115,7 @@ internal fun CoverPlaceholder(kind: String, description: String?, modifier: Modi
     val icon = when (kind) {
         "novel", "comic", "manga" -> R.drawable.settings_read
         "video", "live" -> R.drawable.settings_video
+        "voice", "audio", "asmr" -> R.drawable.audio_cover
         "game" -> R.drawable.game_cover
         else -> R.drawable.nav_discovery
     }

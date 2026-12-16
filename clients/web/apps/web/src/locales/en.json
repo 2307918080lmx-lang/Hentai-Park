@@ -1,4 +1,7 @@
 {
+  "全选": "Select all",
+  "取消全选": "Deselect all",
+  "已选 {count}": "{count} selected",
   "去验证": "Verify",
   "完成并重试": "Finish and retry",
   "原站验证页面": "Site verification page",

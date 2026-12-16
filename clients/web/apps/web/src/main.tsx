@@ -261,6 +261,10 @@ function SessionGate() {
 
 function WebOnboarding({ initial, session, onComplete }: { initial: Record<string, unknown>; session: Session; onComplete: () => void }) {
   const [step, setStep] = useState<'privacy' | 'interests'>('privacy');
+  const heading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    heading.current?.focus({ preventScroll: true });
+  }, [step]);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{ message: string; categories: string[] } | null>(null);
   const [blur, setBlur] = useState(initial.coverBlur === true);
@@ -314,92 +318,109 @@ function WebOnboarding({ initial, session, onComplete }: { initial: Record<strin
 
   return (
     <main className="session-gate">
-      <section className="session-panel">
-        <div className="session-brand">
-          <img src={appIcon} alt="" />
-          <strong>HentaiPark</strong>
-        </div>
-        <nav className="onboarding-steps" aria-label={t('设置分组')}>
-          <span aria-current={step === 'privacy' ? 'step' : undefined}>{t('隐私与安全')}</span>
-          <span aria-current={step === 'interests' ? 'step' : undefined}>{t('首页内容')}</span>
-        </nav>
-        {step === 'privacy' ? (
-          <>
-            <h1>{t('隐私与安全')}</h1>
-            <p>{t('先确认封面和应用锁偏好，之后可在“我的”中随时修改。')}</p>
-            <label className="settings-toggle">
-              <span>{t('模糊封面')}</span>
-              <input type="checkbox" role="switch" checked={blur} onChange={(event) => setBlur(event.target.checked)} />
-            </label>
-            <label className="settings-toggle">
-              <span>{t('启用应用锁')}</span>
-              <input type="checkbox" role="switch" checked={lock} disabled={busy} onChange={(event) => {
-                setLock(event.target.checked);
-                setPinError('');
-                setPin('');
-              }} />
-            </label>
-            {showPin && (
-              <label>
-                {t('设置应用锁 PIN（推荐）')}
-                <input type="password" autoComplete="new-password" minLength={4} maxLength={64}
-                  placeholder={t('至少 4 位字符')} value={pin} disabled={busy}
-                  onChange={(event) => setPin(event.target.value)} />
+      <section className="session-panel onboarding-panel">
+        <div className="onboarding-body" key={step}>
+          <div className="session-brand">
+            <img src={appIcon} alt="" />
+            <strong>HentaiPark</strong>
+          </div>
+          <nav className="onboarding-steps" aria-label={t('设置分组')}>
+            <span aria-current={step === 'privacy' ? 'step' : undefined}>{t('隐私与安全')}</span>
+            <span aria-current={step === 'interests' ? 'step' : undefined}>{t('首页内容')}</span>
+          </nav>
+          <h1 ref={heading} tabIndex={-1}>{step === 'privacy' ? t('隐私与安全') : t('首页内容')}</h1>
+          {step === 'privacy' ? (
+            <>
+              <p>{t('先确认封面和应用锁偏好，之后可在“我的”中随时修改。')}</p>
+              <label className="settings-toggle">
+                <span>{t('模糊封面')}</span>
+                <input type="checkbox" role="switch" checked={blur} disabled={busy} onChange={(event) => setBlur(event.target.checked)} />
               </label>
+              <label className="settings-toggle">
+                <span>{t('启用应用锁')}</span>
+                <input type="checkbox" role="switch" checked={lock} disabled={busy} onChange={(event) => {
+                  setLock(event.target.checked);
+                  setPinError('');
+                  setPin('');
+                }} />
+              </label>
+              {showPin && (
+                <label>
+                  {t('设置应用锁 PIN（推荐）')}
+                  <input type="password" autoComplete="new-password" minLength={4} maxLength={64}
+                    placeholder={t('至少 4 位字符')} value={pin} disabled={busy}
+                    onChange={(event) => setPin(event.target.value)} />
+                </label>
+              )}
+            </>
+          ) : (
+            <>
+              <p>{t('选择后会用于发现页的默认内容分类；也可以跳过。')}</p>
+              <div className="onboarding-selection">
+                <button type="button" className="chip" disabled={busy} onClick={() => {
+                  setFailure(null);
+                  setCategories(categories.length === domainOrder.length ? [] : [...domainOrder]);
+                }}>
+                  {categories.length === domainOrder.length ? t('取消全选') : t('全选')}
+                </button>
+                <span role="status">{t('已选 {count}', { count: categories.length })}</span>
+              </div>
+              <div className="multi-pill-group">
+                {domainOrder.map((category) => {
+                  const checked = categories.includes(category);
+                  return (
+                    <button
+                      key={category}
+                      type="button"
+                      className={`chip ${checked ? 'active' : ''}`}
+                      aria-pressed={checked}
+                      disabled={busy}
+                      onClick={() => {
+                        setFailure(null);
+                        setCategories((current) =>
+                          current.includes(category) ? current.filter((item) => item !== category) : [...current, category]
+                        );
+                      }}
+                    >
+                      {t(categoryLabels[category] ?? category)}
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
+        <footer className="onboarding-footer">
+          {pinError && <StatusMessage tone="danger" title={t('操作未完成，请重试。')}>{pinError}</StatusMessage>}
+          {failure ? (
+            <StatusMessage tone="danger" title={t('操作未完成，请重试。')}>
+              {failure.message}
+              <button className="chip" disabled={busy} onClick={() => void finish(failure.categories)}>
+                {t('重试')}
+              </button>
+            </StatusMessage>
+          ) : null}
+          <div className="action-row">
+            {step === 'privacy' ? (
+              <button className="primary-link" disabled={busy || (needsPin && pin.trim().length < 4)} onClick={() => void continuePrivacy()}>
+                {t('继续')}
+              </button>
+            ) : (
+              <>
+                <button className="chip" disabled={busy} onClick={() => { setFailure(null); setStep('privacy'); }}>
+                  {t('上一步')}
+                </button>
+                <button className="chip" disabled={busy} onClick={() => void finish([])}>
+                  {t('跳过')}
+                </button>
+                <button className="primary-link" disabled={busy || categories.length === 0}
+                  onClick={() => void finish(categories.length === domainOrder.length ? [] : categories)}>
+                  {busy ? t('正在保存') : t('完成')}
+                </button>
+              </>
             )}
-            {pinError && <StatusMessage tone="danger" title={t('操作未完成，请重试。')}>{pinError}</StatusMessage>}
-            <button className="primary-link" disabled={busy || (needsPin && pin.trim().length < 4)} onClick={() => void continuePrivacy()}>
-              {t('继续')}
-            </button>
-          </>
-        ) : (
-          <>
-            <h1>{t('首页内容')}</h1>
-            <p>{t('选择后会用于发现页的默认内容分类；也可以跳过。')}</p>
-            <div className="multi-pill-group" style={{ marginBottom: 20 }}>
-              {domainOrder.map((category) => {
-                const checked = categories.includes(category);
-                return (
-                  <button
-                    key={category}
-                    type="button"
-                    className={`chip ${checked ? 'active' : ''}`}
-                    aria-pressed={checked}
-                    disabled={busy}
-                    onClick={() => {
-                      setFailure(null);
-                      setCategories((current) =>
-                        current.includes(category) ? current.filter((item) => item !== category) : [...current, category]
-                      );
-                    }}
-                  >
-                    {t(categoryLabels[category] ?? category)}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="action-row">
-              <button className="chip" disabled={busy} onClick={() => { setFailure(null); setStep('privacy'); }}>
-                {t('上一步')}
-              </button>
-              <button className="chip" disabled={busy} onClick={() => void finish([])}>
-                {t('跳过')}
-              </button>
-              <button className="primary-link" disabled={busy || categories.length === 0}
-                onClick={() => void finish(categories.length === domainOrder.length ? [] : categories)}>
-                {busy ? t('正在保存') : t('完成')}
-              </button>
-            </div>
-          </>
-        )}
-        {failure ? (
-          <StatusMessage tone="danger" title={t('操作未完成，请重试。')}>
-            {failure.message}
-            <button className="chip" disabled={busy} onClick={() => void finish(failure.categories)}>
-              {t('重试')}
-            </button>
-          </StatusMessage>
-        ) : null}
+          </div>
+        </footer>
       </section>
     </main>
   );

@@ -19,7 +19,7 @@ Park.register({
   },
   key: 'jm',
   name: '禁漫天堂',
-  version: '0.0.18', minAppVersion: '0.9.2',
+  version: '0.0.19', minAppVersion: '0.9.2',
   type: 'comic',
   category: 'doujin',
   color: '#F7841E',
@@ -129,22 +129,122 @@ Park.register({
     },
     {
       key: 'tags',
-      label: '标签',
+      label: '类别',
       options: [
         {
-          key: 'tagGroup',
-          label: '分组',
-          default: '主题A漫',
-          dynamic: true,
-          values: [],
+          key: 'kind',
+          label: '类别',
+          default: 'latest',
+          values: [
+            { value: 'latest', label: '最新A漫' },
+            { value: 'cosplay', label: '角色扮演' },
+            { value: '3D', label: '3D' },
+            { value: 'library', label: '禁漫书库' },
+          ],
         },
         {
-          key: 'tag',
-          label: '标签',
-          default: '剧情向',
-          dynamic: true,
-          dependsOn: ['tagGroup'],
-          values: [],
+          key: 'hot',
+          label: '热门成人主题',
+          type: 'multi',
+          default: [],
+          values: [
+            { value: '乳汁', label: '乳汁' },
+            { value: '王者荣耀', label: '王者荣耀' },
+            { value: '丰满', label: '丰满' },
+            { value: '兄妹', label: '兄妹' },
+            { value: 'Gyou', label: 'Gyou' },
+            { value: '活火山', label: '活火山' },
+            { value: '真。网友大推', label: '真。网友大推' },
+            { value: '韩漫天花板', label: '韩漫天花板' },
+            { value: '珠希副社', label: '珠希副社' },
+            { value: '韶多小可爱', label: '韶多小可爱' },
+          ],
+        },
+        {
+          key: 'theme',
+          label: '主题A漫',
+          type: 'multi',
+          default: [],
+          values: [
+            { value: '无修正', label: '无修正' },
+            { value: '剧情向', label: '剧情向' },
+            { value: '青年漫', label: '青年漫' },
+            { value: '校服', label: '校服' },
+            { value: '纯爱', label: '纯爱' },
+            { value: '人妻', label: '人妻' },
+            { value: '教师', label: '教师' },
+            { value: '百合', label: '百合' },
+            { value: 'Yaoi', label: 'Yaoi' },
+            { value: '性转', label: '性转' },
+            { value: 'NTR', label: 'NTR' },
+            { value: '女装', label: '女装' },
+            { value: '痴女', label: '痴女' },
+            { value: '全彩', label: '全彩' },
+            { value: '女性向', label: '女性向' },
+            { value: '完结', label: '完结' },
+            { value: '禁漫汉化组', label: '禁漫汉化组' },
+          ],
+        },
+        {
+          key: 'role',
+          label: '角色 / 扮演',
+          type: 'multi',
+          default: [],
+          values: [
+            { value: '御姐', label: '御姐' },
+            { value: '熟女', label: '熟女' },
+            { value: '巨乳', label: '巨乳' },
+            { value: '贫乳', label: '贫乳' },
+            { value: '女性支配', label: '女性支配' },
+            { value: '教师', label: '教师' },
+            { value: '女仆', label: '女仆' },
+            { value: '护士', label: '护士' },
+            { value: '泳装', label: '泳装' },
+            { value: '眼镜', label: '眼镜' },
+            { value: '连裤袜', label: '连裤袜' },
+            { value: '其他制服', label: '其他制服' },
+            { value: '兔女郎', label: '兔女郎' },
+          ],
+        },
+        {
+          key: 'play',
+          label: '特殊PLAY',
+          type: 'multi',
+          default: [],
+          values: [
+            { value: '群交', label: '群交' },
+            { value: '足交', label: '足交' },
+            { value: '束缚', label: '束缚' },
+            { value: '肛交', label: '肛交' },
+            { value: '阿黑颜', label: '阿黑颜' },
+            { value: '药物', label: '药物' },
+            { value: '扶他', label: '扶他' },
+            { value: '调教', label: '调教' },
+            { value: '野外露出', label: '野外露出' },
+            { value: '催眠', label: '催眠' },
+            { value: '自慰', label: '自慰' },
+            { value: '触手', label: '触手' },
+            { value: '兽交', label: '兽交' },
+            { value: '亚人', label: '亚人' },
+            { value: '怪物女孩', label: '怪物女孩' },
+            { value: '皮物', label: '皮物' },
+            { value: 'ryona', label: 'ryona' },
+            { value: '骑大车', label: '骑大车' },
+          ],
+        },
+        {
+          key: 'other',
+          label: '其他',
+          type: 'multi',
+          default: [],
+          values: [
+            { value: 'CG', label: 'CG' },
+            { value: '重口', label: '重口' },
+            { value: '猎奇', label: '猎奇' },
+            { value: '非H', label: '非H' },
+            { value: '血腥暴力', label: '血腥暴力' },
+            { value: '站长推荐', label: '站长推荐' },
+          ],
         },
         {
           key: 'sort',
@@ -475,43 +575,50 @@ Park.register({
     return { items, page, totalPages, total, hasNext: totalPages ? page < totalPages : items.length >= 80 };
   },
 
-  async tagDirectory() {
-    if (this.tagCache && Date.now() - this.tagCache.time < 300000) return this.tagCache.groups;
-    const data = await this.api('/categories/tags');
-    const blocks = Array.isArray(data?.blocks) ? data.blocks : [];
-    const groups = [];
-    const seen = new Set();
-    for (const block of blocks) {
-      const title = String(block?.title || '').trim();
-      if (!title || title.length > 100 || seen.has(title)) continue;
-      const tags = [];
-      const tagSeen = new Set();
-      for (const raw of Array.isArray(block.content) ? block.content : []) {
-        const name = String(raw || '').trim();
-        if (!name || name.length > 100 || tagSeen.has(name)) continue;
-        tagSeen.add(name);
-        tags.push(name);
-      }
-      if (!tags.length) continue;
-      seen.add(title);
-      groups.push({ title, tags });
-    }
-    if (!groups.length) throw Park.error('PARSE', '未找到标签分组');
-    this.tagCache = { time: Date.now(), groups };
-    return groups;
+
+  themeGroups: {
+    hot: ['乳汁', '王者荣耀', '丰满', '兄妹', 'Gyou', '活火山', '真。网友大推', '韩漫天花板', '珠希副社', '韶多小可爱'],
+    theme: ['无修正', '剧情向', '青年漫', '校服', '纯爱', '人妻', '教师', '百合', 'Yaoi', '性转', 'NTR', '女装', '痴女', '全彩', '女性向', '完结', '禁漫汉化组'],
+    role: ['御姐', '熟女', '巨乳', '贫乳', '女性支配', '教师', '女仆', '护士', '泳装', '眼镜', '连裤袜', '其他制服', '兔女郎'],
+    play: ['群交', '足交', '束缚', '肛交', '阿黑颜', '药物', '扶他', '调教', '野外露出', '催眠', '自慰', '触手', '兽交', '亚人', '怪物女孩', '皮物', 'ryona', '骑大车'],
+    other: ['CG', '重口', '猎奇', '非H', '血腥暴力', '站长推荐'],
   },
 
-  async filterOptions(req) {
-    if (req.scope !== 'feed' || req.feed !== 'tags') return [];
-    const groups = await this.tagDirectory();
-    if (req.filter === 'tagGroup') {
-      return groups.map((group) => ({ value: group.title, label: group.title }));
+  pickedTags(options) {
+    const picked = [];
+    const seen = new Set();
+    for (const [key, allowed] of Object.entries(this.themeGroups)) {
+      const raw = options[key];
+      const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+      for (const item of list) {
+        const name = String(item || '').trim();
+        if (!name) continue;
+        if (!allowed.includes(name)) throw Park.error('CONFIG', '筛选参数无效');
+        if (seen.has(name)) continue;
+        seen.add(name);
+        picked.push(name);
+      }
     }
-    if (req.filter !== 'tag') return [];
-    const title = String(req.values?.tagGroup || '');
-    const group = groups.find((item) => item.title === title);
-    if (!group) throw Park.error('CONFIG', '筛选参数无效');
-    return group.tags.map((name) => ({ value: name, label: name }));
+    return picked;
+  },
+
+  async themeFeed(options, page) {
+    const kind = String(options.kind || 'latest');
+    if (!['latest', 'cosplay', '3D', 'library'].includes(kind)) throw Park.error('CONFIG', '筛选参数无效');
+    const sort = String(options.sort || 'mr');
+    const tags = this.pickedTags(options);
+    const extra = kind === 'cosplay' ? '角色扮演' : kind === '3D' ? '3D' : kind === 'library' ? '禁漫书库' : '';
+    if (extra && !tags.includes(extra)) tags.unshift(extra);
+    if (!tags.length) return this.filter('0', sort, page);
+    if (tags.length === 1 && kind === 'latest') return this.filter(tags[0], sort, page);
+    if (tags.length === 1 && !extra) return this.filter(tags[0], sort, page);
+    const data = await this.api('/search', {
+      search_query: tags.map((name) => '+' + name).join(' '),
+      page,
+      o: sort,
+      main_tag: '0',
+    });
+    return this.pageOf(data, page);
   },
 
   async feed(key, req) {
@@ -527,14 +634,7 @@ Park.register({
     }
     if (key === 'latest') return this.filter('0', 'mr', page);
     if (key === 'ranking') return this.filter('0', o.period || 'mv_m', page);
-    if (key === 'tags') {
-      const groups = await this.tagDirectory();
-      const title = String(o.tagGroup || groups[0].title);
-      const group = groups.find((item) => item.title === title) || groups[0];
-      const tag = String(o.tag || group.tags[0] || '').trim();
-      if (!group.tags.includes(tag)) throw Park.error('CONFIG', '筛选参数无效');
-      return this.filter(tag, o.sort || 'mr', page);
-    }
+    if (key === 'tags') return this.themeFeed(o, page);
     return this.filter(o.category || 'doujin', o.sort || 'mr', page);
   },
 

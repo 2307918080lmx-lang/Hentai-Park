@@ -1,21 +1,7 @@
 {
   "name": "HentaiPark 官方源",
   "apiVersion": 2,
-  "retiredStoreFields": {
-    "pica": [
-      [
-        "credentials",
-        "password"
-      ],
-      [
-        "credentials",
-        "email"
-      ],
-      [
-        "name"
-      ]
-    ]
-  },
+  "retiredStoreFields": {"pica": [["credentials", "password"], ["credentials", "email"], ["name"]]},
   "sources": [
     {
       "key": "chub",
@@ -240,7 +226,7 @@
     {
       "key": "jm",
       "name": "禁漫天堂",
-      "version": "0.0.18",
+      "version": "0.0.19",
       "type": "comic",
       "category": "doujin",
       "file": "jm.js",

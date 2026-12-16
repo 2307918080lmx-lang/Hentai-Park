@@ -105,5 +105,9 @@
   "内容分类": "Content classification",
   "正在加载": "Loading",
   "完成并重试": "Finish and retry",
-  "请在原站完成验证后再重试": "Complete verification on the site, then retry."
+  "请在原站完成验证后再重试": "Complete verification on the site, then retry.",
+  "年龄确认": "Age confirmation",
+  "在支持的系统上，截图和屏幕共享会隐藏此窗口。": "On supported systems, this window is hidden in screenshots and screen shares.",
+  "使用 Windows Hello 验证身份后解锁。": "Verify your identity with Windows Hello to unlock the app.",
+  "请至少选择一个分类，或跳过此步。": "Select at least one category or skip this step."
 }

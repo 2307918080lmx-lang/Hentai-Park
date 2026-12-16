@@ -98,6 +98,11 @@ internal fun observeChallengeInput(view: WebView, url: String, current: () -> Bo
     if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
     val documentAddress = challengeDocumentAddress(url) ?: return
     val handler = Handler(Looper.getMainLooper())
+    // Ordinary browser pages are also handled by this shared transport. Keep
+    // the initial probe short so every page does not spend 30 seconds doing
+    // JavaScript evaluations. Once a challenge marker is found, allow enough
+    // time for the checkbox iframe to initialize and complete.
+    val probeDeadline = SystemClock.elapsedRealtime() + 5_000L
     val deadline = SystemClock.elapsedRealtime() + 30_000L
     fun sameDocument() = current() && runCatching {
         view.url?.let(::challengeDocumentAddress) == documentAddress
@@ -119,9 +124,10 @@ internal fun observeChallengeInput(view: WebView, url: String, current: () -> Bo
         view.evaluateJavascript("""(() => {
           const html = document.documentElement?.outerHTML || '';
           if (!/(?:window\.)?_cf_chl_opt\s*=|\bid\s*=\s*["'](?:challenge-form|cf-challenge-running)["']/i.test(html)
-              && !/^(?:Just a moment|Attention Required)\b/i.test(document.title || '')) return null;
+              && !/^(?:Just a moment|Attention Required)\b/i.test(document.title || '')) return false;
           return JSON.stringify(window.__parkChallengeInput?.snapshot(null, false) || null);
         })()""") { raw ->
+            if (raw == "false" && SystemClock.elapsedRealtime() >= probeDeadline) return@evaluateJavascript
             val first = runCatching {
                 val encoded = org.json.JSONTokener(raw).nextValue() as? String ?: return@runCatching null
                 JSONObject(encoded)

@@ -134,6 +134,16 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
     @Volatile private var closed = false
     private var activity: java.lang.ref.WeakReference<android.app.Activity>? = null
     private val reapRunnable = Runnable { reapIdle() }
+    // Requests that need a new WebView wait here instead of posting a retry
+    // callback every 50 ms while all profiles are busy.
+    private data class Admission(
+        val source: String,
+        val input: JSONObject,
+        val result: CompletableFuture<String>,
+        val deadline: java.util.concurrent.atomic.AtomicLong,
+    )
+    private val admission = ArrayDeque<Admission>()
+    private var drainingAdmission = false
 
     fun attach(owner: android.app.Activity) = handler.post {
         if (backgroundSince != 0L) {
@@ -162,6 +172,8 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
     private fun observeEntryChallenge(entry: Entry, url: String) {
         val generation = entry.generation
         if (entry.inFlight <= 0) return
+        if (entry.challengeGeneration == generation) return
+        entry.challengeGeneration = generation
         observeChallengeInput(entry.view, url) {
             !closed && entries[entry.key] === entry && entry.generation == generation && entry.inFlight > 0
         }
@@ -196,6 +208,7 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
         val documentStatuses: ConcurrentHashMap<String, Int> = ConcurrentHashMap(),
         var documentConsumed: Boolean = false,
         var documentDomains: org.json.JSONArray? = null,
+        var challengeGeneration: Long = -1,
         var inFlight: Int = 0,
         var lastUsedAt: Long = SystemClock.elapsedRealtime(),
         val waiting: MutableList<PageTask> = mutableListOf(),
@@ -204,8 +217,12 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
 
     fun clearSource(source: String) {
         handler.post {
+            val queued = admission.filter { it.source == source }
+            admission.removeAll { it.source == source }
+            queued.forEach { it.result.complete("{\"error\":\"CANCELLED\"}") }
             val victims = entries.entries.filter { it.value.source == source }.map { it.key }
             victims.forEach { key -> entries.remove(key)?.let(::destroyEntry) }
+            drainAdmission()
         }
     }
 
@@ -320,7 +337,9 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
             val old = entries[baseKey]
             if (input.optBoolean("resetContext") && old != null) {
                 if (old.inFlight > 0 || old.seeding) {
-                    handler.postDelayed({ execute(source, input, result, deadline) }, 50)
+                    if (admission.none { it.result === result }) {
+                        admission.addLast(Admission(source, input, result, deadline))
+                    }
                     return
                 }
                 entries.remove(baseKey)
@@ -334,7 +353,9 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
                 }
                 evictExcess()
                 if (entries.size >= maxEntries) {
-                    handler.postDelayed({ execute(source, input, result, deadline) }, 50)
+                    if (admission.none { it.result === result }) {
+                        admission.addLast(Admission(source, input, result, deadline))
+                    }
                     return
                 }
                 create(entryKey, source, mediaSession).also { entries[entryKey] = it }
@@ -348,13 +369,19 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
                 entry.reads.remove(result)
                 entry.waiting.removeAll { it.result === result }
                 finishEntry(entry)
-                if (!wasFirst || entries[entryKey] !== entry) return@post
+                if (!wasFirst || entries[entryKey] !== entry) {
+                    drainAdmission()
+                    return@post
+                }
                 if (entry.loading) {
                     entry.loading = false
                     entry.ready = false
                     entry.view.stopLoading()
                 }
                 startNext(entry)
+                // finishEntry runs before the loading flag is cleared. Retry
+                // admission once the WebView is actually idle.
+                drainAdmission()
             } }
             val hasAutoConfirmation = input.optJSONObject("confirmation")?.optJSONObject("auto") != null
             entry.reads[result] = {
@@ -534,16 +561,30 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
         entry.inFlight = (entry.inFlight - 1).coerceAtLeast(0)
         entry.lastUsedAt = SystemClock.elapsedRealtime()
         scheduleReap()
+        drainAdmission()
+    }
+
+    private fun drainAdmission() {
+        if (closed || drainingAdmission) return
+        drainingAdmission = true
+        try {
+            while (admission.isNotEmpty()) {
+                evictExcess()
+                if (entries.size >= maxEntries) break
+                val next = admission.removeFirst()
+                if (!next.result.isDone) execute(next.source, next.input, next.result, next.deadline)
+            }
+        } finally {
+            drainingAdmission = false
+        }
     }
 
     private fun evictExcess() {
-        val it = entries.entries.iterator()
-        while (entries.size >= maxEntries && it.hasNext()) {
-            val candidate = it.next().value
-            if (candidate.inFlight == 0 && !candidate.loading) {
-                it.remove()
-                destroyEntry(candidate)
-            }
+        if (entries.size < maxEntries) return
+        val candidate = entries.values.firstOrNull { it.inFlight == 0 && !it.loading }
+        if (candidate != null) {
+            entries.remove(candidate.key)
+            destroyEntry(candidate)
         }
     }
 
@@ -557,6 +598,7 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
                 destroyEntry(candidate)
             }
         }
+        drainAdmission()
         scheduleReap()
     }
 
@@ -1333,6 +1375,8 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
             pendingTasks.clear()
             pending.values.forEach { it.complete("{\"error\":\"CANCELLED\"}") }
             pending.clear()
+            admission.forEach { it.result.complete("{\"error\":\"CANCELLED\"}") }
+            admission.clear()
             entries.values.toList().forEach(::destroyEntry)
             entries.clear()
         }

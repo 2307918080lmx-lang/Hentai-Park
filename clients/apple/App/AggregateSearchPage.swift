@@ -1,6 +1,7 @@
 import ParkCore
 import SwiftUI
 
+// Companion AI customization build checkpoint.
 @MainActor struct AggregateSearchPage: View {
   let session: ProgressSession
   let locale: String

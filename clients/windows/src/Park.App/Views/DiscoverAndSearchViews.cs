@@ -379,11 +379,24 @@ public static class DiscoverAndSearchViews
             {Padding=new Thickness(24)}},true,pageGrid);
         Grid.SetColumn(recent,1);searchTools.Children.Add(recent);Grid.SetColumn(searchTools,1);topGrid.Children.Add(searchTools);
 
-        var layoutToggleBtn = ParkKit.TonalButton(
-            isListLayout ? L.Tr("切换为卡片") : L.Tr("切换为单行列表"),
-            isListLayout ? "\uF0E2" : "\uE8FD");
-        Grid.SetColumn(layoutToggleBtn, 2);
-        if (!reference) topGrid.Children.Add(layoutToggleBtn);
+        var layoutTools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var showCards = ParkKit.CompactIconButton("\uF0E2", L.Tr("切换为卡片"));
+        var showList = ParkKit.CompactIconButton("\uE8FD", L.Tr("切换为单行列表"));
+        var columnsButton = ParkKit.CompactIconButton("\uECA5", L.Tr("每行封面数"));
+        var columnsMenu = new MenuFlyout();
+        columnsButton.Flyout = columnsMenu;
+        layoutTools.Children.Add(columnsButton);
+        layoutTools.Children.Add(showCards);
+        layoutTools.Children.Add(showList);
+        Grid.SetColumn(layoutTools, 2);
+        if (!reference) topGrid.Children.Add(layoutTools);
+        void UpdateLayoutButton()
+        {
+            showCards.Visibility = isListLayout ? Visibility.Visible : Visibility.Collapsed;
+            showList.Visibility = isListLayout ? Visibility.Collapsed : Visibility.Visible;
+            columnsButton.Visibility = isListLayout ? Visibility.Collapsed : Visibility.Visible;
+        }
+        UpdateLayoutButton();
         pageGrid.Children.Add(topGrid);
 
         // Feed tabs strip
@@ -401,6 +414,7 @@ public static class DiscoverAndSearchViews
 
         string? nextPageError = null;
         ListViewBase? currentGrid = null;
+        Action? reflowCards = null;
         InfiniteScrollHelper? paging = null;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var cursors = new HashSet<string>(StringComparer.Ordinal);
@@ -430,6 +444,7 @@ public static class DiscoverAndSearchViews
             emptyPages = 0;
             lockedAspect = null;
             currentGrid = null;
+            reflowCards = null;
             paging = null;
             footerPanel = null;
             displayed = null;
@@ -474,8 +489,7 @@ public static class DiscoverAndSearchViews
                 nextPageError = error;
                 retryFirst = first;
                 RenderItems();
-                if (currentGrid is { } view && anchor >= 0 && anchor < view.Items.Count)
-                    view.Loaded += (_, _) => { if (anchor < view.Items.Count) view.ScrollIntoView(view.Items[anchor], ScrollIntoViewAlignment.Leading); };
+                RestoreAnchor(anchor);
             };
         }
 
@@ -547,6 +561,7 @@ public static class DiscoverAndSearchViews
                 var columns = CoverLayoutHelper.ComputeGridColumns(available, aspect);
                 panel.ItemWidth = Math.Floor(available / columns);
             }
+            reflowCards = Reflow;
             view.SizeChanged += (_, _) => Reflow();
             view.Loaded += (_, _) => Reflow();
             view.Footer = footerPanel = new StackPanel { Spacing = 10, Margin = new Thickness(0, 10, 0, 10) };
@@ -926,22 +941,64 @@ public static class DiscoverAndSearchViews
             }
         }
 
-        layoutToggleBtn.Click += (_, _) =>
+        void RestoreAnchor(int anchor)
         {
-            var anchor = currentGrid?.ItemsPanelRoot switch
+            if (currentGrid is not { } view || anchor < 0 || anchor >= view.Items.Count) return;
+            void Scroll()
             {
-                ItemsWrapGrid panel => panel.FirstVisibleIndex,
-                ItemsStackPanel panel => panel.FirstVisibleIndex,
-                _ => -1
-            };
-            isListLayout = !isListLayout;
-            if (completedFirstPage && cachedItems.Count > 0)
+                if (currentGrid == view && view.IsLoaded && anchor < view.Items.Count)
+                    view.ScrollIntoView(view.Items[anchor], ScrollIntoViewAlignment.Leading);
+            }
+            void Once(object sender, RoutedEventArgs args)
             {
-                RenderItems();
-                if (currentGrid is { } view && anchor >= 0 && anchor < view.Items.Count)
-                    view.DispatcherQueue.TryEnqueue(() => { if (view.IsLoaded && anchor < view.Items.Count) view.ScrollIntoView(view.Items[anchor], ScrollIntoViewAlignment.Leading); });
+                view.Loaded -= Once;
+                view.DispatcherQueue.TryEnqueue(Scroll);
+            }
+            if (view.IsLoaded) view.DispatcherQueue.TryEnqueue(Scroll);
+            else view.Loaded += Once;
+        }
+
+        columnsMenu.Opening += (_, _) =>
+        {
+            columnsMenu.Items.Clear();
+            for (var i = 0; i <= 10; i++)
+            {
+                var count = i;
+                var option = new MenuFlyoutItem
+                {
+                    Text = L.Tr("每行封面数") + " · " + (count == 0 ? L.Tr("自动") : count.ToString()),
+                };
+                if (settings.GridColumns == count)
+                {
+                    option.Background = c.SecondaryContainer;
+                    option.Foreground = c.OnSecondaryContainer;
+                }
+                option.Click += (_, _) =>
+                {
+                    if (settings.GridColumns == count) return;
+                    var anchor = Anchor();
+                    settings.GridColumns = count;
+                    if (currentGrid is not GridView) return;
+                    reflowCards?.Invoke();
+                    RestoreAnchor(anchor);
+                };
+                columnsMenu.Items.Add(option);
             }
         };
+
+        void SwitchLayout(bool list)
+        {
+            var anchor = Anchor();
+            isListLayout = list;
+            UpdateLayoutButton();
+            if (completedFirstPage && (cachedItems.Count > 0 || hasNextPage))
+            {
+                RenderItems();
+                RestoreAnchor(anchor);
+            }
+        }
+        showCards.Click += (_, _) => SwitchLayout(false);
+        showList.Click += (_, _) => SwitchLayout(true);
 
         searchBox.QuerySubmitted += (sender, e) =>
         {

@@ -109,5 +109,7 @@
   "年龄确认": "Confirmación de edad",
   "在支持的系统上，截图和屏幕共享会隐藏此窗口。": "En sistemas compatibles, esta ventana se oculta en las capturas y al compartir la pantalla.",
   "使用 Windows Hello 验证身份后解锁。": "Verifica tu identidad con Windows Hello para desbloquear la aplicación.",
-  "请至少选择一个分类，或跳过此步。": "Elige al menos una categoría u omite este paso."
+  "请至少选择一个分类，或跳过此步。": "Elige al menos una categoría u omite este paso.",
+  "复制图片": "Copiar imagen",
+  "批量复制": "Copiar varias"
 }

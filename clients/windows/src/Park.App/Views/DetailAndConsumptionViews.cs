@@ -959,7 +959,7 @@ public static class WorkDetailAndReadersViews
             return new MemoryStream(bytes, writable: false).AsRandomAccessStream();
         }
 
-        MenuFlyout PageMenu(ChapterPage page) => ComicPageMenu.Create(page, hostWindow, OpenPageStreamAsync, lifetime.Token, message =>
+        MenuFlyout PageMenu(ChapterPage page) => ComicPageMenu.Create(page, pages, root, hostWindow, OpenPageStreamAsync, lifetime.Token, message =>
         {
             chapterError.Text = message;
             chapterError.Visibility = chromeBar.Visibility = Visibility.Visible;

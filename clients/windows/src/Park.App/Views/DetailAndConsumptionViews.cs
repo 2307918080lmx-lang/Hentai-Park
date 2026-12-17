@@ -613,6 +613,7 @@ public static class WorkDetailAndReadersViews
         ScrollViewer? pagedViewport = null;
         int? recorded = null;
         var pages = new List<ChapterPage>();
+        string[]? offlineExtensions = null;
         var widePages = new HashSet<int>();
         bool secondHalf = false;
         var currentIndex = Math.Max(0, initialPage);
@@ -945,7 +946,8 @@ public static class WorkDetailAndReadersViews
         {
             if (offline is not null)
             {
-                var path = Path.Combine(offline.DirectoryPath,$"{page.Index:D4}.img");
+                var path = Park.Engine.Images.DownloadImage.PagePath(offline.DirectoryPath, page.Index,
+                    offlineExtensions?[page.Index] ?? ".img");
                 return await Task.Run(() =>
                 {
                     if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)) throw new IOException();
@@ -1189,6 +1191,12 @@ public static class WorkDetailAndReadersViews
                     using var doc=await System.Text.Json.JsonDocument.ParseAsync(pagesFile,cancellationToken:lifetime.Token);
                     var count=doc.RootElement.GetProperty("count").GetInt32();
                     if(!doc.RootElement.GetProperty("completed").GetBoolean() || count<=0 || count>100000)throw new InvalidDataException();
+                    if (doc.RootElement.TryGetProperty("extensions", out var extensions))
+                    {
+                        if (extensions.GetArrayLength() != count) throw new InvalidDataException();
+                        offlineExtensions = extensions.EnumerateArray()
+                            .Select(x => x.GetString() ?? throw new InvalidDataException()).ToArray();
+                    }
                     loaded=Enumerable.Range(0,count).Select(i=>new ChapterPage(i,null,null,null,[],null,null,null)).ToList();
                 }
                 else loaded=await AppHost.Instance.Sources.FetchChapterPagesAsync(item.Source,item.Id,chapterId,lifetime.Token);
